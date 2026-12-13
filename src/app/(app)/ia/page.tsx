@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { formatCurrency } from "@/lib/format";
-import { aiConfigured, buildSnapshot, getAiUsage, getConversation } from "@/lib/services/ai";
+import { aiConfigured, aiContextFromSession, buildSnapshot, getAiUsage, getConversation } from "@/lib/services/ai";
 import { analyzeCompany } from "@/lib/services/insights";
 import { ChatForm } from "./chat-form";
 import { resetConversationAction } from "./actions";
@@ -20,11 +20,12 @@ export default async function AiPage() {
   const session = await requireModule("IA");
   const companyId = session.membership.companyId;
   const configured = aiConfigured();
+  const ctx = aiContextFromSession(session);
 
   const [usage, conversation, snapshot, analysis] = await Promise.all([
     getAiUsage(companyId),
     getConversation(companyId, session.user.id),
-    buildSnapshot(companyId),
+    buildSnapshot(ctx),
     analyzeCompany(companyId),
   ]);
 
