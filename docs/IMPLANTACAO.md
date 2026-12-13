@@ -33,6 +33,14 @@ Copie `.env.example` e preencha:
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | opcionais; sem eles a IA fica “não ativada” |
 | `SUPPORT_EMAIL`, `SUPPORT_WHATSAPP` | exibidos em `/suporte` |
 | `LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`, `LEGAL_DPO_EMAIL` | obrigatórios antes de publicar as páginas legais |
+| `MERCADOPAGO_ENV` | **`test` ou `production`, exatamente**; ausente/inválido = cobrança automática desligada (fail-closed). Nunca inferido do prefixo da credencial |
+| `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` | **secretos, só no servidor**; sem eles nada é cobrado |
+| `MERCADOPAGO_PUBLIC_KEY` | pública; usada pelo MercadoPago.js no navegador para tokenizar o cartão |
+| `MERCADOPAGO_API_BASE`, `MERCADOPAGO_TIMEOUT_MS` | opcionais; padrão `https://api.mercadopago.com` e `12000` |
+| `MERCADOPAGO_PIX_ORDERS_ENABLED`, `MERCADOPAGO_CARD_ONEOFF_ENABLED`, `MERCADOPAGO_CARD_RECURRING_ENABLED` | flags por recurso; ausentes = `false`. Só valem com ambiente apto. Ligue uma por vez, testando no sandbox |
+| `MERCADOPAGO_PREAPPROVAL_NOTIFICATION_URL` | `true` envia `notification_url` na preapproval; padrão desligado (ver `docs/PAGAMENTOS.md`) |
+| `CRON_SECRET` | segredo da conciliação `/api/cron/payments`; sem ele a rota responde 503 |
+| `SUBSCRIPTION_GRACE_DAYS` | carência de acesso após o vencimento (0–30). `0` mantém o bloqueio no vencimento |
 
 O arquivo `.env` não deve ser versionado nem acessível publicamente. A chave da IA é lida apenas no servidor.
 
@@ -99,6 +107,53 @@ O webhook só libera acesso quando a assinatura `x-signature` confere, o pagamen
 
 No modo manual, o QR estático aparece tanto para assinatura pendente quanto para renovação. Se o arquivo for removido, a tela volta a mostrar apenas o código copia-e-cola com um aviso — nenhum QR alternativo é gerado. Veja `public/pix/LEIA-ME.txt`.
 
+## 5.1. Mercado Pago — Pix (Orders API) e cartão recorrente
+
+A integração está **completa e desligada**. Enquanto as flags estiverem `false` e a migração não for aplicada, o Pix manual continua sendo o único caminho ativo e nenhuma cobrança real é criada. O guia detalhado (fluxos, webhooks, conciliação, CSP, sandbox) está em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+
+### Ordem segura de ativação
+
+1. **Migração primeiro**: `npx prisma migrate deploy`. O Prisma Client já conhece os campos novos; publicar o código antes da migração quebra as telas.
+2. **Credenciais** (nunca no chat, nunca no Git), pela CLI da Vercel:
+
+   ```powershell
+   npx vercel env add MERCADOPAGO_ACCESS_TOKEN production
+   npx vercel env add MERCADOPAGO_WEBHOOK_SECRET production
+   npx vercel env add MERCADOPAGO_PUBLIC_KEY production
+   npx vercel env add MERCADOPAGO_ENV production      # valor: production
+   npx vercel env add CRON_SECRET production          # string longa e aleatória
+   npx vercel env add SUBSCRIPTION_GRACE_DAYS production  # 0 a 30; sugere-se 3
+   ```
+
+3. **Webhook** no painel do Mercado Pago: `<APP_URL>/api/webhooks/mercadopago`, tópicos **Order/orders**, **payment/Pagamentos**, **subscription_preapproval** e **subscription_authorized_payment**. Copie a chave secreta do webhook para `MERCADOPAGO_WEBHOOK_SECRET` (sem ela a rota responde 503). Detalhe em `docs/PAGAMENTOS.md` §4.
+4. **CSP**: já implementada em `next.config.ts` (escopo `https://*.mercadopago.com` em `script-src`, `frame-src`, `connect-src`, `img-src`). Nenhuma ação manual; a seção §6.1 de `docs/PAGAMENTOS.md` explica como validar o CardForm.
+5. **Flags, uma de cada vez**, testando em sandbox: `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois `MERCADOPAGO_CARD_RECURRING_ENABLED` (e `MERCADOPAGO_CARD_ONEOFF_ENABLED` só se o cartão avulso for usado). Reverta a flag se o teste falhar; o Pix manual permanece como contingência.
+6. **Conciliação**: o Hobby da Vercel não permite cron horário — use agendador externo chamando `GET <APP_URL>/api/cron/payments` a cada hora com `Authorization: Bearer <CRON_SECRET>`. Sem o segredo a rota responde 503; a rotina é idempotente e não cobra duas vezes.
+
+### Como saber que está no ar
+
+- `GET /api/health` mostra `MERCADOPAGO_ENV`, `SANDBOX`, `MERCADOPAGO_READY`, `CARTAO_READY`, `MERCADOPAGO_ISSUE`, `PIX_ORDERS`, `CARTAO`, `CRON` e `GRACE_DAYS`.
+- `GET /api/webhooks/mercadopago` responde `enabled: true`, `environment`, `sandbox` e os tópicos ligados.
+- `POST` sem `x-signature` válida deve responder 401 — teste com `curl` antes de liberar para clientes.
+
+### Verificação local
+
+```bash
+npm test          # regras puras, cliente HTTP com fetch simulado, HMAC e recorrência com banco/provedor simulados
+npm run typecheck
+npm run build
+```
+
+Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais reais.
+
+### Limites conhecidos
+
+- Assinaturas no Mercado Pago não têm débito automático: só crédito. Débito existe apenas em pagamento avulso.
+- A conta precisa estar aprovada para **Assinaturas**; sem isso o `POST /preapproval` é recusado.
+- Vercel Hobby é para uso não comercial; um produto pago exige plano compatível.
+- Nenhum estorno/cancelamento financeiro é feito pela interface: reembolso continua no painel do Mercado Pago.
+
+
 ## 6. E-mail
 
 Configure SMTP para que “esqueci minha senha” funcione. Sem SMTP, a tela informa que o envio não está habilitado (não há simulação). Recomenda-se um provedor transacional com SPF/DKIM configurados no domínio.
@@ -127,4 +182,10 @@ Configure SMTP para que “esqueci minha senha” funcione. Sem SMTP, a tela inf
 - [ ] IA configurada ou decisão explícita de mantê-la desativada
 - [ ] `APP_URL` conferida em `robots.txt` e `sitemap.xml`
 - [ ] Backup automático e monitoramento ativos
+- [ ] Migração `20261213190000_mercadopago_fundacao` aplicada **antes** do deploy que usa os campos novos
+- [ ] Webhook `<APP_URL>/api/webhooks/mercadopago` cadastrado com os quatro tópicos e a chave secreta copiada
+- [ ] `CRON_SECRET` definido e agendador externo horário chamando `GET /api/cron/payments`
+- [x] CSP liberando o escopo `*.mercadopago.com` (implementada em `next.config.ts`; validar o CardForm no sandbox)
+- [ ] Flags do Mercado Pago ligadas uma a uma e testadas em sandbox
 - [ ] Teste manual: cadastro → onboarding → assinatura → confirmação manual → módulos → logout
+- [ ] Teste manual no sandbox: Pix via Orders (webhook + “verificar agora”) e cartão recorrente (criação, cobrança, cancelamento)

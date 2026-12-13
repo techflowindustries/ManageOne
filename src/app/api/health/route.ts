@@ -1,6 +1,19 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { APP_URL } from "@/lib/config";
+import { db, PREVIEW_DATABASE } from "@/lib/db";
+import {
+  APP_URL,
+  IS_PREVIEW_DEPLOYMENT,
+  MERCADOPAGO_BILLING_READY,
+  MERCADOPAGO_CARD_READY,
+  MERCADOPAGO_ENV,
+  MERCADOPAGO_ENV_ISSUE,
+  MERCADOPAGO_ENV_ISSUE_CODE,
+  MERCADOPAGO_SANDBOX,
+  MP_CARD_ONEOFF_ENABLED,
+  MP_CARD_RECURRING_ENABLED,
+  MP_FEATURES_REQUESTED,
+  MP_PIX_ORDERS_ENABLED,
+} from "@/lib/config";
 
 /**
  * Diagnóstico de infraestrutura.
@@ -23,6 +36,28 @@ export async function GET() {
     PIX_AUTOMATICO: Boolean(
       process.env.MERCADOPAGO_ACCESS_TOKEN?.trim() && process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim(),
     ),
+    // Mercado Pago — recursos ligados por flag. Nunca devolve valor de credencial.
+    MERCADOPAGO: Boolean(
+      process.env.MERCADOPAGO_ACCESS_TOKEN?.trim() &&
+        process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim() &&
+        process.env.MERCADOPAGO_PUBLIC_KEY?.trim(),
+    ),
+    // Ambiente declarado (nunca inferido). "unset"/"invalid" aparecem como texto.
+    MERCADOPAGO_ENV:
+      MERCADOPAGO_ENV ??
+      (MERCADOPAGO_ENV_ISSUE_CODE === "invalid_environment" ? "invalid" : "unset"),
+    SANDBOX: MERCADOPAGO_SANDBOX,
+    MERCADOPAGO_READY: MERCADOPAGO_BILLING_READY,
+    CARTAO_READY: MERCADOPAGO_CARD_READY,
+    MERCADOPAGO_ISSUE: MERCADOPAGO_ENV_ISSUE,
+    FLAGS_PEDIDAS: MP_FEATURES_REQUESTED,
+    PIX_ORDERS: MP_PIX_ORDERS_ENABLED,
+    CARTAO: MP_CARD_RECURRING_ENABLED || MP_CARD_ONEOFF_ENABLED,
+    CRON: Boolean(process.env.CRON_SECRET?.trim()),
+    GRACE_DAYS: process.env.SUBSCRIPTION_GRACE_DAYS?.trim() || "0",
+    // Preview da Vercel: banco só é usado quando declarado isolado.
+    PREVIEW: IS_PREVIEW_DEPLOYMENT,
+    PREVIEW_BANCO: PREVIEW_DATABASE.code,
   };
 
   let database: { reachable: boolean; latencyMs: number | null; error: string | null } = {
@@ -31,7 +66,10 @@ export async function GET() {
     error: null,
   };
 
-  if (env.DATABASE_URL) {
+  if (PREVIEW_DATABASE.blocked) {
+    // Nunca tenta a conexão: em Preview sem confirmação, o guard recusa.
+    database.error = PREVIEW_DATABASE.message ?? "Banco bloqueado nesta Preview.";
+  } else if (env.DATABASE_URL) {
     const started = Date.now();
     try {
       await db.$queryRaw`SELECT 1`;

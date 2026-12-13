@@ -53,16 +53,15 @@ export function decideActivation(input: {
   if (input.payment.status === "CONFIRMADO") {
     return { action: "ignore", reason: "already_confirmed" };
   }
-  if (input.payment.status === "RECUSADO") {
-    return { action: "ignore", reason: "rejected" };
-  }
+  // Recusa local (ex.: cobrança expirada ou substituída) não anula um
+  // pagamento aprovado no provedor. A idempotência fica em `activatePayment`.
   if (input.paidAmountCents !== input.payment.amountCents) {
     return { action: "ignore", reason: "amount_mismatch" };
   }
   return { action: "activate" };
 }
 
-/** Período de 30 dias, somando ao período vigente quando ainda não venceu. */
+/** Período de 30 dias (fluxo legado). Mantido para compatibilidade. */
 export const PERIOD_DAYS = 30;
 
 export function nextPeriodEnd(currentPeriodEnd: Date | null, now: Date): Date {
@@ -71,4 +70,40 @@ export function nextPeriodEnd(currentPeriodEnd: Date | null, now: Date): Date {
   const end = new Date(base.getTime());
   end.setDate(end.getDate() + PERIOD_DAYS);
   return end;
+}
+
+/**
+ * Soma meses a uma data preservando o "dia do aniversário".
+ *
+ * Um mês não tem 30 dias: 31/01 + 1 mês é 28/02 (ou 29/02 em ano bissexto), e
+ * 31/03 + 1 mês é 30/04. O ajuste é feito em UTC para não depender do fuso do
+ * servidor — as datas de assinatura são gravadas em UTC.
+ */
+export function addMonthsClamped(date: Date, months: number): Date {
+  const target = new Date(
+    Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth() + months,
+      1,
+      date.getUTCHours(),
+      date.getUTCMinutes(),
+      date.getUTCSeconds(),
+      date.getUTCMilliseconds(),
+    ),
+  );
+  const daysInTargetMonth = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  target.setUTCDate(Math.min(date.getUTCDate(), daysInTargetMonth));
+  return target;
+}
+
+/**
+ * Renovação mensal de verdade: soma **1 mês** ao período vigente (ou a hoje,
+ * quando já venceu). Nunca soma 30 dias corridos.
+ */
+export function nextMonthlyPeriodEnd(currentPeriodEnd: Date | null, now: Date): Date {
+  const base =
+    currentPeriodEnd && currentPeriodEnd.getTime() > now.getTime() ? currentPeriodEnd : now;
+  return addMonthsClamped(base, 1);
 }

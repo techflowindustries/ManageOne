@@ -111,29 +111,59 @@ Convenções:
 - **Ordens**: atribuição gera notificação; prazo vencido é destacado; somente gestor reabre/cancela.
 - **Relatórios**: período calculado no fuso local; exportação CSV escapa aspas, separador e fórmulas, e é registrada em auditoria.
 
-## Assinatura Pix
+## Assinatura
 
 ```
 Cadastro → AGUARDANDO_PAGAMENTO
-   │  cliente gera a cobrança Pix da própria empresa em /assinatura
+   │  cliente escolhe o modo: Pix mensal (manual) ou cartão recorrente
    ▼
-Mercado Pago aprova o pagamento
-   │  webhook assinado → consulta autenticada → decideActivation
+Mercado Pago confirma o pagamento (consulta autenticada à API)
+   │  webhook assinado / "verificar agora" / conciliação agendada
    ▼
 Payment CONFIRMADO + Subscription ATIVA + notificação + auditoria
-   │  (mesma transação; replay do aviso não estende o período)
+   │  renovação soma 1 mês (addMonthsClamped), nunca 30 dias corridos
    ▼
-ATIVA (30 dias, renovação soma ao período vigente)
-   ├─ pagamento não confirmado no vencimento → bloqueio de módulos (redireciona para /assinatura)
-   ├─ suspensão manual → SUSPENSA (reativação restaura se o período ainda vale)
+ATIVA
+   ├─ sem pagamento no vencimento → tolerância de SUBSCRIPTION_GRACE_DAYS → bloqueio de módulos
+   ├─ cartão recorrente → cobra sozinho; cancelar preserva o período já pago
+   ├─ suspensão manual no admin → SUSPENSA (reativa só com período válido)
    └─ cancelamento → CANCELADA
 ```
 
-- **Modo automático** (Mercado Pago): `MERCADOPAGO_ACCESS_TOKEN` + `MERCADOPAGO_WEBHOOK_SECRET` definem `PIX_AUTOMATIC_ENABLED`. Cada cobrança tem `external_reference` = id do `Payment`, QR próprio e validade. O webhook em `POST /api/pix/webhook` valida `x-signature`, consulta o pagamento na API do provedor e só libera com status `approved` e valor exato.
-- **Idempotência**: `Payment.providerPaymentId` é único e a ativação usa `updateMany` com `status: "PENDENTE"`. Dois avisos iguais não somam dois meses.
-- **Fallback**: se o webhook atrasar, "Já paguei — verificar agora" consulta o provedor pelo mesmo caminho. Se o valor divergir ou a cobrança for desconhecida, nada é liberado e o evento fica auditado.
-- **Modo manual** (sem credenciais): QR estático de R$ 49,90 definido em `src/lib/config.ts`, conferido por leitor de código de barras, e confirmação em `/admin`. Nenhuma cobrança é simulada.
-- O navegador nunca decide pagamento: nem valor, nem status, nem empresa vêm do cliente.
+- **Um modo por empresa** (`BillingMode`): `PIX_MANUAL` ou `CARD_RECURRING`. Com recorrência autorizada, gerar Pix fica bloqueado para não cobrar duas vezes.
+- **Confirmação manual continua existindo**: o administrador pode registrar um Pix recebido em `/admin/empresas/[id]`.
+- **Nada de confiar no navegador ou no corpo do webhook**: valor, empresa e status vêm do banco e de uma consulta autenticada ao provedor.
+- **Idempotência**: `Payment.providerPaymentId/providerOrderId/providerAuthorizedPaymentId` são únicos, a ativação usa `updateMany` com `status: "PENDENTE"` e `WebhookEvent.dedupeKey` descarta reenvios.
+- **Modo manual** (sem credenciais): QR estático de R$ 49,90 definido em `src/lib/config.ts`, conferido por leitor de código de barras, e confirmação em `/admin`.
+
+## Pagamentos — Mercado Pago
+
+A integração está **implementada e desligada**: as flags `MERCADOPAGO_*_ENABLED` não existem no ambiente (ausente = `false`), a migração `20261213190000_mercadopago_fundacao` está criada e não aplicada, e o Pix manual segue como caminho ativo. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+
+| Arquivo | Papel |
+| --- | --- |
+| `src/lib/payments/mercadopago/client.ts` | HTTP base: Bearer, timeout, `X-Idempotency-Key`, erros normalizados. O token nunca sai daqui. |
+| `src/lib/payments/mercadopago/orders.ts` | `createPixOrder`, `createCardOrder` (parcelas fixadas em 1) e `getOrder`. |
+| `src/lib/payments/mercadopago/preapprovals.ts` | `createPreapproval` (chave de idempotência estável), `getPreapproval`, `updatePreapprovalStatus`, cobranças autorizadas e busca. |
+| `src/lib/payments/mercadopago/payments.ts` | `getPayment`: status do pagamento subjacente, a única fonte de verdade da recorrência. |
+| `src/lib/payments/activate.ts` | Serviço central: único lugar que estende o período (mensal) e grava o estado do provedor. |
+| `src/lib/payments/subscriptions.ts` | Criar/cancelar/sincronizar a recorrência e aplicar cobranças autorizadas. |
+| `src/lib/payments/webhook-processor.ts` | Processa cada tópico após a consulta autenticada. |
+| `src/lib/payments/status.ts` | Mapeamento puro (`processed` → pago, `action_required` → pendente etc.) e decisões de ativação. |
+| `src/lib/payments/billing-rules.ts` | Tolerância de acesso, exclusividade de modo e próxima cobrança. |
+| `src/lib/payments/webhook-events.ts` + store | Tópicos normalizados e deduplicação em `WebhookEvent`. |
+| `src/app/api/webhooks/mercadopago/route.ts` | Webhook unificado (HMAC + dedupe + consulta). |
+| `src/app/api/cron/payments/route.ts` | Conciliação protegida por `CRON_SECRET`. |
+| `src/app/(app)/assinatura/` | Tela do cliente: abas Pix/cartão, cancelamento, histórico. |
+| `src/app/(admin)/admin/empresas/[id]/` | Provedor, eventos de webhook e cancelamento pelo suporte. |
+
+Regras que valem para os dois produtos:
+
+- **Webhook é aviso, não prova**: o handler valida `x-signature`, consulta o recurso autenticado e confere referência, moeda e valor exato. `refunded`/`charged_back` apenas sinalizam para análise.
+- **`authorized_payment.status = processed` não significa pago**: a ativação recorrente exige `preapproval` autorizada e pagamento subjacente `approved`.
+- **Parâmetros de cobrança vêm do banco**: valor da `Subscription.amountCents`, parcelas `1` impostas no servidor, e-mail e referência nunca do corpo da notificação.
+- **Cartão não passa pelo servidor**: o número e o CVV são digitados em iframes do MercadoPago.js; chegam apenas o token de uso único, a bandeira e os 4 últimos dígitos.
+
 
 ## IA
 

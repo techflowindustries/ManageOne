@@ -1,0 +1,647 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * Ciclo de vida da assinatura recorrente, com o provedor e o banco simulados.
+ *
+ * O foco é o que **não** pode acontecer: liberar acesso sem pagamento
+ * aprovado, cobrar duas vezes a mesma mensalidade, cancelar apagando um
+ * período já pago ou confiar em `authorized_payment = processed`.
+ */
+
+const mocks = vi.hoisted(() => ({
+  subscriptionFindUnique: vi.fn(),
+  subscriptionUpdate: vi.fn(),
+  subscriptionUpdateMany: vi.fn(),
+  paymentFindUnique: vi.fn(),
+  paymentCreate: vi.fn(),
+  paymentUpdateMany: vi.fn(),
+  auditCreate: vi.fn(),
+  createPreapproval: vi.fn(),
+  getPreapproval: vi.fn(),
+  updatePreapprovalStatus: vi.fn(),
+  getAuthorizedPayment: vi.fn(),
+  searchAuthorizedPayments: vi.fn(),
+  searchPreapprovals: vi.fn(),
+  getPayment: vi.fn(),
+  activatePayment: vi.fn(),
+  updatePaymentProviderState: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  db: {
+    subscription: {
+      findUnique: mocks.subscriptionFindUnique,
+      update: mocks.subscriptionUpdate,
+      updateMany: mocks.subscriptionUpdateMany,
+    },
+    payment: {
+      findUnique: mocks.paymentFindUnique,
+      create: mocks.paymentCreate,
+      updateMany: mocks.paymentUpdateMany,
+    },
+    auditLog: { create: mocks.auditCreate },
+  },
+}));
+
+vi.mock("@/lib/payments/mercadopago/preapprovals", () => ({
+  createPreapproval: mocks.createPreapproval,
+  getPreapproval: mocks.getPreapproval,
+  updatePreapprovalStatus: mocks.updatePreapprovalStatus,
+  getAuthorizedPayment: mocks.getAuthorizedPayment,
+  searchAuthorizedPayments: mocks.searchAuthorizedPayments,
+  searchPreapprovals: mocks.searchPreapprovals,
+}));
+
+vi.mock("@/lib/payments/mercadopago/payments", () => ({
+  getPayment: mocks.getPayment,
+}));
+
+vi.mock("@/lib/payments/activate", () => ({
+  activatePayment: mocks.activatePayment,
+  updatePaymentProviderState: mocks.updatePaymentProviderState,
+}));
+
+const {
+  applyAuthorizedPayment,
+  cancelRecurringSubscription,
+  reconcileRecurringSubscription,
+  startRecurringSubscription,
+} = await import("@/lib/payments/subscriptions");
+
+const NOW = new Date("2026-12-13T12:00:00.000Z");
+const inDays = (days: number) => new Date(NOW.getTime() + days * 86_400_000);
+
+function subscriptionRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "sub_1",
+    companyId: "company_1",
+    amountCents: 4990,
+    status: "ATIVA",
+    billingMode: "PIX_MANUAL",
+    providerPreapprovalId: null,
+    providerStatus: null,
+    cardBrand: null,
+    cardLast4: null,
+    nextChargeAt: null,
+    cancelAtPeriodEnd: false,
+    currentPeriodEnd: inDays(20),
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  mocks.auditCreate.mockResolvedValue({});
+  mocks.subscriptionUpdate.mockResolvedValue({});
+  mocks.subscriptionUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.searchPreapprovals.mockResolvedValue([]);
+  mocks.updatePreapprovalStatus.mockResolvedValue({ id: "pre_1", status: "cancelled" });
+});
+
+describe("startRecurringSubscription", () => {
+  it("bloqueia uma segunda recorrência enquanto a primeira está autorizada", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+      }),
+    );
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-123456",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.createPreapproval).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+  });
+
+  it("cria a assinatura no provedor e guarda apenas bandeira e últimos 4 dígitos", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+    mocks.createPreapproval.mockResolvedValue({
+      id: "pre_new",
+      status: "authorized",
+      nextPaymentDate: "2026-12-20T00:00:00.000Z",
+      paymentMethodId: "visa",
+    });
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-123456",
+      cardBrand: "visa",
+      cardLast4: "•••• 4242",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.createPreapproval).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalReference: "company_1",
+        payerEmail: "cliente@exemplo.com",
+        cardTokenId: "token-123456",
+        amountCents: 4990,
+      }),
+    );
+
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
+    expect(update.data).toMatchObject({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_new",
+      providerStatus: "authorized",
+      cardLast4: "4242",
+      cancelAtPeriodEnd: false,
+    });
+    // Nada de PAN, CVV ou token de cartão é persistido.
+    expect(JSON.stringify(update.data)).not.toContain("token-123456");
+  });
+
+  it("adota uma assinatura autorizada órfã em vez de criar uma segunda", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+    mocks.searchPreapprovals.mockResolvedValue([
+      {
+        id: "pre_orphan",
+        status: "authorized",
+        nextPaymentDate: "2026-12-20T00:00:00.000Z",
+        paymentMethodId: "visa",
+      },
+    ]);
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-novo",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.createPreapproval).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ providerPreapprovalId: "pre_orphan", billingMode: "CARD_RECURRING" }),
+      }),
+    );
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: "subscription.card_recurring_recovered" }),
+      }),
+    );
+  });
+
+  it("encerra assinaturas vivas duplicadas e mantém apenas uma", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+    mocks.searchPreapprovals.mockResolvedValue([
+      { id: "pre_a", status: "authorized", nextPaymentDate: null },
+      { id: "pre_b", status: "authorized", nextPaymentDate: null },
+      { id: "pre_c", status: "pending", nextPaymentDate: null },
+    ]);
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-novo",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.createPreapproval).not.toHaveBeenCalled();
+    expect(mocks.updatePreapprovalStatus).toHaveBeenCalledWith("pre_b", "cancelled");
+    expect(mocks.updatePreapprovalStatus).toHaveBeenCalledWith("pre_c", "cancelled");
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalledWith("pre_a", "cancelled");
+  });
+
+  it("cancela no provedor a preapproval que perdeu a reivindicação local", async () => {
+    mocks.subscriptionFindUnique
+      .mockResolvedValueOnce(subscriptionRow())
+      .mockResolvedValueOnce({ providerPreapprovalId: "pre_other" });
+    mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.createPreapproval.mockResolvedValue({
+      id: "pre_new",
+      status: "authorized",
+      nextPaymentDate: null,
+    });
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-novo",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.updatePreapprovalStatus).toHaveBeenCalledWith("pre_new", "cancelled");
+  });
+
+  it("não cria nada quando não consegue verificar o provedor", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+    mocks.searchPreapprovals.mockRejectedValue(new Error("timeout"));
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-novo",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.createPreapproval).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancelRecurringSubscription", () => {
+  it("preserva o acesso até o fim do período pago", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+        currentPeriodEnd: inDays(15),
+      }),
+    );
+
+    const result = await cancelRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.updatePreapprovalStatus).toHaveBeenCalledWith("pre_1", "cancelled");
+
+    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    expect(update.data).toMatchObject({
+      providerStatus: "cancelled",
+      cancelAtPeriodEnd: true,
+      nextChargeAt: null,
+    });
+    expect(update.data.status).toBeUndefined();
+    expect(update.data.cancelledAt).toBeUndefined();
+  });
+
+  it("encerra a assinatura na hora quando o período já venceu", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+        currentPeriodEnd: inDays(-3),
+      }),
+    );
+
+    await cancelRecurringSubscription({ companyId: "company_1", actorUserId: "user_1" });
+
+    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    expect(update.data).toMatchObject({
+      providerStatus: "cancelled",
+      cancelAtPeriodEnd: false,
+      status: "CANCELADA",
+    });
+    expect(update.data.cancelledAt).toBeInstanceOf(Date);
+  });
+
+  it("não chama o provedor de novo quando já está cancelada", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "cancelled",
+        cancelAtPeriodEnd: true,
+      }),
+    );
+
+    const result = await cancelRecurringSubscription({ companyId: "company_1", actorUserId: null });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+  });
+
+  it("recusa cancelar quem nunca teve recorrência", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+
+    const result = await cancelRecurringSubscription({ companyId: "company_1", actorUserId: null });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("applyAuthorizedPayment", () => {
+  const recurring = subscriptionRow({
+    billingMode: "CARD_RECURRING",
+    providerPreapprovalId: "pre_1",
+    providerStatus: "authorized",
+  }) as never;
+
+  it("ignora cobrança de outra assinatura", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "outra_pre",
+      paymentId: "999",
+      status: "processed",
+    });
+
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result).toEqual({ applied: false, reason: "assinatura_divergente" });
+    expect(mocks.getPayment).not.toHaveBeenCalled();
+  });
+
+  it("não libera sem pagamento associado à cobrança", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: null,
+      status: "processed",
+    });
+
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result).toEqual({ applied: false, reason: "sem_pagamento" });
+    expect(mocks.activatePayment).not.toHaveBeenCalled();
+  });
+
+  it("`authorized_payment.processed` não basta: cobrança não aplicada fica de fora", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: "999",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "999",
+      status: "approved",
+      statusDetail: "accredited",
+      externalReference: "company_1",
+      amountCents: 4990,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: "2026-12-13T11:00:00.000Z",
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+    mocks.paymentCreate.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+
+    // A assinatura não está mais autorizada: nada de reativar por um aviso antigo.
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "cancelled",
+    });
+
+    expect(result).toEqual({ applied: false, reason: "preapproval_inactive" });
+    expect(mocks.activatePayment).not.toHaveBeenCalled();
+  });
+
+  it("cobra recusada marca o pagamento sem liberar acesso", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: "999",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "999",
+      status: "rejected",
+      statusDetail: "cc_rejected_insufficient_amount",
+      externalReference: "company_1",
+      amountCents: 4990,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: null,
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result.applied).toBe(false);
+    expect(mocks.activatePayment).not.toHaveBeenCalled();
+    expect(mocks.updatePaymentProviderState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentId: "pay_1",
+        providerStatus: "rejected",
+        markRejected: true,
+      }),
+    );
+  });
+
+  it("estorno de cobrança confirmada é registrado sem apagar o pagamento", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: "999",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "999",
+      status: "refunded",
+      statusDetail: "refunded",
+      externalReference: "company_1",
+      amountCents: 4990,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: "2026-12-13T11:00:00.000Z",
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "CONFIRMADO",
+    });
+
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result.applied).toBe(false);
+    expect(mocks.activatePayment).not.toHaveBeenCalled();
+    expect(mocks.updatePaymentProviderState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentId: "pay_1",
+        providerStatus: "refunded",
+        markRejected: false,
+      }),
+    );
+  });
+
+  it("ativa apenas com pagamento aprovado, valor exato e moeda BRL", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: "999",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "999",
+      status: "approved",
+      statusDetail: "accredited",
+      externalReference: "company_1",
+      amountCents: 4990,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: "2026-12-13T11:00:00.000Z",
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+    mocks.activatePayment.mockResolvedValue({ activated: true, periodEnd: inDays(30) });
+
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result).toEqual({ applied: true, activated: true, reason: "ativado" });
+    expect(mocks.activatePayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: "company_1",
+        paymentId: "pay_1",
+        amountCents: 4990,
+        method: "CARTAO",
+        providerPaymentId: "999",
+        providerStatus: "approved",
+        source: "webhook",
+        reviveRejected: true,
+      }),
+    );
+  });
+
+  it("valor diferente do plano não libera acesso", async () => {
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: "999",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "999",
+      status: "approved",
+      statusDetail: "accredited",
+      externalReference: "company_1",
+      amountCents: 1,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: "2026-12-13T11:00:00.000Z",
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+
+    const result = await applyAuthorizedPayment({
+      subscription: recurring,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result.applied).toBe(false);
+    expect(mocks.activatePayment).not.toHaveBeenCalled();
+  });
+});
+
+describe("reconcileRecurringSubscription", () => {
+  it("não consulta o provedor para quem está no Pix manual", async () => {
+    const result = await reconcileRecurringSubscription(subscriptionRow() as never);
+
+    expect(result).toEqual({ checked: 0, activated: 0, status: null });
+    expect(mocks.getPreapproval).not.toHaveBeenCalled();
+  });
+
+  it("recupera uma cobrança que o webhook perdeu", async () => {
+    const recurring = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+    });
+
+    mocks.getPreapproval.mockResolvedValue({
+      id: "pre_1",
+      status: "authorized",
+      nextPaymentDate: "2027-01-13T00:00:00.000Z",
+    });
+    mocks.subscriptionFindUnique.mockResolvedValue({ ...recurring });
+    mocks.searchAuthorizedPayments.mockResolvedValue([
+      { id: "ap_1", status: "processed", preapprovalId: "pre_1", paymentId: "999" },
+    ]);
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_1",
+      preapprovalId: "pre_1",
+      paymentId: "999",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "999",
+      status: "approved",
+      statusDetail: "accredited",
+      externalReference: "company_1",
+      amountCents: 4990,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: "2026-12-13T11:00:00.000Z",
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_1",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+    mocks.activatePayment.mockResolvedValue({ activated: true, periodEnd: inDays(30) });
+
+    const result = await reconcileRecurringSubscription(recurring as never);
+
+    expect(result.checked).toBe(1);
+    expect(result.activated).toBe(1);
+    expect(result.status).toBe("authorized");
+  });
+});

@@ -190,6 +190,7 @@ export async function POST(request: NextRequest) {
       source: "webhook",
       reference: payment.reference,
       providerPaymentId,
+      reviveRejected: true,
     });
 
     if (!result.activated) {

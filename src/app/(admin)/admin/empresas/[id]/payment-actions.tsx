@@ -4,7 +4,13 @@ import { useActionState } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/card";
-import { confirmPaymentAction, rejectPaymentAction, setSubscriptionStatusAction } from "../../actions";
+import {
+  adminCancelRecurringAction,
+  adminSyncRecurringAction,
+  confirmPaymentAction,
+  rejectPaymentAction,
+  setSubscriptionStatusAction,
+} from "../../actions";
 
 type AdminState = { error?: string; success?: string };
 
@@ -46,7 +52,7 @@ export function ConfirmPaymentForm({ companyId, paymentId }: { companyId: string
         {pending ? "Confirmando..." : paymentId ? "Confirmar este Pix" : "Registrar Pix recebido e ativar"}
       </Button>
       <p className="text-[11px] text-muted">
-        A confirmação ativa a assinatura por 30 dias contados a partir do vencimento atual (ou de hoje, se vencida).
+        A confirmação renova a assinatura por um mês a partir do vencimento atual (ou de hoje, se vencida).
       </p>
     </form>
   );
@@ -90,5 +96,53 @@ export function SubscriptionStatusForm({ companyId, active }: { companyId: strin
           : "Reativar exige um período de assinatura ainda válido."}
       </p>
     </form>
+  );
+}
+
+/**
+ * Controles da cobrança recorrente vistos pelo suporte.
+ *
+ * Cancelar aqui é o mesmo caminho do cliente (`cancelRecurringSubscription`):
+ * encerra as cobranças futuras no provedor e mantém o acesso pago.
+ */
+export function AdminRecurringControls({
+  companyId,
+  providerStatus,
+  cancelled,
+}: {
+  companyId: string;
+  providerStatus: string | null;
+  cancelled: boolean;
+}) {
+  const [cancelState, cancelAction, cancelling] = useActionState(adminCancelRecurringAction, {} as AdminState);
+  const [syncState, syncAction, syncing] = useActionState(adminSyncRecurringAction, {} as AdminState);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <form action={syncAction}>
+          <input type="hidden" name="companyId" value={companyId} />
+          <Button type="submit" size="sm" variant="outline" disabled={syncing}>
+            {syncing ? "Consultando..." : "Atualizar estado"}
+          </Button>
+        </form>
+        {!cancelled ? (
+          <form action={cancelAction}>
+            <input type="hidden" name="companyId" value={companyId} />
+            <Button type="submit" size="sm" variant="danger" disabled={cancelling}>
+              {cancelling ? "Cancelando..." : "Cancelar recorrência"}
+            </Button>
+          </form>
+        ) : null}
+      </div>
+      <Feedback state={syncState} />
+      <Feedback state={cancelState} />
+      <p className="text-[11px] leading-relaxed text-muted">
+        {providerStatus
+          ? `Estado no provedor: ${providerStatus}. `
+          : "Nenhum estado do provedor registrado. "}
+        Cancelar encerra as cobranças futuras e preserva o acesso até o fim do período pago.
+      </p>
+    </div>
   );
 }

@@ -4,9 +4,10 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Company, CompanyModule, CompanySettings, Membership, ModuleKey, Subscription, User } from "@prisma/client";
 import { db } from "@/lib/db";
-import { SESSION_COOKIE } from "@/lib/config";
+import { SESSION_COOKIE, SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
 import { hashToken } from "@/lib/auth/tokens";
 import { canAccessModule } from "@/lib/permissions";
+import { hasActiveAccess } from "@/lib/payments/billing-rules";
 
 export type SessionMembership = Membership & {
   company: Company & { settings: CompanySettings | null; modules: CompanyModule[] };
@@ -101,7 +102,7 @@ export async function requirePlatformAdmin(): Promise<AuthSession> {
 export async function requireActiveSubscription(): Promise<AuthSession & { membership: SessionMembership; subscription: Subscription }> {
   const session = await requireMembership();
   const sub = session.subscription;
-  if (!sub || sub.status !== "ATIVA" || !sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() <= Date.now()) {
+  if (!sub || sub.status !== "ATIVA" || !hasActiveAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS)) {
     redirect("/assinatura");
   }
   return session as AuthSession & { membership: SessionMembership; subscription: Subscription };

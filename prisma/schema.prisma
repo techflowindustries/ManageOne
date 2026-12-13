@@ -116,6 +116,14 @@ enum PaymentMethod {
   PIX
   MANUAL
   OUTRO
+  /// Cartão de crédito (Checkout Transparente / Orders API). Nunca armazena PAN ou CVV.
+  CARTAO
+}
+
+/// Como a empresa paga a mensalidade. Um modo por vez, para não cobrar em dobro.
+enum BillingMode {
+  PIX_MANUAL
+  CARD_RECURRING
 }
 
 enum AiRole {
@@ -537,6 +545,17 @@ model Subscription {
   plan               String             @default("GESTAO360_COMPLETO")
   amountCents        Int                @default(4990)
   status             SubscriptionStatus @default(AGUARDANDO_PAGAMENTO)
+  /// Forma de cobrança vigente. PIX_MANUAL mantém o fluxo atual (QR + confirmação).
+  billingMode        BillingMode        @default(PIX_MANUAL)
+  /// Assinatura recorrente no Mercado Pago (preapproval). Único por empresa.
+  providerPreapprovalId String?         @unique
+  /// Status bruto devolvido pelo provedor (authorized, paused, cancelled...).
+  providerStatus     String?
+  cardBrand          String?
+  cardLast4          String?
+  nextChargeAt       DateTime?
+  /// true quando o cliente pediu cancelamento e o acesso segue até o fim do período pago.
+  cancelAtPeriodEnd  Boolean            @default(false)
   startedAt          DateTime?
   currentPeriodStart DateTime?
   currentPeriodEnd   DateTime?
@@ -551,6 +570,7 @@ model Subscription {
 
   @@index([status])
   @@index([currentPeriodEnd])
+  @@index([nextChargeAt])
 }
 
 model Payment {
@@ -574,6 +594,15 @@ model Payment {
   /** Imagem PNG do QR em base64, do próprio provedor. */
   pixQrBase64       String?
   pixExpiresAt      DateTime?
+  /** Id da order no Mercado Pago (Orders API). Único para idempotência. */
+  providerOrderId              String?   @unique
+  /** Id da cobrança recorrente (authorized_payment) que gerou este pagamento. */
+  providerAuthorizedPaymentId  String?   @unique
+  /** Status bruto e detalhe devolvidos pelo provedor. */
+  providerStatus               String?
+  providerStatusDetail         String?
+  /** Página de pagamento do provedor (QR renderizado + copia e cola). */
+  pixTicketUrl                 String?
   createdAt      DateTime      @default(now())
   company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
@@ -582,6 +611,30 @@ model Payment {
   @@index([companyId, createdAt])
   @@index([status])
   @@index([paidAt])
+}
+
+/**
+ * Registro de cada notificação recebida do provedor.
+ *
+ * `dedupeKey` é única: o mesmo aviso não é processado duas vezes, mesmo que o
+ * Mercado Pago reenvie por 15 minutos seguidos. Uma tentativa que falhou fica
+ * com `processedAt` nulo e pode ser repetida.
+ */
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  dedupeKey   String    @unique
+  topic       String
+  resourceId  String
+  eventId     String?
+  action      String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  result      String?
+
+  @@index([topic, resourceId])
+  @@index([receivedAt])
+  @@index([provider])
 }
 
 model AiConversation {

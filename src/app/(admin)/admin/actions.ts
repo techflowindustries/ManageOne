@@ -10,6 +10,7 @@ import { destroySession } from "@/lib/auth/manage-session";
 import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { notifyCompany } from "@/lib/services/notifications";
 import { activatePayment } from "@/lib/payments/activate";
+import { cancelRecurringSubscription, syncPreapproval } from "@/lib/payments/subscriptions";
 import { PLAN_PRICE_CENTS } from "@/lib/config";
 
 /** Validade do link manual enviado pelo suporte (WhatsApp, telefone, etc.). */
@@ -180,6 +181,84 @@ export async function setSubscriptionStatusAction(_prev: { error?: string; succe
   revalidatePath(`/admin/empresas/${companyId}`);
   revalidatePath("/assinatura");
   return { success: "Assinatura atualizada." };
+}
+
+/**
+ * Cancela a cobrança automática em nome do cliente (suporte).
+ *
+ * Mesma regra do cliente: encerra as cobranças futuras no provedor e preserva
+ * o acesso até o fim do período pago. Nunca marca a assinatura como CANCELADA
+ * com período ainda válido.
+ */
+export async function adminCancelRecurringAction(
+  _prev: { error?: string; success?: string },
+  formData: FormData,
+) {
+  const session = await requirePlatformAdmin();
+  const companyId = String(formData.get("companyId") ?? "");
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Assinatura não encontrada." };
+  if (!subscription.providerPreapprovalId) {
+    return { error: "Esta empresa não possui cobrança recorrente." };
+  }
+
+  try {
+    const result = await cancelRecurringSubscription({
+      companyId,
+      actorUserId: session.user.id,
+      byAdmin: true,
+    });
+    if (!result.ok) return { error: result.reason };
+
+    await notifyCompany({
+      companyId,
+      type: "ASSINATURA",
+      title: "Cobrança automática cancelada",
+      message: subscription.currentPeriodEnd
+        ? `As cobranças futuras no cartão foram encerradas. Seu acesso continua até ${subscription.currentPeriodEnd.toLocaleDateString(
+            "pt-BR",
+            { timeZone: "America/Sao_Paulo" },
+          )}.`
+        : "As cobranças futuras no cartão foram encerradas.",
+      priority: "MEDIA",
+      link: "/assinatura",
+    });
+
+    revalidatePath("/admin");
+    revalidatePath(`/admin/empresas/${companyId}`);
+    revalidatePath("/assinatura");
+    return { success: "Cobrança recorrente cancelada. O acesso segue até o fim do período pago." };
+  } catch (error) {
+    console.error(
+      "[admin] falha ao cancelar recorrência",
+      error instanceof Error ? error.message : "erro",
+    );
+    return { error: "O provedor não confirmou o cancelamento. Tente novamente em instantes." };
+  }
+}
+
+/** Consulta o estado da assinatura recorrente no provedor (sem liberar acesso). */
+export async function adminSyncRecurringAction(
+  _prev: { error?: string; success?: string },
+  formData: FormData,
+) {
+  await requirePlatformAdmin();
+  const companyId = String(formData.get("companyId") ?? "");
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription?.providerPreapprovalId) {
+    return { error: "Esta empresa não possui cobrança recorrente." };
+  }
+
+  try {
+    const synced = await syncPreapproval(subscription);
+    revalidatePath(`/admin/empresas/${companyId}`);
+    return { success: `Estado no provedor: ${synced.status ?? "desconhecido"}.` };
+  } catch (error) {
+    console.error("[admin] falha ao sincronizar recorrência", error instanceof Error ? error.message : "erro");
+    return { error: "Não foi possível consultar o provedor agora." };
+  }
 }
 
 /**

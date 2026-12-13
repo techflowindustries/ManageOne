@@ -9,7 +9,9 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatCurrency, formatDate, formatDateTime, relativeTime } from "@/lib/format";
 import { roleLabel, subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
-import { ConfirmPaymentForm, RejectPaymentForm, SubscriptionStatusForm } from "./payment-actions";
+import { hasActiveAccess } from "@/lib/payments/billing-rules";
+import { SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
+import { AdminRecurringControls, ConfirmPaymentForm, RejectPaymentForm, SubscriptionStatusForm } from "./payment-actions";
 import { PasswordLinkForm } from "./password-link-form";
 
 export const metadata: Metadata = { title: "Empresa" };
@@ -40,11 +42,43 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
 
   if (!company) notFound();
 
+  // Eventos do provedor relacionados a esta empresa: ids de order, pagamento,
+  // cobrança recorrente e a assinatura (preapproval). `WebhookEvent` não tem
+  // companyId, então o vínculo é feito pelos identificadores do provedor.
+  const providerResourceIds = Array.from(
+    new Set(
+      [
+        ...company.payments.flatMap((payment) => [
+          payment.providerOrderId,
+          payment.providerPaymentId,
+          payment.providerAuthorizedPaymentId,
+        ]),
+        company.subscription?.providerPreapprovalId ?? null,
+      ].filter((value): value is string => Boolean(value)),
+    ),
+  );
+
+  const webhookEvents = providerResourceIds.length
+    ? await db.webhookEvent.findMany({
+        where: { resourceId: { in: providerResourceIds } },
+        orderBy: { receivedAt: "desc" },
+        take: 12,
+        select: {
+          id: true,
+          topic: true,
+          resourceId: true,
+          result: true,
+          receivedAt: true,
+          processedAt: true,
+        },
+      })
+    : [];
+
   const pendingPayment = company.payments.find((payment) => payment.status === "PENDENTE");
   const now = new Date();
   const subActive =
     company.subscription?.status === "ATIVA" &&
-    Boolean(company.subscription.currentPeriodEnd && company.subscription.currentPeriodEnd.getTime() > now.getTime());
+    hasActiveAccess(company.subscription, now, SUBSCRIPTION_GRACE_DAYS);
 
   return (
     <div className="space-y-4">
@@ -80,11 +114,20 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
               {pendingPayment ? (
                 <div className="rounded-lg border border-[#f5e3c6] bg-warning-soft/50 p-3">
                   <p className="text-[12.5px] font-semibold text-[#7a4807]">
-                    Pix pendente de {formatCurrency(pendingPayment.amountCents)} · {relativeTime(pendingPayment.createdAt)}
+                    {pendingPayment.providerOrderId ? "Cobrança automática pendente" : "Pix pendente"} de{" "}
+                    {formatCurrency(pendingPayment.amountCents)} · {relativeTime(pendingPayment.createdAt)}
                   </p>
                   <p className="mt-0.5 text-[11.5px] text-[#7a4807]/80">
-                    Confira o extrato antes de confirmar. A confirmação é manual e ativa a assinatura.
+                    {pendingPayment.providerOrderId
+                      ? "A liberação é automática quando o provedor confirmar. Confirme manualmente só depois de conferir o extrato."
+                      : "Confira o extrato antes de confirmar. A confirmação é manual e renova a assinatura."}
                   </p>
+                  {pendingPayment.providerOrderId ? (
+                    <p className="mt-1 truncate text-[11px] text-[#7a4807]/70">
+                      Order: {pendingPayment.providerOrderId}
+                      {pendingPayment.providerStatus ? ` · ${pendingPayment.providerStatus}` : ""}
+                    </p>
+                  ) : null}
                   <div className="mt-2">
                     <ConfirmPaymentForm companyId={company.id} paymentId={pendingPayment.id} />
                   </div>
@@ -94,8 +137,8 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                 <div className="rounded-lg border border-line p-3">
                   <p className="text-[12.5px] font-semibold text-ink">Registrar Pix recebido</p>
                   <p className="mt-0.5 text-[11.5px] text-muted">
-                    Use quando o valor já estiver disponível na conta. O sistema cria o pagamento confirmado e ativa a
-                    assinatura por 30 dias.
+                    Use quando o valor já estiver disponível na conta. O sistema cria o pagamento confirmado e renova a
+                    assinatura por um mês.
                   </p>
                   <div className="mt-2">
                     <ConfirmPaymentForm companyId={company.id} />
@@ -114,7 +157,18 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                         {payment.status === "CONFIRMADO" ? "Confirmado" : payment.status === "RECUSADO" ? "Recusado" : "Pendente"}
                       </Badge>
                       <span className="text-[11px] text-muted">{formatDateTime(payment.paidAt ?? payment.createdAt)}</span>
+                      <span className="text-[11px] text-muted">
+                        · {payment.method === "CARTAO" ? "Cartão" : payment.method === "PIX" ? "Pix" : "Manual"}
+                        {payment.providerAuthorizedPaymentId
+                          ? " recorrente"
+                          : payment.providerOrderId
+                            ? " automático"
+                            : ""}
+                      </span>
                       {payment.reference ? <span className="text-[11px] text-muted">· {payment.reference}</span> : null}
+                      {payment.providerStatus && payment.status !== "CONFIRMADO" ? (
+                        <span className="text-[11px] text-muted">· {payment.providerStatus}</span>
+                      ) : null}
                       {payment.status === "PENDENTE" && pendingPayment?.id !== payment.id ? (
                         <span className="ml-auto text-[11px] font-medium text-warning">aguardando</span>
                       ) : null}
@@ -220,6 +274,12 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                     <span className="font-medium tabular-nums text-ink">{formatCurrency(company.subscription.amountCents)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
+                    <span className="text-muted">Modo de cobrança</span>
+                    <span className="text-ink">
+                      {company.subscription.billingMode === "CARD_RECURRING" ? "Cartão recorrente" : "Pix mensal"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
                     <span className="text-muted">Início</span>
                     <span className="text-ink">{formatDate(company.subscription.startedAt)}</span>
                   </div>
@@ -228,12 +288,51 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                     <span className="text-ink">{formatDate(company.subscription.currentPeriodEnd)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
+                    <span className="text-muted">Próxima cobrança</span>
+                    <span className="text-ink">{formatDate(company.subscription.nextChargeAt)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
                     <span className="text-muted">Último pagamento</span>
                     <span className="text-ink">{formatDate(company.subscription.lastPaymentAt)}</span>
                   </div>
+
+                  {company.subscription.providerPreapprovalId ? (
+                    <div className="space-y-1 border-t border-line pt-2.5">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-muted">Cartão</span>
+                        <span className="text-ink">
+                          {company.subscription.cardBrand
+                            ? company.subscription.cardBrand.toUpperCase()
+                            : "—"}{" "}
+                          {company.subscription.cardLast4 ? `•••• ${company.subscription.cardLast4}` : ""}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-muted">Estado no provedor</span>
+                        <span className="text-ink">{company.subscription.providerStatus ?? "—"}</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-muted">Preapproval</span>
+                        <span className="max-w-[60%] truncate text-right font-mono text-[10.5px] text-muted">
+                          {company.subscription.providerPreapprovalId}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div className="border-t border-line pt-2.5">
                     <SubscriptionStatusForm companyId={company.id} active={Boolean(subActive)} />
                   </div>
+
+                  {company.subscription.providerPreapprovalId ? (
+                    <div className="border-t border-line pt-2.5">
+                      <AdminRecurringControls
+                        companyId={company.id}
+                        providerStatus={company.subscription.providerStatus}
+                        cancelled={(company.subscription.providerStatus ?? "").toLowerCase() === "cancelled"}
+                      />
+                    </div>
+                  ) : null}
                 </>
               ) : (
                 <p className="text-muted">Nenhuma assinatura registrada para esta empresa.</p>
@@ -267,6 +366,35 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                 <span className="tabular-nums text-ink">{company._count.workOrders}</span>
               </div>
             </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Eventos do provedor</CardTitle>
+              <span className="text-[11.5px] text-muted">
+                {webhookEvents.length === 0 ? "nenhum" : `${webhookEvents.length} recente(s)`}
+              </span>
+            </CardHeader>
+            <div className="divide-y divide-line">
+              {webhookEvents.length === 0 ? (
+                <p className="px-4 py-3 text-[12px] text-muted">
+                  Nenhuma notificação do Mercado Pago vinculada a esta empresa.
+                </p>
+              ) : (
+                webhookEvents.map((event) => (
+                  <div key={event.id} className="px-4 py-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11.5px] font-medium text-ink">{event.topic}</span>
+                      <Badge tone={event.processedAt ? "success" : "warning"}>
+                        {event.processedAt ? "processado" : "pendente"}
+                      </Badge>
+                      <span className="ml-auto text-[11px] text-muted">{relativeTime(event.receivedAt)}</span>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-muted">{event.result ?? "sem resultado"}</p>
+                  </div>
+                ))
+              )}
+            </div>
           </Card>
         </div>
       </div>

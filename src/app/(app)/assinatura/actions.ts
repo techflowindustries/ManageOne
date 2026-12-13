@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireMembership, getClientIp } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
-import { PLAN_PRICE_CENTS, PIX_AUTOMATIC_ENABLED, PIX_PROVIDER, PLAN_NAME } from "@/lib/config";
+import { MERCADOPAGO_ENV_ISSUE_CODE, PLAN_PRICE_CENTS, PIX_AUTOMATIC_ENABLED, PIX_PROVIDER, PLAN_NAME } from "@/lib/config";
 import { createPixCharge, getPixPayment, PixProviderError } from "@/lib/payments/mercadopago";
 import { decideActivation } from "@/lib/payments/rules";
 import { activatePayment } from "@/lib/payments/activate";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
 
 export type PixChargeState = { error?: string; success?: string; info?: string };
 
@@ -17,6 +18,14 @@ const MAX_CHARGES_PER_WINDOW = 3;
 
 const NOT_CONFIGURED =
   "A cobrança automática ainda não está configurada neste ambiente. Use o Pix copia e cola ou fale com o suporte.";
+const CONFIG_INVALID =
+  "A cobrança automática está indisponível por uma inconsistência na configuração do ambiente. Fale com o suporte.";
+
+/** Distingue "desligado" de "ambiente declarado errado" sem expor variáveis. */
+function notConfiguredMessage(): string {
+  const code = MERCADOPAGO_ENV_ISSUE_CODE;
+  return code === "missing_environment" || code === "invalid_environment" ? CONFIG_INVALID : NOT_CONFIGURED;
+}
 
 function describeProviderError(error: unknown): string {
   if (error instanceof PixProviderError) {
@@ -38,7 +47,7 @@ export async function createPixChargeAction(
 ): Promise<PixChargeState> {
   const session = await requireMembership();
   if (session.membership.role === "FUNCIONARIO") return { error: "Apenas o responsável pode gerar a cobrança." };
-  if (!PIX_AUTOMATIC_ENABLED) return { error: NOT_CONFIGURED };
+  if (!PIX_AUTOMATIC_ENABLED) return { error: notConfiguredMessage() };
 
   const companyId = session.membership.companyId;
   const now = new Date();
@@ -62,6 +71,30 @@ export async function createPixChargeAction(
   if (reusable) {
     revalidatePath("/assinatura");
     return { success: "A cobrança em aberto continua válida. Pague o QR Code abaixo." };
+  }
+
+  // Bloqueio atômico contra dois cliques simultâneos: sem ele, ambas as
+  // requisições passariam pelas checagens antes de qualquer cobrança ser
+  // gravada e o cliente teria dois QRs pagáveis.
+  const creationLock = await consumeRateLimit(`pix-create:${companyId}`, 1, 20);
+  if (!creationLock.ok) {
+    return { info: "Já existe uma cobrança sendo gerada. Aguarde alguns segundos e tente novamente." };
+  }
+
+  // Criação em andamento/falha incerta: não gera uma segunda cobrança.
+  const inFlight = await db.payment.findFirst({
+    where: {
+      companyId,
+      provider: PIX_PROVIDER,
+      status: "PENDENTE",
+      providerPaymentId: null,
+      createdAt: { gte: new Date(now.getTime() - 5 * 60_000) },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  if (inFlight) {
+    return { info: "A cobrança anterior ainda está sendo confirmada pelo Mercado Pago. Aguarde alguns instantes." };
   }
 
   const recent = await db.payment.count({
@@ -104,10 +137,28 @@ export async function createPixChargeAction(
       payerEmail: session.user.email,
     });
   } catch (error) {
-    // Nada foi cobrado: remove o registro vazio para não poluir o histórico.
-    await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
+    // Timeout/rede: a cobrança pode existir no provedor. Apagar o Payment
+    // perderia a referência e o webhook não encontraria a assinatura.
+    const uncertain =
+      error instanceof PixProviderError && (error.status === null || error.status >= 500);
+
+    if (uncertain) {
+      await db.payment
+        .update({
+          where: { id: payment.id },
+          data: { notes: "Falha incerta ao criar a cobrança Pix; conferir no provedor." },
+        })
+        .catch(() => undefined);
+    } else {
+      await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
+    }
+
     console.error("[pix] falha ao criar cobrança", error instanceof Error ? error.message : "erro");
-    return { error: describeProviderError(error) };
+    return {
+      error: uncertain
+        ? "O Mercado Pago não confirmou a criação da cobrança. Aguarde alguns instantes e verifique antes de gerar outra."
+        : describeProviderError(error),
+    };
   }
 
   const expiresAt = charge.expiresAt ?? new Date(now.getTime() + 24 * 60 * 60 * 1000);
@@ -146,7 +197,7 @@ export async function checkPixChargeAction(
 ): Promise<PixChargeState> {
   const session = await requireMembership();
   if (session.membership.role === "FUNCIONARIO") return { error: "Apenas o responsável pode verificar a cobrança." };
-  if (!PIX_AUTOMATIC_ENABLED) return { error: NOT_CONFIGURED };
+  if (!PIX_AUTOMATIC_ENABLED) return { error: notConfiguredMessage() };
 
   const companyId = session.membership.companyId;
 
@@ -154,14 +205,17 @@ export async function checkPixChargeAction(
     where: {
       companyId,
       provider: PIX_PROVIDER,
-      status: "PENDENTE",
+      // Uma cobrança marcada RECUSADO localmente (expiração ou substituição)
+      // ainda pode ter sido paga no provedor; o que vale é a consulta abaixo.
+      status: { in: ["PENDENTE", "RECUSADO"] },
       providerPaymentId: { not: null },
+      createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) },
     },
     orderBy: { createdAt: "desc" },
   });
 
   if (!pending?.providerPaymentId) {
-    return { error: "Não há cobrança automática em aberto. Gere um novo QR Code Pix." };
+    return { error: "Não há cobrança automática recente. Gere um novo QR Code Pix." };
   }
 
   let providerPayment;
@@ -219,6 +273,7 @@ export async function checkPixChargeAction(
     source: "check",
     reference: pending.reference,
     providerPaymentId: pending.providerPaymentId,
+    reviveRejected: true,
   });
 
   revalidatePath("/assinatura");

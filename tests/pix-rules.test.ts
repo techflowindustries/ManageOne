@@ -69,7 +69,7 @@ describe("decideActivation", () => {
     ).toEqual({ action: "ignore", reason: "already_confirmed" });
   });
 
-  it("ignora pagamento recusado anteriormente", () => {
+  it("reconhece pagamento aprovado depois de expiração/recusa local", () => {
     expect(
       decideActivation({
         providerStatus: "approved",
@@ -77,7 +77,7 @@ describe("decideActivation", () => {
         paidAmountCents: 4990,
         payment: { status: "RECUSADO", amountCents: 4990 },
       }),
-    ).toEqual({ action: "ignore", reason: "rejected" });
+    ).toEqual({ action: "activate" });
   });
 
   it("não libera quando o valor pago é diferente do cobrado", () => {

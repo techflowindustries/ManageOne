@@ -1,0 +1,500 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { requireMembership } from "@/lib/auth/session";
+import { audit } from "@/lib/audit";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
+import {
+  MERCADOPAGO_ENV_ISSUE_CODE,
+  MP_CARD_RECURRING_ENABLED,
+  MP_PIX_ORDERS_ENABLED,
+  PLAN_NAME,
+  PLAN_PRICE_CENTS,
+  PIX_PROVIDER,
+} from "@/lib/config";
+import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
+import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES } from "@/lib/payments/mercadopago/orders";
+import { canStartPix, canStartRecurring } from "@/lib/payments/billing-rules";
+import {
+  cancelRecurringSubscription,
+  reconcileRecurringSubscription,
+  startRecurringSubscription,
+  syncPreapproval,
+} from "@/lib/payments/subscriptions";
+import { processWebhook } from "@/lib/payments/webhook-processor";
+
+/**
+ * Server Actions de cobrança.
+ *
+ * Regras aplicadas em toda action:
+ * - sessão + empresa ativa vindas do servidor (nunca de campo do formulário);
+ * - apenas gestor (proprietário/administrador) mexe em dinheiro;
+ * - valor sempre de `Subscription.amountCents`;
+ * - flag do recurso precisa estar ligada;
+ * - rate limit no banco antes de falar com o provedor;
+ * - nada de cartão trafega para cá: só o token de uso único.
+ */
+
+export type BillingState = { error?: string; success?: string; info?: string };
+
+const PIX_NOT_CONFIGURED =
+  "A cobrança Pix automática não está habilitada neste ambiente. Use o Pix copia e cola ou fale com o suporte.";
+const CARD_NOT_CONFIGURED =
+  "A assinatura no cartão não está habilitada neste ambiente. Use o Pix mensal ou fale com o suporte.";
+const NOT_MANAGER = "Apenas o proprietário ou um administrador pode alterar a cobrança.";
+const CONFIG_INVALID =
+  "A cobrança automática está indisponível por uma inconsistência na configuração do ambiente. Fale com o suporte.";
+
+/**
+ * Mensagem exibida quando o recurso está desligado.
+ *
+ * Diferencia "recurso não habilitado" de "ambiente mal configurado" sem expor
+ * qual variável falta (detalhe fica no `/api/health`, para o operador).
+ */
+function unavailableMessage(fallback: string): string {
+  const code = MERCADOPAGO_ENV_ISSUE_CODE;
+  return code === "missing_environment" || code === "invalid_environment"
+    ? CONFIG_INVALID
+    : fallback;
+}
+
+function describeProviderError(error: unknown): string {
+  if (error instanceof MercadoPagoError) {
+    if (error.status === 401 || error.status === 403) {
+      return "O provedor recusou a credencial do servidor. Fale com o suporte.";
+    }
+    if (error.status === 400 || error.status === 402 || error.status === 422) {
+      return `O provedor recusou a solicitação: ${error.message}`;
+    }
+    if (error.code === "timeout") {
+      return "O Mercado Pago não respondeu a tempo. Tente novamente em instantes.";
+    }
+  }
+  return "Não foi possível falar com o Mercado Pago agora. Tente novamente em instantes.";
+}
+
+async function currentCompany() {
+  const session = await requireMembership();
+  return {
+    session,
+    companyId: session.membership.companyId,
+    isManager: session.membership.role !== "FUNCIONARIO",
+  };
+}
+
+function revalidateBilling() {
+  revalidatePath("/assinatura");
+  revalidatePath("/painel");
+  revalidatePath("/admin");
+}
+
+/* ------------------------------------------------------------------ Pix --- */
+
+/**
+ * Cria uma order Pix (Orders API).
+ *
+ * A referência externa é o id do `Payment` local — única, curta e sem dado
+ * pessoal. O QR fica salvo no pagamento para sobreviver a recarregamentos.
+ */
+export async function createPixOrderAction(
+  _prev: BillingState,
+  _formData: FormData,
+): Promise<BillingState> {
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+  if (!MP_PIX_ORDERS_ENABLED) return { error: unavailableMessage(PIX_NOT_CONFIGURED) };
+
+  const limit = await consumeRateLimit(`pix-order:${companyId}`, 5, 10 * 60);
+  if (!limit.ok) {
+    return { error: "Você gerou várias cobranças em pouco tempo. Aguarde alguns minutos." };
+  }
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Não encontramos a assinatura desta empresa." };
+  if (!canStartPix(subscription)) {
+    return {
+      error:
+        "Sua empresa está no cartão recorrente. Cancele a recorrência antes de gerar um Pix, para não pagar duas vezes.",
+    };
+  }
+
+  const now = new Date();
+
+  // Reaproveita a cobrança ainda válida — nada de dois QRs concorrentes.
+  const reusable = await db.payment.findFirst({
+    where: {
+      companyId,
+      provider: PIX_PROVIDER,
+      method: "PIX",
+      status: "PENDENTE",
+      providerOrderId: { not: null },
+      pixCode: { not: null },
+      pixExpiresAt: { gt: new Date(now.getTime() + 60_000) },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  if (reusable) {
+    revalidateBilling();
+    return { info: "A cobrança em aberto continua válida. Pague o QR Code abaixo." };
+  }
+
+  // Dois cliques simultâneos passariam pelas checagens acima antes de qualquer
+  // um gravar `providerOrderId`, gerando dois QRs pagáveis. Este bloqueio
+  // atômico (uma criação a cada 20s por empresa) fecha a corrida.
+  const creationLock = await consumeRateLimit(`pix-order-create:${companyId}`, 1, 20);
+  if (!creationLock.ok) {
+    return { info: "Já existe uma cobrança sendo gerada. Aguarde alguns segundos e recarregue a página." };
+  }
+
+  // O provedor pode ter aceitado uma order cuja resposta se perdeu. Criar
+  // outra agora poderia gerar dois QRs pagáveis; espera a janela de incerteza.
+  const uncertain = await db.payment.findFirst({
+    where: {
+      companyId,
+      provider: PIX_PROVIDER,
+      method: "PIX",
+      status: "PENDENTE",
+      providerOrderId: null,
+      createdAt: { gte: new Date(now.getTime() - 10 * 60_000) },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  if (uncertain) {
+    return {
+      info: "A cobrança anterior ainda está sendo confirmada pelo Mercado Pago. Aguarde alguns instantes antes de gerar outra.",
+    };
+  }
+
+  const amountCents = subscription.amountCents || PLAN_PRICE_CENTS;
+
+  const payment = await db.payment.create({
+    data: {
+      companyId,
+      subscriptionId: subscription.id,
+      amountCents,
+      method: "PIX",
+      status: "PENDENTE",
+      provider: PIX_PROVIDER,
+      notes: "Cobrança Pix via Orders API.",
+    },
+  });
+
+  try {
+    const order = await createPixOrder({
+      paymentId: payment.id,
+      amountCents,
+      payerEmail: session.user.email,
+      description: `${PLAN_NAME} - mensalidade`,
+    });
+
+    const pix = order.payments.find((item) => item.qrCode || item.ticketUrl) ?? order.payments[0] ?? null;
+    if (!order.id || !pix) {
+      await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
+      return { error: "O provedor não devolveu os dados do QR Code. Tente novamente." };
+    }
+
+    // A validade vem do provedor (`date_of_expiration`); se ele não devolver,
+    // usa o mesmo prazo enviado na criação. Nada de 24h "por margem": a UI
+    // mostraria um QR válido por muito mais tempo do que realmente é.
+    const providerExpiry = pix.expiresAt ? new Date(pix.expiresAt) : null;
+    const expiresAt =
+      providerExpiry && !Number.isNaN(providerExpiry.getTime()) && providerExpiry.getTime() > now.getTime()
+        ? providerExpiry
+        : new Date(now.getTime() + PIX_ORDER_EXPIRY_MINUTES * 60_000);
+
+    await db.payment.update({
+      where: { id: payment.id },
+      data: {
+        providerOrderId: order.id,
+        providerPaymentId: pix.id || null,
+        providerStatus: order.status,
+        providerStatusDetail: order.statusDetail,
+        pixCode: pix.qrCode,
+        pixQrBase64: pix.qrCodeBase64,
+        pixTicketUrl: pix.ticketUrl,
+        pixExpiresAt: expiresAt,
+      },
+    });
+
+    await audit({
+      companyId,
+      actorUserId: session.user.id,
+      action: "payment.pix_order_created",
+      entity: "Payment",
+      entityId: payment.id,
+      metadata: { amount: amountCents, providerOrderId: order.id, providerStatus: order.status },
+    });
+
+    revalidateBilling();
+    return {
+      success:
+        "Cobrança Pix gerada. O acesso é liberado automaticamente assim que o Mercado Pago confirmar o pagamento.",
+    };
+  } catch (error) {
+    // Timeout/5xx: o provedor pode ter criado a order. Apagar o Payment aqui
+    // perderia a referência e deixaria uma cobrança órfã que nunca ativa.
+    const uncertain =
+      error instanceof MercadoPagoError &&
+      (error.code === "timeout" || error.code === "network_error" || (error.status ?? 0) >= 500);
+
+    if (uncertain) {
+      await db.payment
+        .update({
+          where: { id: payment.id },
+          data: { notes: "Falha incerta ao criar a order Pix; conferir no provedor." },
+        })
+        .catch(() => undefined);
+    } else {
+      await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
+    }
+
+    console.error("[billing] falha ao criar order Pix", error instanceof Error ? error.message : "erro");
+    return {
+      error: uncertain
+        ? "O Mercado Pago não confirmou a criação da cobrança. Aguarde alguns instantes e verifique antes de gerar outra — isso evita cobrança duplicada."
+        : describeProviderError(error),
+    };
+  }
+}
+
+/**
+ * Fallback do webhook: consulta a order na hora.
+ *
+ * A decisão é a mesma do webhook (`processWebhook`), então não existe caminho
+ * que libere acesso sem confirmação do provedor.
+ */
+export async function refreshPixOrderAction(
+  _prev: BillingState,
+  _formData: FormData,
+): Promise<BillingState> {
+  const { companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+  if (!MP_PIX_ORDERS_ENABLED) return { error: unavailableMessage(PIX_NOT_CONFIGURED) };
+
+  const pending = await db.payment.findFirst({
+    where: {
+      companyId,
+      provider: PIX_PROVIDER,
+      method: "PIX",
+      // Cobrança expirada localmente ainda pode ter sido paga no provedor.
+      status: { in: ["PENDENTE", "RECUSADO"] },
+      providerOrderId: { not: null },
+      createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, providerOrderId: true, status: true },
+  });
+
+  if (!pending?.providerOrderId) {
+    return { info: "Não há cobrança Pix recente. Gere um novo QR Code." };
+  }
+
+  try {
+    // Confere antes se o pagamento já foi confirmado por outro caminho.
+    const current = await db.payment.findUnique({ where: { id: pending.id }, select: { status: true } });
+    if (current?.status === "CONFIRMADO") {
+      revalidateBilling();
+      return { success: "Este pagamento já foi confirmado." };
+    }
+
+    const result = await processWebhook({ topic: "order", resourceId: pending.providerOrderId });
+
+    if (result === "ativado" || result === "ja_confirmado") {
+      revalidateBilling();
+      return { success: "Pagamento confirmado! Assinatura ativada." };
+    }
+    if (result === "pedido_rejected") {
+      revalidateBilling();
+      return { error: "A cobrança foi recusada ou cancelada. Gere um novo QR Code." };
+    }
+    if (result === "pedido_review") {
+      return { info: "O pagamento está em análise pelo provedor. Aguarde a confirmação." };
+    }
+
+    return {
+      info: "Ainda não identificamos o pagamento. Se você acabou de pagar, aguarde alguns instantes e verifique de novo.",
+    };
+  } catch (error) {
+    console.error("[billing] falha ao consultar order", error instanceof Error ? error.message : "erro");
+    return { error: "Não foi possível consultar o pagamento agora. Tente novamente em instantes." };
+  }
+}
+
+/* --------------------------------------------------------------- Cartão --- */
+
+const cardTokenSchema = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const token = value.trim();
+  if (token.length < 8 || token.length > 300) return null;
+  return token;
+};
+
+/** Cadastra o cartão uma única vez e cria a assinatura recorrente no provedor. */
+export async function subscribeWithCardAction(
+  _prev: BillingState,
+  formData: FormData,
+): Promise<BillingState> {
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+  if (!MP_CARD_RECURRING_ENABLED) return { error: unavailableMessage(CARD_NOT_CONFIGURED) };
+
+  const limit = await consumeRateLimit(`card-subscribe:${companyId}`, 5, 15 * 60);
+  if (!limit.ok) {
+    return { error: "Muitas tentativas em pouco tempo. Aguarde alguns minutos." };
+  }
+
+  const cardToken = cardTokenSchema(formData.get("cardToken"));
+  const paymentMethodId = String(formData.get("paymentMethodId") ?? "").trim().slice(0, 40);
+  const cardBrand = String(formData.get("cardBrand") ?? "").trim().slice(0, 40) || paymentMethodId || null;
+  const last4Raw = String(formData.get("cardLast4") ?? "").replace(/\D/g, "").slice(-4);
+
+  if (!cardToken) {
+    return { error: "O cartão não foi tokenizado corretamente. Preencha os dados novamente." };
+  }
+  if (!paymentMethodId) {
+    return { error: "Não foi possível identificar a bandeira do cartão. Tente novamente." };
+  }
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Não encontramos a assinatura desta empresa." };
+  if (!canStartRecurring(subscription)) {
+    return { error: "Já existe uma assinatura recorrente ativa. Cancele a atual antes de cadastrar outro cartão." };
+  }
+
+  try {
+    const created = await startRecurringSubscription({
+      companyId,
+      payerEmail: session.user.email,
+      cardTokenId: cardToken,
+      cardBrand,
+      cardLast4: validLast4(last4Raw),
+      actorUserId: session.user.id,
+    });
+
+    if (!created.ok) return { error: created.reason };
+
+    // A primeira cobrança pode já estar aprovada: concilia na hora, sem
+    // confiar na volta do navegador.
+    const fresh = await db.subscription.findUnique({ where: { companyId } });
+    if (fresh) {
+      await reconcileRecurringSubscription(fresh).catch(() => undefined);
+    }
+
+    revalidateBilling();
+    return {
+      success:
+        "Cartão cadastrado. A cobrança recorrente foi criada no Mercado Pago; o acesso é liberado assim que o pagamento for aprovado.",
+    };
+  } catch (error) {
+    console.error("[billing] falha ao criar assinatura", error instanceof Error ? error.message : "erro");
+    return { error: describeProviderError(error) };
+  }
+}
+
+function validLast4(value: string): string | null {
+  return /^\d{4}$/.test(value) ? value : null;
+}
+
+/** Encerra as cobranças futuras mantendo o acesso até o fim do período pago. */
+export async function cancelRecurringAction(
+  _prev: BillingState,
+  _formData: FormData,
+): Promise<BillingState> {
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription?.providerPreapprovalId) {
+    return { error: "Esta empresa não possui assinatura recorrente para cancelar." };
+  }
+
+  try {
+    const result = await cancelRecurringSubscription({
+      companyId,
+      actorUserId: session.user.id,
+    });
+    if (!result.ok) return { error: result.reason };
+
+    revalidateBilling();
+    return {
+      success: subscription.currentPeriodEnd
+        ? `Cobranças futuras encerradas. Seu acesso continua até ${subscription.currentPeriodEnd.toLocaleDateString(
+            "pt-BR",
+            { timeZone: "America/Sao_Paulo" },
+          )}.`
+        : "Cobranças futuras encerradas.",
+    };
+  } catch (error) {
+    console.error("[billing] falha ao cancelar recorrência", error instanceof Error ? error.message : "erro");
+    return { error: describeProviderError(error) };
+  }
+}
+
+/** Troca do cartão para Pix: cancela a recorrência e volta ao pagamento manual. */
+export async function switchToPixAction(
+  _prev: BillingState,
+  _formData: FormData,
+): Promise<BillingState> {
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Assinatura não encontrada." };
+
+  try {
+    if (subscription.providerPreapprovalId) {
+      const cancelled = await cancelRecurringSubscription({
+        companyId,
+        actorUserId: session.user.id,
+      });
+      if (!cancelled.ok) return { error: cancelled.reason };
+    }
+
+    await db.subscription.update({
+      where: { id: subscription.id },
+      data: { billingMode: "PIX_MANUAL", nextChargeAt: null },
+    });
+
+    await audit({
+      companyId,
+      actorUserId: session.user.id,
+      action: "subscription.switched_to_pix",
+      entity: "Subscription",
+      entityId: subscription.id,
+      metadata: { previousMode: subscription.billingMode },
+    });
+
+    revalidateBilling();
+    return {
+      success:
+        "Modo alterado para Pix mensal. Nenhuma cobrança futura será feita no cartão; o acesso segue até o fim do período pago.",
+    };
+  } catch (error) {
+    console.error("[billing] falha ao trocar para Pix", error instanceof Error ? error.message : "erro");
+    return { error: describeProviderError(error) };
+  }
+}
+
+/** Atualiza o estado da recorrência no provedor (consulta segura, sem liberar acesso). */
+export async function syncRecurringStatusAction(
+  _prev: BillingState,
+  _formData: FormData,
+): Promise<BillingState> {
+  const { companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription?.providerPreapprovalId) return { info: "Nenhuma assinatura recorrente cadastrada." };
+
+  try {
+    const synced = await syncPreapproval(subscription);
+    revalidateBilling();
+    return { info: `Estado atualizado no provedor: ${synced.status ?? "desconhecido"}.` };
+  } catch (error) {
+    console.error("[billing] falha ao sincronizar", error instanceof Error ? error.message : "erro");
+    return { error: describeProviderError(error) };
+  }
+}
