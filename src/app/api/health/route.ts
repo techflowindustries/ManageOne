@@ -53,6 +53,7 @@ export async function GET() {
       app: APP_URL,
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "unknown",
+      region: process.env.VERCEL_REGION ?? null,
       missing,
       env,
       database,
