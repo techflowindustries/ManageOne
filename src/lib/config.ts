@@ -37,7 +37,29 @@ export const AI_TIMEOUT_MS =
   Number.isFinite(parsedAiTimeout) && parsedAiTimeout >= 5_000 && parsedAiTimeout <= 120_000 ? parsedAiTimeout : 45_000;
 export const AI_MONTHLY_DEFAULT_LIMIT = 100;
 
-export const APP_URL = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+/**
+ * URL pública da aplicação.
+ * Ordem: APP_URL explícita → domínio informado pela Vercel → domínio do deploy
+ * atual → localhost. Sem esse fallback, robots.txt, sitemap.xml e metadados
+ * saem apontando para localhost em produção.
+ */
+function resolveAppUrl(): string {
+  const explicit = process.env.APP_URL?.trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+
+  const fromVercel =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || process.env.VERCEL_URL?.trim();
+  if (fromVercel) {
+    return `https://${fromVercel.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
+  }
+
+  return "http://localhost:3000";
+}
+
+export const APP_URL = resolveAppUrl();
+
+/** true quando a aplicação está rodando na Vercel (build ou runtime). */
+export const IS_VERCEL = Boolean(process.env.VERCEL);
 
 export const SESSION_COOKIE = "manageone_session";
 export const SESSION_TTL_DAYS = 30;
