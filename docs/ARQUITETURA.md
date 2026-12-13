@@ -115,10 +115,13 @@ Convenções:
 
 ```
 Cadastro → AGUARDANDO_PAGAMENTO
-   │  cliente paga o Pix e informa referência
+   │  cliente gera a cobrança Pix da própria empresa em /assinatura
    ▼
-Administrador global confere o extrato e confirma em /admin
-   │  (transação: Payment CONFIRMADO + Subscription ATIVA + notificação)
+Mercado Pago aprova o pagamento
+   │  webhook assinado → consulta autenticada → decideActivation
+   ▼
+Payment CONFIRMADO + Subscription ATIVA + notificação + auditoria
+   │  (mesma transação; replay do aviso não estende o período)
    ▼
 ATIVA (30 dias, renovação soma ao período vigente)
    ├─ pagamento não confirmado no vencimento → bloqueio de módulos (redireciona para /assinatura)
@@ -126,9 +129,11 @@ ATIVA (30 dias, renovação soma ao período vigente)
    └─ cancelamento → CANCELADA
 ```
 
-- O código Pix é estático, de valor fixo, definido em `src/lib/config.ts`.
-- O QR exibido deve ser a **imagem original** do recebedor; o produto nunca gera um QR substituto.
-- Não existe webhook, autoaprovação ou botão de "simular pagamento".
+- **Modo automático** (Mercado Pago): `MERCADOPAGO_ACCESS_TOKEN` + `MERCADOPAGO_WEBHOOK_SECRET` definem `PIX_AUTOMATIC_ENABLED`. Cada cobrança tem `external_reference` = id do `Payment`, QR próprio e validade. O webhook em `POST /api/pix/webhook` valida `x-signature`, consulta o pagamento na API do provedor e só libera com status `approved` e valor exato.
+- **Idempotência**: `Payment.providerPaymentId` é único e a ativação usa `updateMany` com `status: "PENDENTE"`. Dois avisos iguais não somam dois meses.
+- **Fallback**: se o webhook atrasar, "Já paguei — verificar agora" consulta o provedor pelo mesmo caminho. Se o valor divergir ou a cobrança for desconhecida, nada é liberado e o evento fica auditado.
+- **Modo manual** (sem credenciais): QR estático de R$ 49,90 definido em `src/lib/config.ts`, conferido por leitor de código de barras, e confirmação em `/admin`. Nenhuma cobrança é simulada.
+- O navegador nunca decide pagamento: nem valor, nem status, nem empresa vêm do cliente.
 
 ## IA
 

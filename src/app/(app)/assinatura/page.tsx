@@ -9,7 +9,8 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
 import { PixPaymentPanel } from "@/components/pix/pix-payment-panel";
 import { PixRenewCard } from "@/components/pix/pix-renew-card";
-import { PLAN_NAME, PLAN_PRICE_LABEL } from "@/lib/config";
+import { PixAutoPanel, type PendingPixCharge } from "@/components/pix/pix-auto-panel";
+import { PIX_AUTOMATIC_ENABLED, PIX_PROVIDER, PLAN_NAME, PLAN_PRICE_CENTS, PLAN_PRICE_LABEL } from "@/lib/config";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import type { PaymentMethod, PaymentStatus } from "@prisma/client";
@@ -33,14 +34,34 @@ export default async function SubscriptionPage() {
   if (session.membership.role === "FUNCIONARIO") redirect("/painel");
 
   const companyId = session.membership.companyId;
-  const [subscription, payments] = await Promise.all([
+  const [subscription, payments, pendingCharge] = await Promise.all([
     db.subscription.findUnique({ where: { companyId } }),
     db.payment.findMany({
       where: { companyId },
       orderBy: { createdAt: "desc" },
       take: 24,
     }),
+    db.payment.findFirst({
+      where: {
+        companyId,
+        provider: PIX_PROVIDER,
+        status: "PENDENTE",
+        pixCode: { not: null },
+        pixExpiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { pixCode: true, pixQrBase64: true, pixExpiresAt: true, amountCents: true },
+    }),
   ]);
+
+  const autoCharge: PendingPixCharge | null = pendingCharge?.pixCode
+    ? {
+        pixCode: pendingCharge.pixCode,
+        pixQrBase64: pendingCharge.pixQrBase64,
+        expiresAt: pendingCharge.pixExpiresAt?.toISOString() ?? null,
+        amountCents: pendingCharge.amountCents,
+      }
+    : null;
 
   const active =
     subscription?.status === "ATIVA" &&
@@ -55,7 +76,9 @@ export default async function SubscriptionPage() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight text-ink">Assinatura</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Plano único, pagamento via Pix e ativação após confirmação manual do recebimento.
+          {PIX_AUTOMATIC_ENABLED
+            ? "Plano único, pagamento via Pix e liberação automática assim que o banco confirmar."
+            : "Plano único, pagamento via Pix e ativação após confirmação manual do recebimento."}
         </p>
       </header>
 
@@ -79,7 +102,7 @@ export default async function SubscriptionPage() {
         <CardBody className="grid gap-4 sm:grid-cols-3">
           <div>
             <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">Valor mensal</p>
-            <p className="mt-1 text-[15px] font-semibold text-ink">{formatCurrency(subscription?.amountCents ?? 7990)}</p>
+            <p className="mt-1 text-[15px] font-semibold text-ink">{formatCurrency(subscription?.amountCents ?? PLAN_PRICE_CENTS)}</p>
           </div>
           <div>
             <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">Próximo vencimento</p>
@@ -109,8 +132,10 @@ export default async function SubscriptionPage() {
                 <div>
                   <p className="text-[13.5px] font-semibold text-ink">Assinatura ativa</p>
                   <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
-                    Renovação em {formatDate(subscription?.currentPeriodEnd)}. O pagamento é manual via Pix e a
-                    confirmação é registrada por um administrador.
+                    Renovação em {formatDate(subscription?.currentPeriodEnd)}.{" "}
+                    {PIX_AUTOMATIC_ENABLED
+                      ? "Pague o Pix abaixo para manter o acesso; a confirmação é automática."
+                      : "O pagamento é manual via Pix e a confirmação é registrada por um administrador."}
                   </p>
                 </div>
               </CardBody>
@@ -124,20 +149,27 @@ export default async function SubscriptionPage() {
                 <div>
                   <p className="text-[13.5px] font-semibold text-ink">Como funciona a renovação</p>
                   <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
-                    Pague o valor mensal pelo QR Code abaixo. Não é preciso enviar comprovante por aqui: a
-                    confirmação é feita após verificar o recebimento na conta bancária.
+                    {PIX_AUTOMATIC_ENABLED
+                      ? "Gere a cobrança no QR abaixo. Assim que o banco confirmar o pagamento, o novo período é somado sozinho."
+                      : "Pague o valor mensal pelo QR Code abaixo. Não é preciso enviar comprovante por aqui: a confirmação é feita após verificar o recebimento na conta bancária."}
                   </p>
                 </div>
               </CardBody>
             </Card>
           </div>
 
-          <PixRenewCard amountCents={subscription?.amountCents ?? 7990} />
+          {PIX_AUTOMATIC_ENABLED ? (
+            <PixAutoPanel charge={autoCharge} amountCents={subscription?.amountCents ?? PLAN_PRICE_CENTS} />
+          ) : (
+            <PixRenewCard amountCents={subscription?.amountCents ?? PLAN_PRICE_CENTS} />
+          )}
         </>
+      ) : PIX_AUTOMATIC_ENABLED ? (
+        <PixAutoPanel charge={autoCharge} amountCents={subscription?.amountCents ?? PLAN_PRICE_CENTS} />
       ) : (
         <PixPaymentPanel
           awaitingConfirmation={subscription?.status === "AGUARDANDO_PAGAMENTO"}
-          amountCents={subscription?.amountCents ?? 7990}
+          amountCents={subscription?.amountCents ?? PLAN_PRICE_CENTS}
         />
       )}
 
@@ -147,7 +179,9 @@ export default async function SubscriptionPage() {
             <Receipt size={16} className="text-muted" aria-hidden />
             <CardTitle>Histórico de pagamentos</CardTitle>
           </div>
-          <span className="text-[11.5px] text-muted">Registros confirmados por administradores</span>
+          <span className="text-[11.5px] text-muted">
+            {PIX_AUTOMATIC_ENABLED ? "Pagamentos confirmados automaticamente ou por administrador" : "Registros confirmados por administradores"}
+          </span>
         </CardHeader>
         <Table>
           <THead>

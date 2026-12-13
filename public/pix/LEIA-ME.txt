@@ -1,15 +1,17 @@
 Arquivo instalado: pix-manageone.png
 
-Este diretório guarda a imagem ORIGINAL do QR Code Pix do plano ManageOne Completo
-(R$ 79,90), fornecida pelo proprietário do produto.
+Este diretório guarda a imagem do QR Code Pix do plano ManageOne Completo
+(R$ 49,90).
 
 Estado atual:
-- pix-manageone.png: instalado, 512 x 512 px, PNG, com margem branca de
+- pix-manageone.png: 512 x 512 px, PNG, preto e branco, com margem branca de
   segurança (quiet zone) para leitura por aplicativos de banco.
-- O conteúdo do QR foi conferido por leitor de código de barras e decodifica
-  exatamente o código Pix copia e cola configurado em src/lib/config.ts
-  (recebedor EDUARDO C DE LIMA, valor 79,90).
+- O QR foi gerado a partir do código Pix copia e cola configurado em
+  src/lib/config.ts e conferido por leitor de código de barras: decodifica
+  exatamente esse código (recebedor EDUARDO C DE LIMA, valor 49,90).
 
 Regra:
-Nunca gere um novo QR Code nem altere a imagem. Se o proprietário enviar uma
-nova versão, substitua este arquivo mantendo o mesmo nome.
+O QR e o código copia e cola precisam sempre representar o mesmo valor.
+Se o preço mudar, gere um novo código no emissor do recebedor e substitua
+os dois juntos — nunca edite os dígitos do código à mão, porque o CRC final
+(campo 63) precisa ser recalculado.

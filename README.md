@@ -2,7 +2,7 @@
 
 SaaS de gestão para pequenos negócios: agenda com controle de faltas, orçamentos, clientes com retorno, estoque com alerta, ordens de serviço, relatórios, lembretes, notificações e um assistente de IA que lê os dados reais da empresa.
 
-Plano único **ManageOne Completo — R$ 79,90/mês**, com pagamento por **Pix manual**: a assinatura só é ativada depois que o administrador da plataforma confirma o recebimento. Não existe cobrança automática, simulação de pagamento ou aprovação instantânea.
+Plano único **ManageOne Completo — R$ 49,90/mês**, com pagamento por **Pix**. Com as credenciais do Mercado Pago configuradas, cada empresa recebe uma cobrança própria, o webhook assinado confirma o recebimento e a assinatura é ativada sem intervenção manual. Sem essas credenciais, o sistema cai no modo manual: QR estático e confirmação por um administrador da plataforma. Não existe simulação de pagamento nem aprovação pelo navegador.
 
 ---
 

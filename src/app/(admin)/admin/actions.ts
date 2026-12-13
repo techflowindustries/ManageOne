@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { destroySession } from "@/lib/auth/manage-session";
 import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { notifyCompany } from "@/lib/services/notifications";
+import { activatePayment } from "@/lib/payments/activate";
 import { PLAN_PRICE_CENTS } from "@/lib/config";
 
 /** Validade do link manual enviado pelo suporte (WhatsApp, telefone, etc.). */
@@ -42,76 +43,35 @@ export async function confirmPaymentAction(_prev: { error?: string; success?: st
 
   const now = new Date();
   const subscription = company.subscription;
-  const base =
-    subscription.currentPeriodEnd && subscription.currentPeriodEnd.getTime() > now.getTime()
-      ? subscription.currentPeriodEnd
-      : now;
-  const periodEnd = new Date(base.getTime());
-  periodEnd.setDate(periodEnd.getDate() + 30);
-
   const amount = payment?.amountCents ?? subscription.amountCents ?? PLAN_PRICE_CENTS;
 
-  await db.$transaction(async (tx) => {
-    if (payment) {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: "CONFIRMADO",
-          paidAt: now,
-          confirmedById: session.user.id,
-          confirmedAt: now,
-          reference: reference || payment.reference,
-          notes: notes || payment.notes,
-        },
-      });
-    } else {
-      await tx.payment.create({
-        data: {
-          companyId,
-          subscriptionId: subscription.id,
-          amountCents: amount,
-          method: "PIX",
-          status: "CONFIRMADO",
-          paidAt: now,
-          confirmedById: session.user.id,
-          confirmedAt: now,
-          reference: reference || null,
-          notes: notes || null,
-        },
-      });
-    }
-
-    await tx.subscription.update({
-      where: { id: subscription.id },
+  if (!payment) {
+    payment = await db.payment.create({
       data: {
-        status: "ATIVA",
-        startedAt: subscription.startedAt ?? now,
-        currentPeriodStart: base,
-        currentPeriodEnd: periodEnd,
-        lastPaymentAt: now,
-        suspendedAt: null,
-        cancelledAt: null,
+        companyId,
+        subscriptionId: subscription.id,
+        amountCents: amount,
+        method: "PIX",
+        status: "PENDENTE",
+        reference: reference || null,
+        notes: notes || null,
       },
     });
+  }
+
+  const result = await activatePayment({
+    companyId,
+    subscriptionId: subscription.id,
+    paymentId: payment.id,
+    amountCents: amount,
+    paidAt: now,
+    confirmedById: session.user.id,
+    source: "admin",
+    reference: reference || payment.reference,
+    notes: notes || payment.notes,
   });
 
-  await notifyCompany({
-    companyId,
-    type: "ASSINATURA",
-    title: "Pagamento confirmado",
-    message: `Recebemos seu Pix de ${(amount / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}. Assinatura ativa até ${periodEnd.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`,
-    priority: "ALTA",
-    link: "/assinatura",
-  });
-
-  await audit({
-    companyId,
-    actorUserId: session.user.id,
-    action: "payment.confirmed_by_admin",
-    entity: "Payment",
-    entityId: payment?.id ?? null,
-    metadata: { amount, periodEnd: periodEnd.toISOString(), reference: reference || null, admin: true },
-  });
+  if (!result.activated) return { error: "Este pagamento já foi confirmado." };
 
   revalidatePath("/admin");
   revalidatePath(`/admin/empresas/${companyId}`);

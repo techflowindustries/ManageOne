@@ -4,7 +4,7 @@ import Link from "next/link";
 import { CreditCard } from "lucide-react";
 import { Card, CardBody } from "@/components/ui/card";
 import { PixCopy } from "@/components/pix/pix-copy";
-import { PIX_QR_PATH, PIX_RECEIVER_NAME, PLAN_NAME, PLAN_PRICE_LABEL } from "@/lib/config";
+import { PIX_QR_PATH, PIX_RECEIVER_NAME, PLAN_NAME, PLAN_PRICE_CENTS, PLAN_PRICE_LABEL } from "@/lib/config";
 import { formatCurrency } from "@/lib/format";
 
 /**
@@ -12,7 +12,7 @@ import { formatCurrency } from "@/lib/format";
  * Nada aqui confirma pagamento — a confirmação continua manual, feita por um
  * administrador da plataforma após verificar o recebimento.
  */
-export function PixRenewCard({ amountCents = 7990 }: { amountCents?: number }) {
+export function PixRenewCard({ amountCents = PLAN_PRICE_CENTS }: { amountCents?: number }) {
   const qrFile = path.join(process.cwd(), "public", PIX_QR_PATH.replace(/^\//, ""));
   const hasQr = existsSync(qrFile);
 

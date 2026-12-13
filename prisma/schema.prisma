@@ -535,7 +535,7 @@ model Subscription {
   id                 String             @id @default(cuid())
   companyId          String             @unique
   plan               String             @default("GESTAO360_COMPLETO")
-  amountCents        Int                @default(7990)
+  amountCents        Int                @default(4990)
   status             SubscriptionStatus @default(AGUARDANDO_PAGAMENTO)
   startedAt          DateTime?
   currentPeriodStart DateTime?
@@ -565,6 +565,15 @@ model Payment {
   confirmedById  String?
   confirmedAt    DateTime?
   notes          String?
+  /** Provedor da cobrança automática ("mercadopago"). Nulo em cobrança manual. */
+  provider          String?
+  /** Identificador da cobrança no provedor. Único para impedir dois pagamentos com o mesmo aviso. */
+  providerPaymentId String?   @unique
+  /** QR Code (copia e cola) gerado para esta cobrança. */
+  pixCode           String?
+  /** Imagem PNG do QR em base64, do próprio provedor. */
+  pixQrBase64       String?
+  pixExpiresAt      DateTime?
   createdAt      DateTime      @default(now())
   company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)

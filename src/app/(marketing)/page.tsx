@@ -13,6 +13,7 @@ import {
   ProblemsSection,
 } from "@/components/marketing/home-sections";
 import { ButtonLink } from "@/components/ui/button";
+import { PLAN_PRICE_LABEL } from "@/lib/config";
 
 export const metadata: Metadata = {
   title: "ManageOne — Sua empresa sob controle. Em um só lugar.",
@@ -71,7 +72,7 @@ export default function HomePage() {
                 <Sparkles size={13} className="text-accent" aria-hidden /> IA incluída no plano
               </span>
               <span>5 módulos integrados</span>
-              <span>R$ 79,90/mês</span>
+              <span>{PLAN_PRICE_LABEL}/mês</span>
               <span>Sem fidelidade</span>
             </div>
           </div>

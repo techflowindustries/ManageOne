@@ -75,11 +75,29 @@ Se o usuário já existir, o script pede a senha atual dele antes de promover. A
 
 ## 5. Pix
 
-1. A imagem **original** do QR Code do recebedor já está em `public/pix/pix-manageone.png` (512 × 512, PNG, com margem branca). O conteúdo do QR foi conferido com leitor de código de barras: decodifica exatamente o `PIX_CODE` de R$ 79,90.
-2. O código em `src/lib/config.ts` (`PIX_CODE`) deve ser copiado exatamente e usado somente para R$ 79,90.
+**Automático (recomendado)** — Mercado Pago:
+
+1. Crie uma aplicação em `https://www.mercadopago.com.br/developers` (Produção) e copie o **Access Token**.
+2. Em "Webhooks", cadastre a URL `<APP_URL>/api/pix/webhook` com o evento **Pagamentos** e copie a **chave secreta**.
+3. Configure na Vercel (nunca no chat, nunca no Git):
+
+   ```powershell
+   npx vercel env add MERCADOPAGO_ACCESS_TOKEN production
+   npx vercel env add MERCADOPAGO_WEBHOOK_SECRET production
+   ```
+
+4. Publique. `GET /api/health` passa a mostrar `PIX_AUTOMATICO: true`; `GET /api/pix/webhook` responde `enabled: true`.
+5. Teste em `/assinatura`: gere a cobrança, pague um valor real pequeno ou use o ambiente de teste do provedor e confira a ativação automática.
+
+O webhook só libera acesso quando a assinatura `x-signature` confere, o pagamento está `approved`, a cobrança existe e o valor é exatamente o da assinatura. Replay não soma período.
+
+**Manual (fallback)** — sem as variáveis acima:
+
+1. A imagem do QR Code do recebedor está em `public/pix/pix-manageone.png` (512 × 512, PNG, com margem branca). O conteúdo do QR foi conferido com leitor de código de barras: decodifica exatamente o `PIX_CODE` de R$ 49,90.
+2. O código em `src/lib/config.ts` (`PIX_CODE`) deve ser copiado exatamente e usado somente para R$ 49,90. O valor vai no campo 54 do próprio código — se o preço mudar, gere um novo código com o emissor do recebedor; nunca edite os dígitos à mão (o CRC final quebraria).
 3. A confirmação de cada pagamento é manual em `/admin/empresas/[id]`; confira o extrato antes de confirmar.
 
-O QR aparece nos dois estados da página de assinatura: no painel de pagamento (assinatura pendente) e no card de renovação (assinatura ativa). Se o arquivo for removido, a tela volta a mostrar apenas o código copia-e-cola com um aviso — nenhum QR alternativo é gerado. Veja `public/pix/LEIA-ME.txt`.
+No modo manual, o QR estático aparece tanto para assinatura pendente quanto para renovação. Se o arquivo for removido, a tela volta a mostrar apenas o código copia-e-cola com um aviso — nenhum QR alternativo é gerado. Veja `public/pix/LEIA-ME.txt`.
 
 ## 6. E-mail
 

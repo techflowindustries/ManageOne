@@ -4,12 +4,12 @@ import { Alert } from "@/components/ui/alert";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { PixCopy } from "@/components/pix/pix-copy";
-import { PLAN_NAME, PLAN_PRICE_LABEL, PIX_QR_PATH, PIX_RECEIVER_NAME } from "@/lib/config";
+import { PLAN_NAME, PLAN_PRICE_CENTS, PLAN_PRICE_LABEL, PIX_QR_PATH, PIX_RECEIVER_NAME } from "@/lib/config";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 
 export function PixPaymentPanel({
   awaitingConfirmation,
-  amountCents = 7990,
+  amountCents = PLAN_PRICE_CENTS,
 }: {
   awaitingConfirmation: boolean;
   amountCents?: number;

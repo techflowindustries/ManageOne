@@ -480,12 +480,12 @@ const faqs = [
   {
     question: "Como funciona a assinatura?",
     answer:
-      "Existe um único plano, o ManageOne Completo, por R$ 79,90 por mês. Ele inclui os cinco módulos, a inteligência artificial e os usuários da sua empresa. A assinatura fica ativa enquanto o pagamento estiver em dia.",
+      `Existe um único plano, o ManageOne Completo, por ${PLAN_PRICE_LABEL} por mês. Ele inclui os cinco módulos, a inteligência artificial e os usuários da sua empresa. A assinatura fica ativa enquanto o pagamento estiver em dia.`,
   },
   {
     question: "Como funciona o pagamento?",
     answer:
-      "O pagamento é feito por Pix, com QR Code e código copia e cola. Após o pagamento, o sistema mostra que a confirmação está pendente. A ativação é feita por um administrador autorizado, depois de verificar o recebimento na conta bancária.",
+      "O pagamento é feito por Pix, com QR Code e código copia e cola exclusivos da sua empresa. Quando o banco confirma o recebimento, o sistema identifica o pagamento e libera o acesso automaticamente, sem precisar enviar comprovante. Se algo não bater, a confirmação fica com um administrador autorizado como segurança.",
   },
   {
     question: "Posso acessar pelo celular?",

@@ -20,6 +20,9 @@ export async function GET() {
     APP_URL: Boolean(process.env.APP_URL?.trim()),
     SMTP: Boolean(process.env.SMTP_HOST?.trim()),
     AI: Boolean(process.env.AI_API_KEY?.trim() && process.env.AI_BASE_URL?.trim() && process.env.AI_MODEL?.trim()),
+    PIX_AUTOMATICO: Boolean(
+      process.env.MERCADOPAGO_ACCESS_TOKEN?.trim() && process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim(),
+    ),
   };
 
   let database: { reachable: boolean; latencyMs: number | null; error: string | null } = {
