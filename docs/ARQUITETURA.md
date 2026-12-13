@@ -94,18 +94,18 @@ Convenções:
 
 | Módulo | Rota | Principais tabelas |
 | --- | --- | --- |
-| Anti-Falta (agenda) | `/agenda` | `Appointment`, `Service`, `Customer` |
-| RetornoPro (clientes) | `/clientes` | `Customer`, histórico de contato |
-| OrçamentoControl | `/orcamentos` | `Quote`, `QuoteItem` |
-| EstoqueAlerta | `/estoque` | `Product`, `Category`, `StockMovement` |
-| OrdemPro | `/ordens` | `WorkOrder`, `WorkOrderItem` |
+| Agenda | `/agenda` | `Appointment`, `Service`, `Customer` |
+| Clientes | `/clientes` | `Customer`, histórico de contato |
+| Orçamento | `/orcamentos` | `Quote`, `QuoteItem` |
+| Estoque | `/estoque` | `Product`, `Category`, `StockMovement` |
+| Ordens de Serviço | `/ordens` | `WorkOrder`, `WorkOrderItem` |
 | Relatórios | `/relatorios` | consultas agregadas + CSV |
 | ManageOne IA | `/ia` | `AiConversation`, `AiMessage`, `AiUsage` |
 | Rotina | `/lembretes`, `/notificacoes` | `Reminder`, `Notification` |
 
 ### Regras transversais
 
-- **Anti-falta**: conflito de horário detectado no servidor; lembretes automáticos via `sourceKey` idempotente; mudança de status registra auditoria.
+- **Agenda**: conflito de horário detectado no servidor; lembretes automáticos via `sourceKey` idempotente; mudança de status registra auditoria.
 - **Estoque**: saída respeita `allowNegativeStock`; ao cruzar o mínimo é criado um lembrete idempotente e uma notificação.
 - **Orçamentos**: totais recalculados no servidor (nunca confiar no cliente); orçamento aprovado não pode ser editado; transições de status em lista permitida.
 - **Ordens**: atribuição gera notificação; prazo vencido é destacado; somente gestor reabre/cancela.

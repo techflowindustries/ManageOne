@@ -30,7 +30,7 @@ export default async function EditProductPage({ params }: { params: Params }) {
         title={`Editar ${product.name}`}
         description="O saldo só muda pelo registro de movimentações."
         breadcrumb={[
-          { href: "/estoque", label: "EstoqueAlerta" },
+          { href: "/estoque", label: "Estoque" },
           { href: `/estoque/${product.id}`, label: product.name },
           { href: `/estoque/${product.id}/editar`, label: "Editar" },
         ]}

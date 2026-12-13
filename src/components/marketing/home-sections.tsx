@@ -138,35 +138,35 @@ export function ProblemsSection() {
 const modules = [
   {
     key: "01",
-    name: "Anti-Falta",
+    name: "Agenda",
     icon: CalendarClock,
     text: "Agenda diária, semanal e mensal com confirmação, histórico e registro de faltas.",
     bullets: ["Conflitos de horário bloqueados", "Status de cada atendimento", "Alertas de próximos agendamentos"],
   },
   {
     key: "02",
-    name: "OrçamentoControl",
+    name: "Orçamento",
     icon: Wallet,
     text: "Propostas com itens, desconto, validade e acompanhamento até a resposta do cliente.",
     bullets: ["Histórico e filtros por status", "Indicadores de conversão", "Versão para impressão ou PDF"],
   },
   {
     key: "03",
-    name: "RetornoPro",
+    name: "Clientes",
     icon: Users,
     text: "Base única de clientes com todo o histórico e quem precisa de acompanhamento.",
     bullets: ["Último atendimento visível", "Clientes inativos identificados", "Filtros por período"],
   },
   {
     key: "04",
-    name: "EstoqueAlerta",
+    name: "Estoque",
     icon: Boxes,
     text: "Produtos, entradas, saídas e ajustes com rastreabilidade e alerta de estoque mínimo.",
     bullets: ["Movimentações auditáveis", "Impede estoque negativo", "Relatório de posição atual"],
   },
   {
     key: "05",
-    name: "OrdemPro",
+    name: "Ordens de Serviço",
     icon: Wrench,
     text: "Ordens de serviço com número, responsável, prazo, prioridade e atrasos destacados.",
     bullets: ["Visão por status", "Controle de prazos", "Valor e histórico do serviço"],
@@ -383,11 +383,11 @@ export function HowItWorksSection() {
 
 export function PricingSection() {
   const included = [
-    "Módulo Anti-Falta (agendamentos)",
-    "Módulo OrçamentoControl",
-    "Módulo RetornoPro (clientes)",
-    "Módulo EstoqueAlerta",
-    "Módulo OrdemPro (ordens de serviço)",
+    "Módulo Agenda",
+    "Módulo Orçamento",
+    "Módulo Clientes",
+    "Módulo Estoque",
+    "Módulo Ordens de Serviço",
     "ManageOne IA com limite de uso",
     "Relatórios e indicadores",
     "Central de lembretes e notificações",

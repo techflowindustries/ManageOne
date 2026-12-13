@@ -53,7 +53,7 @@ export default async function QuoteDetailPage({ params, searchParams }: { params
         title={`Orçamento #${String(quote.number).padStart(4, "0")}`}
         description={`${quote.customer.name} · criado em ${formatDate(quote.createdAt)} por ${quote.createdBy.name}`}
         breadcrumb={[
-          { href: "/orcamentos", label: "OrçamentoControl" },
+          { href: "/orcamentos", label: "Orçamento" },
           { href: `/orcamentos/${quote.id}`, label: `#${String(quote.number).padStart(4, "0")}` },
         ]}
         actions={

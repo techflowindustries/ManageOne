@@ -49,11 +49,11 @@ export default async function OnboardingPage() {
               <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Módulos disponíveis</p>
               <ul className="mt-3 grid gap-2 sm:grid-cols-2">
                 {[
-                  ["AGENDA", "Anti-Falta", "Agendamentos e faltas"],
-                  ["ORCAMENTOS", "OrçamentoControl", "Propostas e aprovações"],
-                  ["CLIENTES", "RetornoPro", "Clientes e retorno"],
-                  ["ESTOQUE", "EstoqueAlerta", "Produtos e movimentações"],
-                  ["ORDENS", "OrdemPro", "Ordens de serviço"],
+                  ["AGENDA", "Agenda", "Agendamentos e faltas"],
+                  ["ORCAMENTOS", "Orçamento", "Propostas e aprovações"],
+                  ["CLIENTES", "Clientes", "Base e histórico de atendimentos"],
+                  ["ESTOQUE", "Estoque", "Produtos e movimentações"],
+                  ["ORDENS", "Ordens de Serviço", "Prazos, prioridades e atendimentos"],
                   ["IA", "ManageOne IA", "Análises e recomendações"],
                 ].map(([key, name, description]) => (
                   <li key={key} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2.5">

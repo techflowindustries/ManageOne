@@ -16,7 +16,7 @@ import { monthKey } from "@/lib/format";
 import { registerContactAction } from "./actions";
 import type { Prisma } from "@prisma/client";
 
-export const metadata: Metadata = { title: "RetornoPro" };
+export const metadata: Metadata = { title: "Clientes" };
 
 type SearchParams = Promise<{ q?: string; segmento?: string; page?: string; criado?: string }>;
 
@@ -74,7 +74,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
   return (
     <div className="space-y-4">
       <PageHeader
-        title="RetornoPro"
+        title="Clientes"
         description="Base de clientes, histórico de contato e oportunidades de retorno."
         actions={
           <ButtonLink href="/clientes/novo" size="sm">

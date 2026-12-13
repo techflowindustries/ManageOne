@@ -33,7 +33,7 @@ export default async function EditQuotePage({ params }: { params: Params }) {
         title={`Editar orçamento #${String(quote.number).padStart(4, "0")}`}
         description="Os totais são recalculados ao salvar."
         breadcrumb={[
-          { href: "/orcamentos", label: "OrçamentoControl" },
+          { href: "/orcamentos", label: "Orçamento" },
           { href: `/orcamentos/${quote.id}`, label: `#${String(quote.number).padStart(4, "0")}` },
           { href: `/orcamentos/${quote.id}/editar`, label: "Editar" },
         ]}

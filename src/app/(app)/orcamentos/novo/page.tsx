@@ -27,7 +27,7 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Sea
         title="Novo orçamento"
         description="Adicione os itens, aplique desconto e defina a validade da proposta."
         breadcrumb={[
-          { href: "/orcamentos", label: "OrçamentoControl" },
+          { href: "/orcamentos", label: "Orçamento" },
           { href: "/orcamentos/novo", label: "Novo" },
         ]}
       />

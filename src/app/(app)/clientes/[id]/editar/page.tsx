@@ -26,7 +26,7 @@ export default async function EditCustomerPage({ params }: { params: Params }) {
         title={`Editar ${customer.name}`}
         description="Alterações ficam registradas no histórico de auditoria."
         breadcrumb={[
-          { href: "/clientes", label: "RetornoPro" },
+          { href: "/clientes", label: "Clientes" },
           { href: `/clientes/${customer.id}`, label: customer.name },
           { href: `/clientes/${customer.id}/editar`, label: "Editar" },
         ]}

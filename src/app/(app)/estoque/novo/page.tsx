@@ -22,7 +22,7 @@ export default async function NewProductPage() {
         title="Novo produto"
         description="Cadastre dados de custo, venda e saldo mínimo para os alertas."
         breadcrumb={[
-          { href: "/estoque", label: "EstoqueAlerta" },
+          { href: "/estoque", label: "Estoque" },
           { href: "/estoque/novo", label: "Novo" },
         ]}
       />

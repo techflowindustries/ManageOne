@@ -26,7 +26,7 @@ export default async function CategoriesPage() {
         title="Categorias"
         description="Organize os produtos para filtrar o estoque com mais rapidez."
         breadcrumb={[
-          { href: "/estoque", label: "EstoqueAlerta" },
+          { href: "/estoque", label: "Estoque" },
           { href: "/estoque/categorias", label: "Categorias" },
         ]}
         actions={

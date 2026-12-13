@@ -1,6 +1,6 @@
 # ManageOne
 
-SaaS de gestão para pequenos negócios: agenda com anti-falta, orçamentos, clientes com retorno, estoque com alerta, ordens de serviço, relatórios, lembretes, notificações e um assistente de IA que lê os dados reais da empresa.
+SaaS de gestão para pequenos negócios: agenda com controle de faltas, orçamentos, clientes com retorno, estoque com alerta, ordens de serviço, relatórios, lembretes, notificações e um assistente de IA que lê os dados reais da empresa.
 
 Plano único **ManageOne Completo — R$ 79,90/mês**, com pagamento por **Pix manual**: a assinatura só é ativada depois que o administrador da plataforma confirma o recebimento. Não existe cobrança automática, simulação de pagamento ou aprovação instantânea.
 

@@ -28,7 +28,7 @@ import { appointmentStatusLabel, appointmentStatusTone } from "@/lib/labels";
 import { cn } from "@/lib/cn";
 import type { AppointmentStatus, Prisma } from "@prisma/client";
 
-export const metadata: Metadata = { title: "Anti-Falta" };
+export const metadata: Metadata = { title: "Agenda" };
 
 type SearchParams = Promise<{
   view?: string;
@@ -143,7 +143,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Searc
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Anti-Falta"
+        title="Agenda"
         description="Agenda, confirmação e histórico de faltas da sua empresa."
         actions={
           <>

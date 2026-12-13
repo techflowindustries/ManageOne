@@ -15,7 +15,7 @@ import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { quoteStatusLabel, quoteStatusTone } from "@/lib/labels";
 import type { Prisma, QuoteStatus } from "@prisma/client";
 
-export const metadata: Metadata = { title: "OrçamentoControl" };
+export const metadata: Metadata = { title: "Orçamento" };
 
 type SearchParams = Promise<{ q?: string; status?: string; page?: string; criado?: string }>;
 
@@ -71,7 +71,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Searc
   return (
     <div className="space-y-4">
       <PageHeader
-        title="OrçamentoControl"
+        title="Orçamento"
         description="Propostas, acompanhamento e aprovação com histórico de status."
         actions={
           <ButtonLink href="/orcamentos/novo" size="sm">

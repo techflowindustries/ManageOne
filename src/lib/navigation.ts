@@ -26,11 +26,11 @@ export const navigation: NavGroup[] = [
   {
     title: "Operação",
     items: [
-      { href: "/agenda", label: "Anti-Falta", icon: "CalendarDays", module: "AGENDA", badge: "appointments" },
-      { href: "/orcamentos", label: "OrçamentoControl", icon: "FileText", module: "ORCAMENTOS", badge: "quotes" },
-      { href: "/clientes", label: "RetornoPro", icon: "Users", module: "CLIENTES" },
-      { href: "/estoque", label: "EstoqueAlerta", icon: "Boxes", module: "ESTOQUE", badge: "stock" },
-      { href: "/ordens", label: "OrdemPro", icon: "ClipboardList", module: "ORDENS", badge: "orders" },
+      { href: "/agenda", label: "Agenda", icon: "CalendarDays", module: "AGENDA", badge: "appointments" },
+      { href: "/orcamentos", label: "Orçamento", icon: "FileText", module: "ORCAMENTOS", badge: "quotes" },
+      { href: "/clientes", label: "Clientes", icon: "Users", module: "CLIENTES" },
+      { href: "/estoque", label: "Estoque", icon: "Boxes", module: "ESTOQUE", badge: "stock" },
+      { href: "/ordens", label: "Ordens de Serviço", icon: "ClipboardList", module: "ORDENS", badge: "orders" },
     ],
   },
   {
@@ -53,11 +53,11 @@ export const navigation: NavGroup[] = [
 
 export const pageTitles: Record<string, string> = {
   "/painel": "Dashboard",
-  "/agenda": "Anti-Falta",
-  "/orcamentos": "OrçamentoControl",
-  "/clientes": "RetornoPro",
-  "/estoque": "EstoqueAlerta",
-  "/ordens": "OrdemPro",
+  "/agenda": "Agenda",
+  "/orcamentos": "Orçamento",
+  "/clientes": "Clientes",
+  "/estoque": "Estoque",
+  "/ordens": "Ordens de Serviço",
   "/ia": "ManageOne IA",
   "/lembretes": "Lembretes",
   "/notificacoes": "Notificações",

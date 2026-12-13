@@ -29,7 +29,7 @@ export default async function ServicesPage() {
         title="Serviços"
         description="Duração e valor padrão usados nos agendamentos."
         breadcrumb={[
-          { href: "/agenda", label: "Anti-Falta" },
+          { href: "/agenda", label: "Agenda" },
           { href: "/agenda/servicos", label: "Serviços" },
         ]}
       />

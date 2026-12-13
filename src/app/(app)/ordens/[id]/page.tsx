@@ -47,7 +47,7 @@ export default async function WorkOrderDetailPage({ params, searchParams }: { pa
         title={`OS #${String(order.number).padStart(4, "0")}`}
         description={`${order.customer.name} · aberta em ${formatDate(order.openedAt)} por ${order.createdBy.name}`}
         breadcrumb={[
-          { href: "/ordens", label: "OrdemPro" },
+          { href: "/ordens", label: "Ordens de Serviço" },
           { href: `/ordens/${order.id}`, label: `#${String(order.number).padStart(4, "0")}` },
         ]}
         actions={

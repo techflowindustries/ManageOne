@@ -65,7 +65,7 @@ export default async function CustomerDetailPage({
         title={customer.name}
         description={`Cliente desde ${formatDate(customer.createdAt)} · ${customer._count.appointments} agendamento(s) · ${customer._count.quotes} orçamento(s)`}
         breadcrumb={[
-          { href: "/clientes", label: "RetornoPro" },
+          { href: "/clientes", label: "Clientes" },
           { href: `/clientes/${customer.id}`, label: customer.name },
         ]}
         actions={

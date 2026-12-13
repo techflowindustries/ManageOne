@@ -34,7 +34,7 @@ export default async function NewWorkOrderPage({ searchParams }: { searchParams:
         title="Nova ordem de serviço"
         description="Descreva o serviço, defina prazo e responsável. O responsável é notificado."
         breadcrumb={[
-          { href: "/ordens", label: "OrdemPro" },
+          { href: "/ordens", label: "Ordens de Serviço" },
           { href: "/ordens/nova", label: "Nova" },
         ]}
       />

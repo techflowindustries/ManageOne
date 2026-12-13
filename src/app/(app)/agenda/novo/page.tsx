@@ -33,7 +33,7 @@ export default async function NewAppointmentPage({ searchParams }: { searchParam
         title="Novo agendamento"
         description="O sistema bloqueia conflitos de horário para o mesmo funcionário."
         breadcrumb={[
-          { href: "/agenda", label: "Anti-Falta" },
+          { href: "/agenda", label: "Agenda" },
           { href: "/agenda/novo", label: "Novo" },
         ]}
       />

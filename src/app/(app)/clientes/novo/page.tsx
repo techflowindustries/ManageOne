@@ -16,7 +16,7 @@ export default async function NewCustomerPage() {
         title="Novo cliente"
         description="Cadastre dados de contato e observações úteis para o atendimento."
         breadcrumb={[
-          { href: "/clientes", label: "RetornoPro" },
+          { href: "/clientes", label: "Clientes" },
           { href: "/clientes/novo", label: "Novo" },
         ]}
       />

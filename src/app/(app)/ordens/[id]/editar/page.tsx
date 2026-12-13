@@ -38,7 +38,7 @@ export default async function EditWorkOrderPage({ params }: { params: Params }) 
         title={`Editar OS #${String(order.number).padStart(4, "0")}`}
         description="Alterações de prazo atualizam o lembrete apenas em novas ordens."
         breadcrumb={[
-          { href: "/ordens", label: "OrdemPro" },
+          { href: "/ordens", label: "Ordens de Serviço" },
           { href: `/ordens/${order.id}`, label: `#${String(order.number).padStart(4, "0")}` },
           { href: `/ordens/${order.id}/editar`, label: "Editar" },
         ]}

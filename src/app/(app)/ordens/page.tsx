@@ -15,7 +15,7 @@ import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { priorityLabel, priorityTone, workOrderStatusLabel, workOrderStatusTone } from "@/lib/labels";
 import type { Prisma, WorkOrderStatus } from "@prisma/client";
 
-export const metadata: Metadata = { title: "OrdemPro" };
+export const metadata: Metadata = { title: "Ordens de Serviço" };
 
 type SearchParams = Promise<{ q?: string; status?: string; page?: string; criado?: string }>;
 
@@ -66,7 +66,7 @@ export default async function WorkOrdersPage({ searchParams }: { searchParams: S
   return (
     <div className="space-y-4">
       <PageHeader
-        title="OrdemPro"
+        title="Ordens de Serviço"
         description="Ordens de serviço com prazo, prioridade, responsável e conclusão."
         actions={
           <ButtonLink href="/ordens/nova" size="sm">

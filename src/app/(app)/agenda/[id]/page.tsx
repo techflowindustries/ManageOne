@@ -55,7 +55,7 @@ export default async function AppointmentDetailPage({
         title={appointment.customer.name}
         description={appointment.service?.name ?? appointment.title}
         breadcrumb={[
-          { href: "/agenda", label: "Anti-Falta" },
+          { href: "/agenda", label: "Agenda" },
           { href: `/agenda/${appointment.id}`, label: "Agendamento" },
         ]}
         actions={<Badge tone={appointmentStatusTone[appointment.status]}>{appointmentStatusLabel[appointment.status]}</Badge>}

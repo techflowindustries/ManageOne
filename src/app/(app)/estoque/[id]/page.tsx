@@ -58,7 +58,7 @@ export default async function ProductDetailPage({ params, searchParams }: { para
           .filter(Boolean)
           .join(" · ")}
         breadcrumb={[
-          { href: "/estoque", label: "EstoqueAlerta" },
+          { href: "/estoque", label: "Estoque" },
           { href: `/estoque/${product.id}`, label: product.name },
         ]}
         actions={

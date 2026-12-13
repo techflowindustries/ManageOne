@@ -14,7 +14,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, monthKey } from "@/lib/format";
 import type { Prisma } from "@prisma/client";
 
-export const metadata: Metadata = { title: "EstoqueAlerta" };
+export const metadata: Metadata = { title: "Estoque" };
 
 type SearchParams = Promise<{ q?: string; status?: string; categoria?: string; page?: string; criado?: string }>;
 
@@ -73,7 +73,7 @@ export default async function StockPage({ searchParams }: { searchParams: Search
   return (
     <div className="space-y-4">
       <PageHeader
-        title="EstoqueAlerta"
+        title="Estoque"
         description="Produtos, saldos e alertas de reposição com histórico de movimentações."
         actions={
           <>

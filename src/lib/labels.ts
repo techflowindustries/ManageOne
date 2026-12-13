@@ -82,11 +82,11 @@ export const subscriptionStatusTone: Record<SubscriptionStatus, Tone> = {
 };
 
 export const moduleLabel = {
-  AGENDA: "Anti-Falta",
-  ORCAMENTOS: "OrçamentoControl",
-  CLIENTES: "RetornoPro",
-  ESTOQUE: "EstoqueAlerta",
-  ORDENS: "OrdemPro",
+  AGENDA: "Agenda",
+  ORCAMENTOS: "Orçamento",
+  CLIENTES: "Clientes",
+  ESTOQUE: "Estoque",
+  ORDENS: "Ordens de Serviço",
   RELATORIOS: "Relatórios",
   IA: "ManageOne IA",
 } as const;
