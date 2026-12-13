@@ -1,0 +1,84 @@
+import type { ModuleKey } from "@prisma/client";
+
+/**
+ * Regras de perfil puras (sem banco e sem cookies), para que possam ser
+ * testadas isoladamente e reutilizadas por telas e ações do servidor.
+ */
+export type CompanyRoleLike = "PROPRIETARIO" | "ADMINISTRADOR" | "FUNCIONARIO";
+
+export function isOwner(role: CompanyRoleLike): boolean {
+  return role === "PROPRIETARIO";
+}
+
+/** Proprietário e administrador gerenciam a empresa; funcionário não. */
+export function isManager(role: CompanyRoleLike): boolean {
+  return role === "PROPRIETARIO" || role === "ADMINISTRADOR";
+}
+
+export type ModuleAccessLike = {
+  role: CompanyRoleLike;
+  moduleAccess: readonly ModuleKey[];
+  company: { modules: ReadonlyArray<{ key: ModuleKey; enabled: boolean }> };
+};
+
+/** Módulo desligado pela empresa nunca é acessível, nem pelo proprietário. */
+export function moduleEnabled(membership: Pick<ModuleAccessLike, "company">, key: ModuleKey): boolean {
+  const row = membership.company.modules.find((m) => m.key === key);
+  return row ? row.enabled : true;
+}
+
+/** Perfil + liberação individual + módulo ativo. */
+export function canAccessModule(membership: ModuleAccessLike, key: ModuleKey): boolean {
+  if (!moduleEnabled(membership, key)) return false;
+  if (isManager(membership.role)) return true;
+  return membership.moduleAccess.includes(key);
+}
+
+/** Evita redirecionamento aberto: apenas caminhos internos absolutos. */
+export function safeNextPath(value: string | null | undefined, fallback: string): string {
+  if (!value) return fallback;
+  if (!value.startsWith("/") || value.startsWith("//")) return fallback;
+  if (value.includes("\\")) return fallback;
+  return value;
+}
+
+/**
+ * Quem um gestor pode criar/alterar na tela de equipe.
+ *
+ * - O proprietário não é editável (nem por ele mesmo por aqui).
+ * - Ninguém altera o próprio acesso (evita autoelevação e autobloqueio).
+ * - Só o proprietário gerencia outros administradores; um administrador
+ *   cuida apenas de funcionários. Isso impede que um administrador assuma a
+ *   conta do dono redefinindo a senha dele.
+ */
+export function canManageMember({
+  actorRole,
+  actorUserId,
+  targetUserId,
+  targetRole,
+}: {
+  actorRole: CompanyRoleLike;
+  actorUserId: string;
+  targetUserId: string;
+  targetRole: CompanyRoleLike;
+}): { ok: true } | { ok: false; reason: string } {
+  if (targetRole === "PROPRIETARIO") {
+    return { ok: false, reason: "O proprietário tem acesso total e não pode ser alterado por aqui." };
+  }
+  if (targetUserId === actorUserId) {
+    return { ok: false, reason: "Você não pode alterar o próprio acesso." };
+  }
+  if (!isManager(actorRole)) {
+    return { ok: false, reason: "Ação restrita a proprietário ou administrador." };
+  }
+  if (actorRole === "ADMINISTRADOR" && targetRole === "ADMINISTRADOR") {
+    return { ok: false, reason: "Somente o proprietário gerencia o acesso de administradores." };
+  }
+  return { ok: true };
+}
+
+/** Só o proprietário cria administradores; o administrador cria apenas funcionários. */
+export function canAssignRole(actorRole: CompanyRoleLike, role: "ADMINISTRADOR" | "FUNCIONARIO"): boolean {
+  if (role === "FUNCIONARIO") return isManager(actorRole);
+  return isOwner(actorRole);
+}

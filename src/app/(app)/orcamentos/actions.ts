@@ -1,0 +1,299 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { requireModule } from "@/lib/auth/guards";
+import { audit } from "@/lib/audit";
+import { quoteSchema, quoteStatusSchema } from "@/lib/validation/operations";
+import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
+import { isManager } from "@/lib/auth/session";
+import { toFieldErrors } from "@/lib/validation/form";
+import type { ActionState } from "@/lib/action-state";
+import type { QuoteStatus } from "@prisma/client";
+
+type RawItem = { description?: unknown; quantity?: unknown; unitPrice?: unknown };
+
+function parseItems(formData: FormData): { items?: unknown[]; error?: string } {
+  const raw = String(formData.get("items") ?? "");
+  try {
+    const parsed = JSON.parse(raw) as RawItem[];
+    if (!Array.isArray(parsed)) return { error: "Itens inválidos." };
+    return {
+      items: parsed.map((item) => ({
+        description: String(item.description ?? ""),
+        quantity: String(item.quantity ?? ""),
+        unitPrice: String(item.unitPrice ?? ""),
+      })),
+    };
+  } catch {
+    return { error: "Não foi possível ler os itens do orçamento." };
+  }
+}
+
+function quoteInput(formData: FormData) {
+  return {
+    customerId: formData.get("customerId"),
+    validUntil: formData.get("validUntil") ?? "",
+    discount: formData.get("discount") ?? "",
+    notes: formData.get("notes") ?? "",
+  };
+}
+
+function computeTotals(items: { description: string; quantity: number; unitPriceCents: number }[], discountCents: number) {
+  const subtotalCents = items.reduce((sum, item) => sum + Math.round(item.quantity * item.unitPriceCents), 0);
+  const safeDiscount = Math.min(Math.max(discountCents, 0), subtotalCents);
+  return { subtotalCents, discountCents: safeDiscount, totalCents: subtotalCents - safeDiscount };
+}
+
+function validateItems(rawItems: { description: string; quantity: number; unitPrice: string }[]) {
+  const normalized: { description: string; quantity: number; unitPriceCents: number }[] = [];
+  for (const item of rawItems) {
+    // A quantidade já chega como número do schema (z.coerce.number), então não
+    // passe por parseQuantity: ele espera texto e quebra se receber número.
+    const quantity = item.quantity;
+    const unitPriceCents = parseCents(item.unitPrice);
+    if (!item.description || !Number.isFinite(quantity) || quantity <= 0 || unitPriceCents === null || unitPriceCents < 0) {
+      return null;
+    }
+    normalized.push({ description: item.description, quantity, unitPriceCents });
+  }
+  return normalized.length > 0 ? normalized : null;
+}
+
+async function nextQuoteNumber(companyId: string): Promise<number> {
+  const last = await db.quote.findFirst({
+    where: { companyId },
+    orderBy: { number: "desc" },
+    select: { number: true },
+  });
+  return (last?.number ?? 0) + 1;
+}
+
+export async function createQuoteAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireModule("ORCAMENTOS");
+  const companyId = session.membership.companyId;
+  const parsedItems = parseItems(formData);
+  if (parsedItems.error || !parsedItems.items) return { error: parsedItems.error ?? "Adicione pelo menos um item." };
+
+  const parsed = quoteSchema.safeParse({
+    ...quoteInput(formData),
+    items: parsedItems.items,
+  });
+  if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
+
+  const customer = await db.customer.findFirst({
+    where: { id: parsed.data.customerId, companyId },
+    select: { id: true, name: true },
+  });
+  if (!customer) return { fieldErrors: { customerId: "Cliente não encontrado nesta empresa." } };
+
+  const items = validateItems(parsed.data.items);
+  if (!items) return { fieldErrors: { items: "Verifique descrição, quantidade e valor de cada item." } };
+
+  const discountCents = parseCents(parsed.data.discount) ?? 0;
+  if (discountCents < 0) return { fieldErrors: { discount: "Desconto inválido." } };
+
+  const totals = computeTotals(items, discountCents);
+  if (discountCents > totals.subtotalCents) return { fieldErrors: { discount: "Desconto maior que o subtotal." } };
+
+  const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
+  const number = await nextQuoteNumber(companyId);
+
+  let quote;
+  try {
+    quote = await db.quote.create({
+      data: {
+        companyId,
+        number,
+        customerId: customer.id,
+        validUntil,
+        notes: parsed.data.notes || null,
+        subtotalCents: totals.subtotalCents,
+        discountCents: totals.discountCents,
+        totalCents: totals.totalCents,
+        createdById: session.user.id,
+        items: {
+          create: items.map((item) => ({
+            description: item.description,
+            quantity: item.quantity,
+            unitPriceCents: item.unitPriceCents,
+            totalCents: Math.round(item.quantity * item.unitPriceCents),
+          })),
+        },
+      },
+    });
+  } catch {
+    return { error: "Não foi possível salvar o orçamento. Tente novamente." };
+  }
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "quote.created",
+    entity: "Quote",
+    entityId: quote.id,
+    metadata: { number, totalCents: totals.totalCents },
+  });
+
+  revalidatePath("/orcamentos");
+  revalidatePath("/painel");
+  redirect(`/orcamentos/${quote.id}?criado=1`);
+}
+
+export async function updateQuoteAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireModule("ORCAMENTOS");
+  const companyId = session.membership.companyId;
+  const id = String(formData.get("id") ?? "");
+
+  const existing = await db.quote.findFirst({ where: { id, companyId }, include: { items: true } });
+  if (!existing) return { error: "Orçamento não encontrado nesta empresa." };
+  if (existing.status === "APROVADO" || existing.status === "RECUSADO") {
+    return { error: "Orçamentos aprovados ou recusados não podem ser editados." };
+  }
+
+  const parsedItems = parseItems(formData);
+  if (parsedItems.error || !parsedItems.items) return { error: parsedItems.error ?? "Adicione pelo menos um item." };
+
+  const parsed = quoteSchema.safeParse({ ...quoteInput(formData), items: parsedItems.items });
+  if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
+
+  const customer = await db.customer.findFirst({
+    where: { id: parsed.data.customerId, companyId },
+    select: { id: true },
+  });
+  if (!customer) return { fieldErrors: { customerId: "Cliente não encontrado nesta empresa." } };
+
+  const items = validateItems(parsed.data.items);
+  if (!items) return { fieldErrors: { items: "Verifique descrição, quantidade e valor de cada item." } };
+
+  const discountCents = parseCents(parsed.data.discount) ?? 0;
+  const totals = computeTotals(items, discountCents);
+  if (discountCents > totals.subtotalCents) return { fieldErrors: { discount: "Desconto maior que o subtotal." } };
+
+  const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
+
+  await db.$transaction(async (tx) => {
+    await tx.quoteItem.deleteMany({ where: { quoteId: id } });
+    await tx.quote.update({
+      where: { id },
+      data: {
+        customerId: customer.id,
+        validUntil,
+        notes: parsed.data.notes || null,
+        subtotalCents: totals.subtotalCents,
+        discountCents: totals.discountCents,
+        totalCents: totals.totalCents,
+        items: {
+          create: items.map((item) => ({
+            description: item.description,
+            quantity: item.quantity,
+            unitPriceCents: item.unitPriceCents,
+            totalCents: Math.round(item.quantity * item.unitPriceCents),
+          })),
+        },
+      },
+    });
+  });
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "quote.updated",
+    entity: "Quote",
+    entityId: id,
+    metadata: { totalCents: totals.totalCents },
+  });
+
+  revalidatePath("/orcamentos");
+  revalidatePath(`/orcamentos/${id}`);
+  redirect(`/orcamentos/${id}?salvo=1`);
+}
+
+const ALLOWED_TRANSITIONS: Record<QuoteStatus, QuoteStatus[]> = {
+  RASCUNHO: ["ENVIADO", "AGUARDANDO"],
+  ENVIADO: ["AGUARDANDO", "APROVADO", "RECUSADO", "EXPIRADO"],
+  AGUARDANDO: ["APROVADO", "RECUSADO", "EXPIRADO"],
+  APROVADO: [],
+  RECUSADO: ["RASCUNHO"],
+  EXPIRADO: ["RASCUNHO"],
+};
+
+export async function updateQuoteStatusAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireModule("ORCAMENTOS");
+  const parsed = quoteStatusSchema.safeParse({
+    id: formData.get("id"),
+    status: formData.get("status"),
+  });
+  if (!parsed.success) return { error: "Status inválido." };
+
+  const companyId = session.membership.companyId;
+  const quote = await db.quote.findFirst({
+    where: { id: parsed.data.id, companyId },
+    include: { customer: { select: { name: true } } },
+  });
+  if (!quote) return { error: "Orçamento não encontrado." };
+
+  const next = parsed.data.status as QuoteStatus;
+  if (next === quote.status) return { success: "Status já está atualizado." };
+
+  if (!ALLOWED_TRANSITIONS[quote.status].includes(next)) {
+    return { error: "Transição de status não permitida para este orçamento." };
+  }
+
+  if ((next === "RECUSADO" || next === "APROVADO") && !isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode aprovar ou recusar orçamentos." };
+  }
+
+  await db.quote.update({
+    where: { id: quote.id },
+    data: {
+      status: next,
+      ...(next === "ENVIADO" ? { sentAt: new Date() } : {}),
+      ...(next === "APROVADO" || next === "RECUSADO" ? { decidedAt: new Date() } : {}),
+      ...(next === "RASCUNHO" ? { decidedAt: null, sentAt: null } : {}),
+    },
+  });
+
+  if (next === "APROVADO") {
+    await db.customer.update({ where: { id: quote.customerId }, data: { lastInteractionAt: new Date() } });
+    await notifyCompany({
+      companyId,
+      type: "ORCAMENTO",
+      title: "Orçamento aprovado",
+      message: `${quote.customer.name} aprovou o orçamento #${String(quote.number).padStart(4, "0")}.`,
+      link: `/orcamentos/${quote.id}`,
+      priority: "ALTA",
+    });
+  }
+
+  if (next === "RECUSADO" || next === "EXPIRADO") {
+    await upsertReminder({
+      companyId,
+      sourceKey: `quote-followup:${quote.id}`,
+      type: "ORCAMENTO",
+      title: `Revisar orçamento #${String(quote.number).padStart(4, "0")}`,
+      description: `Orçamento de ${quote.customer.name} ${next === "RECUSADO" ? "foi recusado" : "venceu"}. Avalie uma nova proposta.`,
+      priority: "MEDIA",
+      relatedType: "Quote",
+      relatedId: quote.id,
+      createdById: session.user.id,
+    });
+  }
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "quote.status_changed",
+    entity: "Quote",
+    entityId: quote.id,
+    metadata: { from: quote.status, to: next },
+  });
+
+  revalidatePath("/orcamentos");
+  revalidatePath(`/orcamentos/${quote.id}`);
+  revalidatePath("/painel");
+  revalidatePath("/lembretes");
+  return { success: `Status alterado para ${next.toLowerCase()}.` };
+}

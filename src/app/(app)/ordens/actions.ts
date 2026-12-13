@@ -1,0 +1,254 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { requireModule } from "@/lib/auth/guards";
+import { audit } from "@/lib/audit";
+import { workOrderSchema, workOrderStatusSchema } from "@/lib/validation/operations";
+import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { toFieldErrors } from "@/lib/validation/form";
+import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
+import { isManager } from "@/lib/auth/session";
+import type { ActionState } from "@/lib/action-state";
+import type { WorkOrderStatus } from "@prisma/client";
+
+function orderInput(formData: FormData) {
+  return {
+    customerId: formData.get("customerId"),
+    description: formData.get("description"),
+    assigneeId: formData.get("assigneeId") ?? "",
+    dueDate: formData.get("dueDate") ?? "",
+    priority: formData.get("priority"),
+    value: formData.get("value") ?? "",
+    notes: formData.get("notes") ?? "",
+  };
+}
+
+async function nextOrderNumber(companyId: string): Promise<number> {
+  const last = await db.workOrder.findFirst({
+    where: { companyId },
+    orderBy: { number: "desc" },
+    select: { number: true },
+  });
+  return (last?.number ?? 0) + 1;
+}
+
+export async function createWorkOrderAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireModule("ORDENS");
+  const companyId = session.membership.companyId;
+  const parsed = workOrderSchema.safeParse(orderInput(formData));
+  if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
+
+  const data = parsed.data;
+  const customer = await db.customer.findFirst({
+    where: { id: data.customerId, companyId },
+    select: { id: true, name: true },
+  });
+  if (!customer) return { fieldErrors: { customerId: "Cliente não encontrado nesta empresa." } };
+
+  if (data.assigneeId) {
+    const assignee = await db.membership.findFirst({
+      where: { companyId, userId: data.assigneeId, active: true },
+      select: { userId: true },
+    });
+    if (!assignee) return { fieldErrors: { assigneeId: "Responsável não encontrado na equipe." } };
+  }
+
+  const valueCents = parseCents(data.value) ?? 0;
+  if (valueCents < 0) return { fieldErrors: { value: "Valor inválido." } };
+
+  const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
+  const number = await nextOrderNumber(companyId);
+
+  const order = await db.workOrder.create({
+    data: {
+      companyId,
+      number,
+      customerId: customer.id,
+      description: data.description,
+      assigneeId: data.assigneeId ?? null,
+      dueAt,
+      priority: data.priority,
+      valueCents,
+      notes: data.notes || null,
+      createdById: session.user.id,
+    },
+  });
+
+  if (order.assigneeId && order.assigneeId !== session.user.id) {
+    await notifyCompany({
+      companyId,
+      userId: order.assigneeId,
+      type: "ORDEM",
+      title: "Nova ordem de serviço atribuída",
+      message: `OS #${String(number).padStart(4, "0")} · ${customer.name}`,
+      link: `/ordens/${order.id}`,
+      priority: data.priority,
+    });
+  }
+
+  if (dueAt) {
+    await upsertReminder({
+      companyId,
+      sourceKey: `order-due:${order.id}`,
+      type: "ORDEM",
+      title: `Prazo da OS #${String(number).padStart(4, "0")}`,
+      description: `${customer.name}: ${data.description.slice(0, 180)}`,
+      dueAt,
+      priority: data.priority,
+      relatedType: "WorkOrder",
+      relatedId: order.id,
+      assignedToId: order.assigneeId,
+      createdById: session.user.id,
+    });
+  }
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "work_order.created",
+    entity: "WorkOrder",
+    entityId: order.id,
+    metadata: { number, priority: data.priority },
+  });
+
+  revalidatePath("/ordens");
+  revalidatePath("/painel");
+  revalidatePath("/lembretes");
+  redirect(`/ordens/${order.id}?criado=1`);
+}
+
+export async function updateWorkOrderAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireModule("ORDENS");
+  const companyId = session.membership.companyId;
+  const id = String(formData.get("id") ?? "");
+
+  const existing = await db.workOrder.findFirst({ where: { id, companyId } });
+  if (!existing) return { error: "Ordem de serviço não encontrada nesta empresa." };
+  if (existing.status === "CONCLUIDA" || existing.status === "CANCELADA") {
+    return { error: "Ordens concluídas ou canceladas não podem ser editadas." };
+  }
+
+  const parsed = workOrderSchema.safeParse(orderInput(formData));
+  if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
+
+  const data = parsed.data;
+  const customer = await db.customer.findFirst({
+    where: { id: data.customerId, companyId },
+    select: { id: true },
+  });
+  if (!customer) return { fieldErrors: { customerId: "Cliente não encontrado nesta empresa." } };
+
+  if (data.assigneeId) {
+    const assignee = await db.membership.findFirst({
+      where: { companyId, userId: data.assigneeId, active: true },
+      select: { userId: true },
+    });
+    if (!assignee) return { fieldErrors: { assigneeId: "Responsável não encontrado na equipe." } };
+  }
+
+  const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
+  const valueCents = parseCents(data.value) ?? 0;
+
+  await db.workOrder.update({
+    where: { id },
+    data: {
+      customerId: customer.id,
+      description: data.description,
+      assigneeId: data.assigneeId ?? null,
+      dueAt,
+      priority: data.priority,
+      valueCents,
+      notes: data.notes || null,
+    },
+  });
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "work_order.updated",
+    entity: "WorkOrder",
+    entityId: id,
+  });
+
+  revalidatePath("/ordens");
+  revalidatePath(`/ordens/${id}`);
+  redirect(`/ordens/${id}?salvo=1`);
+}
+
+const ALLOWED: Record<WorkOrderStatus, WorkOrderStatus[]> = {
+  ABERTA: ["EM_ANDAMENTO", "AGUARDANDO", "CONCLUIDA", "CANCELADA"],
+  EM_ANDAMENTO: ["AGUARDANDO", "CONCLUIDA", "CANCELADA"],
+  AGUARDANDO: ["EM_ANDAMENTO", "CONCLUIDA", "CANCELADA"],
+  CONCLUIDA: ["ABERTA"],
+  CANCELADA: ["ABERTA"],
+};
+
+export async function updateWorkOrderStatusAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const session = await requireModule("ORDENS");
+  const parsed = workOrderStatusSchema.safeParse({
+    id: formData.get("id"),
+    status: formData.get("status"),
+  });
+  if (!parsed.success) return { error: "Status inválido." };
+
+  const companyId = session.membership.companyId;
+  const order = await db.workOrder.findFirst({
+    where: { id: parsed.data.id, companyId },
+    include: { customer: { select: { name: true } } },
+  });
+  if (!order) return { error: "Ordem de serviço não encontrada." };
+
+  const next = parsed.data.status as WorkOrderStatus;
+  if (next === order.status) return { success: "Status já está atualizado." };
+
+  if (!ALLOWED[order.status].includes(next)) {
+    return { error: "Transição de status não permitida." };
+  }
+
+  if ((next === "ABERTA" || next === "CANCELADA") && !isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode reabrir ou cancelar ordens." };
+  }
+
+  await db.$transaction(async (tx) => {
+    await tx.workOrder.update({
+      where: { id: order.id },
+      data: {
+        status: next,
+        ...(next === "CONCLUIDA" ? { completedAt: new Date() } : {}),
+        ...(next === "ABERTA" ? { completedAt: null } : {}),
+      },
+    });
+
+    if (next === "CONCLUIDA") {
+      await tx.customer.update({ where: { id: order.customerId }, data: { lastInteractionAt: new Date() } });
+    }
+  });
+
+  if (next === "CONCLUIDA") {
+    await notifyCompany({
+      companyId,
+      type: "ORDEM",
+      title: "Ordem de serviço concluída",
+      message: `OS #${String(order.number).padStart(4, "0")} · ${order.customer.name}`,
+      link: `/ordens/${order.id}`,
+      priority: "MEDIA",
+    });
+  }
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "work_order.status_changed",
+    entity: "WorkOrder",
+    entityId: order.id,
+    metadata: { from: order.status, to: next },
+  });
+
+  revalidatePath("/ordens");
+  revalidatePath(`/ordens/${order.id}`);
+  revalidatePath("/painel");
+  revalidatePath("/notificacoes");
+  return { success: `Status atualizado para ${next.toLowerCase().replace("_", " ")}.` };
+}

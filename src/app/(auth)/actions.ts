@@ -1,0 +1,283 @@
+"use server";
+
+import "server-only";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { consumeRateLimit, resetRateLimit } from "@/lib/security/rate-limit";
+import { hashPassword, verifyPassword, burnPasswordCheck } from "@/lib/auth/password";
+import { generateToken, hashToken } from "@/lib/auth/tokens";
+import { createSession, destroySession } from "@/lib/auth/manage-session";
+import { loginSchema, registerSchema } from "@/lib/validation/auth";
+import { getClientIp, getUserAgent } from "@/lib/auth/session";
+import { APP_URL } from "@/lib/config";
+import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
+import { redirect } from "next/navigation";
+import type { ActionState } from "@/lib/action-state";
+
+export type { ActionState };
+
+function fieldErrorsFrom(issues: { path: (string | number | symbol)[]; message: string }[]) {
+  const fieldErrors: Record<string, string> = {};
+  for (const issue of issues) {
+    const key = String(issue.path[0] ?? "form");
+    if (!fieldErrors[key]) fieldErrors[key] = issue.message;
+  }
+  return fieldErrors;
+}
+
+export async function registerAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ip = await getClientIp();
+  const limit = await consumeRateLimit(`register:${ip}`, 5, 3600);
+  if (!limit.ok) {
+    return { error: "Muitas tentativas de cadastro. Tente novamente mais tarde." };
+  }
+
+  const parsed = registerSchema.safeParse({
+    name: formData.get("name"),
+    email: formData.get("email"),
+    password: formData.get("password"),
+    passwordConfirm: formData.get("passwordConfirm"),
+    companyName: formData.get("companyName"),
+    businessType: formData.get("businessType"),
+    phone: formData.get("phone") ?? "",
+  });
+
+  if (!parsed.success) {
+    return { fieldErrors: fieldErrorsFrom(parsed.error.issues) };
+  }
+
+  const data = parsed.data;
+  const existing = await db.user.findUnique({ where: { email: data.email } });
+  if (existing) {
+    return {
+      fieldErrors: { email: "Este e-mail já possui uma conta. Tente entrar ou recuperar a senha." },
+    };
+  }
+
+  const passwordHash = await hashPassword(data.password);
+
+  let userId = "";
+  try {
+    const result = await db.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          name: data.name,
+          email: data.email,
+          passwordHash,
+          phone: data.phone ? data.phone : null,
+        },
+      });
+
+      const company = await tx.company.create({
+        data: {
+          name: data.companyName,
+          businessType: data.businessType,
+          phone: data.phone ? data.phone : null,
+          settings: { create: {} },
+          modules: {
+            create: [
+              { key: "AGENDA" },
+              { key: "ORCAMENTOS" },
+              { key: "CLIENTES" },
+              { key: "ESTOQUE" },
+              { key: "ORDENS" },
+              { key: "RELATORIOS" },
+              { key: "IA" },
+            ],
+          },
+          subscription: { create: {} },
+        },
+      });
+
+      await tx.membership.create({
+        data: {
+          userId: user.id,
+          companyId: company.id,
+          role: "PROPRIETARIO",
+        },
+      });
+
+      return { user, company };
+    });
+
+    userId = result.user.id;
+    await createSession({
+      userId: result.user.id,
+      activeCompanyId: result.company.id,
+      ip,
+      userAgent: await getUserAgent(),
+    });
+    await audit({
+      companyId: result.company.id,
+      actorUserId: result.user.id,
+      action: "auth.register",
+      entity: "Company",
+      entityId: result.company.id,
+      ip,
+    });
+  } catch (error) {
+    console.error("[register]", error);
+    return { error: "Não foi possível concluir o cadastro. Tente novamente." };
+  }
+
+  if (!userId) return { error: "Não foi possível concluir o cadastro." };
+
+  await resetRateLimit(`login:${data.email}`);
+  redirect("/onboarding");
+}
+
+export async function loginAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ip = await getClientIp();
+  const parsed = loginSchema.safeParse({
+    email: formData.get("email"),
+    password: formData.get("password"),
+  });
+
+  if (!parsed.success) {
+    return { fieldErrors: fieldErrorsFrom(parsed.error.issues) };
+  }
+
+  const { email, password } = parsed.data;
+  const next = String(formData.get("next") ?? "");
+
+  // Limite por IP e por conta, para dificultar força bruta e credential stuffing.
+  const ipLimit = await consumeRateLimit(`login-ip:${ip}`, 20, 600);
+  if (!ipLimit.ok) {
+    return { error: "Muitas tentativas. Aguarde alguns minutos antes de tentar novamente." };
+  }
+  const accountLimit = await consumeRateLimit(`login:${email}`, 8, 900);
+  if (!accountLimit.ok) {
+    return { error: "Muitas tentativas para esta conta. Aguarde 15 minutos ou recupere sua senha." };
+  }
+
+  const user = await db.user.findUnique({
+    where: { email },
+    include: {
+      memberships: {
+        where: { active: true },
+        include: { company: true },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+
+  if (!user) {
+    await burnPasswordCheck(password);
+    return { error: "E-mail ou senha inválidos." };
+  }
+
+  const valid = await verifyPassword(password, user.passwordHash);
+  if (!valid) {
+    await audit({
+      actorUserId: user.id,
+      action: "auth.login_failed",
+      entity: "User",
+      entityId: user.id,
+      ip,
+    });
+    return { error: "E-mail ou senha inválidos." };
+  }
+
+  if (user.status !== "ATIVO") {
+    return { error: "Esta conta está suspensa. Fale com o suporte." };
+  }
+
+  const membership = user.memberships[0] ?? null;
+
+  await createSession({
+    userId: user.id,
+    activeCompanyId: membership?.companyId ?? null,
+    ip,
+    userAgent: await getUserAgent(),
+  });
+
+  await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+  await resetRateLimit(`login:${email}`);
+  await audit({
+    companyId: membership?.companyId ?? null,
+    actorUserId: user.id,
+    action: "auth.login",
+    entity: "User",
+    entityId: user.id,
+    ip,
+  });
+
+  if (!membership) {
+    redirect(user.isPlatformAdmin ? "/admin" : "/onboarding");
+  }
+
+  const sub = await db.subscription.findUnique({ where: { companyId: membership.companyId } });
+  if (user.isPlatformAdmin) redirect(safeRedirect(next, "/admin"));
+  if (!sub || sub.status !== "ATIVA" || !sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() <= Date.now()) {
+    redirect("/assinatura");
+  }
+
+  redirect(safeRedirect(next, "/painel"));
+}
+
+function safeRedirect(value: string, fallback: string): string {
+  if (!value) return fallback;
+  if (!value.startsWith("/") || value.startsWith("//")) return fallback;
+  return value;
+}
+
+export async function logoutAction(): Promise<void> {
+  await destroySession();
+  redirect("/login");
+}
+
+export async function forgotPasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const ip = await getClientIp();
+  const limit = await consumeRateLimit(`forgot:${ip}`, 6, 3600);
+  if (!limit.ok) {
+    return { error: "Muitas solicitações. Tente novamente mais tarde." };
+  }
+
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const genericSuccess =
+    "Se existir uma conta com este e-mail, enviaremos as instruções para redefinir a senha.";
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { fieldErrors: { email: "Informe um e-mail válido." } };
+  }
+
+  const user = await db.user.findUnique({ where: { email } });
+  if (!user) {
+    return { success: genericSuccess };
+  }
+
+  const token = generateToken(32);
+  await db.passwordResetToken.create({
+    data: {
+      userId: user.id,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    },
+  });
+  await audit({ actorUserId: user.id, action: "auth.password_reset_requested", entity: "User", entityId: user.id, ip });
+
+  const link = `${APP_URL}/redefinir-senha?token=${encodeURIComponent(token)}`;
+
+  if (isSmtpConfigured()) {
+    await sendPasswordResetEmail({ to: user.email, name: user.name, link }).catch((error) => {
+      console.error("[forgot-password] falha ao enviar e-mail", error);
+    });
+    return { success: genericSuccess };
+  }
+
+  if (process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true") {
+    return {
+      success:
+        "SMTP não está configurado neste ambiente. Use o link abaixo para concluir a redefinição (visível apenas em desenvolvimento).",
+      devResetLink: link,
+    };
+  }
+
+  console.error(
+    "[forgot-password] SMTP não configurado: a redefinição de senha está indisponível em produção até configurar SMTP_HOST/SMTP_USER/SMTP_PASS.",
+  );
+  return {
+    error:
+      "A recuperação de senha por e-mail ainda não está habilitada nesta instalação. Fale com o suporte.",
+  };
+}

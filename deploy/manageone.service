@@ -1,0 +1,36 @@
+[Unit]
+Description=ManageOne (Next.js)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=manageone
+Group=manageone
+WorkingDirectory=/opt/manageone
+
+# NODE_ENV=production é obrigatório: liga cookie Secure, esconde o link de
+# redefinição de desenvolvimento e remove o HSTS do modo local.
+Environment=NODE_ENV=production
+Environment=PORT=3000
+EnvironmentFile=/opt/manageone/.env
+
+# Chamar o binário do Next direto evita um processo npm intermediário:
+# o sinal de restart chega no processo certo e não sobra filho órfão.
+ExecStart=/usr/bin/node /opt/manageone/node_modules/next/dist/bin/next start -p 3000
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGTERM
+
+# Endurecimento. Se o build precisar gravar em outra pasta, ajuste ReadWritePaths.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+# O "-" faz o systemd ignorar o caminho se ele ainda não existir.
+ReadWritePaths=-/opt/manageone/.next/cache
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

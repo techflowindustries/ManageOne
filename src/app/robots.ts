@@ -1,0 +1,41 @@
+import type { MetadataRoute } from "next";
+import { APP_URL } from "@/lib/config";
+
+/**
+ * Só o site público e as páginas legais são indexáveis.
+ * Área autenticada, admin, onboarding e assinatura ficam fora do índice.
+ */
+export default function robots(): MetadataRoute.Robots {
+  return {
+    rules: [
+      {
+        userAgent: "*",
+        allow: ["/", "/termos", "/privacidade", "/cancelamento", "/dados"],
+        disallow: [
+          "/painel",
+          "/agenda",
+          "/clientes",
+          "/orcamentos",
+          "/estoque",
+          "/ordens",
+          "/relatorios",
+          "/ia",
+          "/lembretes",
+          "/notificacoes",
+          "/equipe",
+          "/configuracoes",
+          "/assinatura",
+          "/suporte",
+          "/onboarding",
+          "/admin",
+          "/login",
+          "/cadastro",
+          "/recuperar-senha",
+          "/redefinir-senha",
+        ],
+      },
+    ],
+    sitemap: `${APP_URL}/sitemap.xml`,
+    host: APP_URL,
+  };
+}

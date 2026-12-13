@@ -1,0 +1,28 @@
+# dependencies
+/node_modules
+
+# next
+/.next
+/out
+next-env.d.ts
+*.tsbuildinfo
+
+# local database
+/.data
+
+# env
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# local secrets / credentials
+/.secrets
+
+# logs / coverage
+/coverage
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
