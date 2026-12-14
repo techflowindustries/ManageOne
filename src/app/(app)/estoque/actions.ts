@@ -203,7 +203,7 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
       '      ELSE $2 END) BETWEEN -1000000 AND 1000000',
       '  RETURNING locked."previousQuantity" AS "previousQuantity", p."quantity" AS "newQuantity"',
       ') SELECT "previousQuantity", "newQuantity" FROM updated',
-    ].join("\\n");
+    ].join(" ");
     const rows = await tx.$queryRawUnsafe<{ previousQuantity: number; newQuantity: number }[]>(
       sql, type, data.quantity, product.id, companyId, allowNegativeStock,
     );
