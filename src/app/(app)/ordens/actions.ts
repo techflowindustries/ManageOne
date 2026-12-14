@@ -127,6 +127,13 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
 
   const existing = await db.workOrder.findFirst({ where: { id, companyId } });
   if (!existing) return { error: "Ordem de serviço não encontrada nesta empresa." };
+  if (
+    !isManager(session.membership.role) &&
+    existing.createdById !== session.user.id &&
+    existing.assigneeId !== session.user.id
+  ) {
+    return { error: "Você não tem permissão para editar esta ordem de serviço." };
+  }
   if (existing.status === "CONCLUIDA" || existing.status === "CANCELADA") {
     return { error: "Ordens concluídas ou canceladas não podem ser editadas." };
   }
@@ -200,6 +207,13 @@ export async function updateWorkOrderStatusAction(_prev: ActionState, formData: 
     include: { customer: { select: { name: true } } },
   });
   if (!order) return { error: "Ordem de serviço não encontrada." };
+  if (
+    !isManager(session.membership.role) &&
+    order.createdById !== session.user.id &&
+    order.assigneeId !== session.user.id
+  ) {
+    return { error: "Você não tem permissão para alterar esta ordem de serviço." };
+  }
 
   const next = parsed.data.status as WorkOrderStatus;
   if (next === order.status) return { success: "Status já está atualizado." };
