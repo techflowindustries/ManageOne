@@ -91,7 +91,6 @@ export async function createQuoteAction(_prev: ActionState, formData: FormData):
 
   const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
   let quote;
-  let number: number;
   try {
     quote = await db.$transaction(async (tx) => {
       // Bloqueio por empresa evita números duplicados em criações simultâneas.
@@ -101,7 +100,7 @@ export async function createQuoteAction(_prev: ActionState, formData: FormData):
         orderBy: { number: "desc" },
         select: { number: true },
       });
-      number = (last?.number ?? 0) + 1;
+      const number = (last?.number ?? 0) + 1;
       return tx.quote.create({
         data: {
           companyId,
@@ -127,6 +126,7 @@ export async function createQuoteAction(_prev: ActionState, formData: FormData):
   } catch {
     return { error: "Não foi possível salvar o orçamento. Tente novamente." };
   }
+  const number = quote.number;
 
   await audit({
     companyId,
