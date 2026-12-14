@@ -123,7 +123,7 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
 
   if (!userId) return { error: "Não foi possível concluir o cadastro." };
 
-  await resetRateLimit(`login:${data.email}`);
+  await resetRateLimit(`login:${hashToken(data.email)}`);
   redirect("/onboarding");
 }
 
@@ -146,7 +146,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   if (!ipLimit.ok) {
     return { error: "Muitas tentativas. Aguarde alguns minutos antes de tentar novamente." };
   }
-  const accountLimit = await consumeRateLimit(`login:${email}`, 8, 900);
+  const accountLimit = await consumeRateLimit(`login:${hashToken(email)}`, 8, 900);
   if (!accountLimit.ok) {
     return { error: "Muitas tentativas para esta conta. Aguarde 15 minutos ou recupere sua senha." };
   }
@@ -193,7 +193,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   });
 
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  await resetRateLimit(`login:${email}`);
+  await resetRateLimit(`login:${hashToken(email)}`);
   await audit({
     companyId: membership?.companyId ?? null,
     actorUserId: user.id,
@@ -235,6 +235,11 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { fieldErrors: { email: "Informe um e-mail válido." } };
   }
+
+  // Limite adicional por conta, além do limite por IP. A chave contém hash
+  // para não armazenar o e-mail em texto puro na tabela RateLimit.
+  const accountLimit = await consumeRateLimit(`forgot-account:${hashToken(email)}`, 3, 3600);
+  if (!accountLimit.ok) return { success: genericSuccess };
 
   const user = await db.user.findUnique({ where: { email } });
   if (!user) {
