@@ -14,6 +14,7 @@ import {
   PLAN_NAME,
   PLAN_PRICE_CENTS,
   PIX_PROVIDER,
+  PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED,
 } from "@/lib/config";
 import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
 import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES, PIX_TEST_ORDER_AMOUNT_CENTS } from "@/lib/payments/mercadopago/orders";
@@ -25,6 +26,7 @@ import {
   syncPreapproval,
 } from "@/lib/payments/subscriptions";
 import { processWebhook } from "@/lib/payments/webhook-processor";
+import { activatePayment } from "@/lib/payments/activate";
 
 /**
  * Server Actions de cobrança.
@@ -510,4 +512,184 @@ export async function syncRecurringStatusAction(
     console.error("[billing] falha ao sincronizar", error instanceof Error ? error.message : "erro");
     return { error: describeProviderError(error) };
   }
+}
+
+/* -------------------------------- Simulador Preview (sem provedor) --- */
+
+function assertPreviewSimulation() {
+  if (!PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED) {
+    throw new Error("Simulador disponível somente no Preview.");
+  }
+}
+
+/** Cria uma assinatura local fictícia e confirma a primeira mensalidade. */
+export async function startPreviewSubscriptionSimulationAction(): Promise<BillingState> {
+  assertPreviewSimulation();
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Assinatura não encontrada." };
+
+  const simulatedId = `preview_sim_${subscription.id}`;
+  if (subscription.providerPreapprovalId?.startsWith("preview_sim_")) {
+    return { info: "A simulação já está configurada. Use os controles abaixo para testar a renovação." };
+  }
+
+  const payment = await db.payment.create({
+    data: {
+      companyId,
+      subscriptionId: subscription.id,
+      amountCents: subscription.amountCents,
+      method: "CARTAO",
+      status: "PENDENTE",
+      provider: "preview_simulation",
+      notes: "SIMULAÇÃO Preview: primeira mensalidade.",
+    },
+  });
+
+  await db.subscription.update({
+    where: { id: subscription.id },
+    data: {
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: simulatedId,
+      providerStatus: "authorized",
+      cardBrand: "SIMULADO",
+      cardLast4: "0000",
+      nextChargeAt: new Date(Date.now() + 30 * 86_400_000),
+      cancelAtPeriodEnd: false,
+    },
+  });
+
+  const result = await activatePayment({
+    companyId,
+    subscriptionId: subscription.id,
+    paymentId: payment.id,
+    amountCents: payment.amountCents,
+    paidAt: new Date(),
+    confirmedById: session.user.id,
+    source: "check",
+    method: "CARTAO",
+    reference: simulatedId,
+    notes: "SIMULAÇÃO Preview: primeira mensalidade aprovada.",
+  });
+
+  if (!result.activated) return { error: "Não foi possível ativar a assinatura simulada." };
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "subscription.preview_simulation_started",
+    entity: "Subscription",
+    entityId: subscription.id,
+    metadata: { amount: payment.amountCents },
+  });
+  revalidateBilling();
+  return { success: "Assinatura simulada ativada. Nenhuma cobrança foi enviada ao Mercado Pago." };
+}
+
+/** Simula uma renovação recusada e vence o período para testar o bloqueio. */
+export async function failPreviewSubscriptionRenewalAction(): Promise<BillingState> {
+  assertPreviewSimulation();
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription?.providerPreapprovalId?.startsWith("preview_sim_")) {
+    return { error: "Inicie a simulação antes de testar uma renovação." };
+  }
+
+  await db.payment.create({
+    data: {
+      companyId,
+      subscriptionId: subscription.id,
+      amountCents: subscription.amountCents,
+      method: "CARTAO",
+      status: "RECUSADO",
+      provider: "preview_simulation",
+      providerStatus: "rejected",
+      notes: "SIMULAÇÃO Preview: renovação recusada.",
+    },
+  });
+
+  const expiredAt = new Date(Date.now() - 60_000);
+  await db.subscription.update({
+    where: { id: subscription.id },
+    data: {
+      status: "VENCIDA",
+      providerStatus: "rejected",
+      currentPeriodEnd: expiredAt,
+      nextChargeAt: null,
+      suspendedAt: expiredAt,
+    },
+  });
+
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "subscription.preview_simulation_renewal_failed",
+    entity: "Subscription",
+    entityId: subscription.id,
+    metadata: { simulatedStatus: "rejected" },
+  });
+  revalidateBilling();
+  return { success: "Renovação simulada como recusada. O período venceu e o acesso deve ficar bloqueado." };
+}
+
+/** Simula uma nova cobrança aprovada usando o serviço real de ativação. */
+export async function approvePreviewSubscriptionRenewalAction(): Promise<BillingState> {
+  assertPreviewSimulation();
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription?.providerPreapprovalId?.startsWith("preview_sim_")) {
+    return { error: "Inicie a simulação antes de testar uma renovação." };
+  }
+
+  const payment = await db.payment.create({
+    data: {
+      companyId,
+      subscriptionId: subscription.id,
+      amountCents: subscription.amountCents,
+      method: "CARTAO",
+      status: "PENDENTE",
+      provider: "preview_simulation",
+      providerStatus: "approved",
+      notes: "SIMULAÇÃO Preview: renovação aprovada.",
+    },
+  });
+
+  await db.subscription.update({
+    where: { id: subscription.id },
+    data: {
+      providerStatus: "authorized",
+      nextChargeAt: new Date(Date.now() + 30 * 86_400_000),
+      suspendedAt: null,
+    },
+  });
+
+  const result = await activatePayment({
+    companyId,
+    subscriptionId: subscription.id,
+    paymentId: payment.id,
+    amountCents: payment.amountCents,
+    paidAt: new Date(),
+    confirmedById: session.user.id,
+    source: "check",
+    method: "CARTAO",
+    reference: subscription.providerPreapprovalId,
+    notes: "SIMULAÇÃO Preview: renovação aprovada.",
+  });
+
+  if (!result.activated) return { error: "Não foi possível aplicar a renovação simulada." };
+  await audit({
+    companyId,
+    actorUserId: session.user.id,
+    action: "subscription.preview_simulation_renewal_approved",
+    entity: "Subscription",
+    entityId: subscription.id,
+    metadata: { amount: payment.amountCents },
+  });
+  revalidateBilling();
+  return { success: "Renovação simulada aprovada. O acesso foi liberado por mais um período." };
 }
