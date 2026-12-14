@@ -535,6 +535,9 @@ export async function startPreviewSubscriptionSimulationAction(): Promise<Billin
   if (subscription.providerPreapprovalId?.startsWith("preview_sim_")) {
     return { info: "A simulação já está configurada. Use os controles abaixo para testar a renovação." };
   }
+  if (subscription.providerPreapprovalId) {
+    return { error: "Esta assinatura já possui um vínculo de recorrência. Não vamos substituí-lo durante a simulação." };
+  }
 
   const payment = await db.payment.create({
     data: {
