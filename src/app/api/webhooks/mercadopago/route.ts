@@ -60,23 +60,9 @@ function asString(value: unknown): string | null {
   return null;
 }
 
-/** Diagnóstico sem revelar segredo algum. */
+/** Endpoint público de diagnóstico: não expõe configuração da integração. */
 export async function GET() {
-  const configured = isMercadoPagoConfigured() && Boolean(MERCADOPAGO_WEBHOOK_SECRET);
-  return json({
-    ok: true,
-    provider: PIX_PROVIDER,
-    enabled: configured,
-    environment: MERCADOPAGO_ENV ?? "unset",
-    sandbox: MERCADOPAGO_SANDBOX,
-    issue: MERCADOPAGO_ENV_ISSUE,
-    topics: {
-      order: MP_PIX_ORDERS_ENABLED,
-      cardOneOff: MP_CARD_ONEOFF_ENABLED,
-      cardRecurring: MP_CARD_RECURRING_ENABLED,
-    },
-    checkedAt: new Date().toISOString(),
-  });
+  return json({ ok: true });
 }
 
 export async function POST(request: NextRequest) {
