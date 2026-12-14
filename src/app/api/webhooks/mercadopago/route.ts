@@ -2,16 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { audit } from "@/lib/audit";
 import {
-  MERCADOPAGO_ENV,
-  MERCADOPAGO_ENV_ISSUE,
-  MERCADOPAGO_SANDBOX,
   MERCADOPAGO_WEBHOOK_SECRET,
   MP_CARD_ONEOFF_ENABLED,
   MP_CARD_RECURRING_ENABLED,
   MP_PIX_ORDERS_ENABLED,
-  PIX_PROVIDER,
 } from "@/lib/config";
-import { isMercadoPagoConfigured } from "@/lib/payments/mercadopago/client";
 import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
 import {
   isSupportedTopic,
