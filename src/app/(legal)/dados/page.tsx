@@ -10,7 +10,7 @@ export default async function DataPage() {
   const session = await getSession().catch(() => null);
 
   return (
-    <LegalLayout title="Tratamento de dados" updatedAt="12 de dezembro de 2026">
+    <LegalLayout title="Tratamento de dados" updatedAt="14 de dezembro de 2026">
       <p>
         Use este canal para exercer seus direitos previstos na LGPD. Cada solicitação é registrada com um
         protocolo e analisada pela equipe responsável. Prazos legais são respeitados e, quando houver
