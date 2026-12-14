@@ -268,6 +268,9 @@ model Membership {
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
   employeeAppointments Appointment[] @relation("AppointmentEmployeeMembership")
   assignedWorkOrders WorkOrder[] @relation("WorkOrderAssigneeMembership")
+  assignedReminders Reminder[] @relation("ReminderAssigneeMembership")
+  createdReminders Reminder[] @relation("ReminderCreatorMembership")
+  notifications Notification[] @relation("NotificationUserMembership")
 
   @@unique([userId, companyId])
   @@unique([companyId, userId])
@@ -535,7 +538,9 @@ model Reminder {
   completedAt  DateTime?
   company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   assignedTo   User?          @relation("AssignedReminders", fields: [assignedToId], references: [id], onDelete: SetNull)
+  assignedMembership Membership? @relation("ReminderAssigneeMembership", fields: [companyId, assignedToId], references: [companyId, userId], onDelete: Restrict, map: "Reminder_companyId_assignedToId_membership_fkey")
   createdBy    User?          @relation("CreatedReminders", fields: [createdById], references: [id], onDelete: SetNull)
+  creatorMembership Membership? @relation("ReminderCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "Reminder_companyId_createdById_membership_fkey")
 
   @@unique([companyId, sourceKey])
   @@index([companyId, status, dueAt])
@@ -554,6 +559,7 @@ model Notification {
   createdAt DateTime         @default(now())
   company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user      User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership? @relation("NotificationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Restrict, map: "Notification_companyId_userId_membership_fkey")
 
   @@index([companyId, createdAt])
   @@index([companyId, readAt])
