@@ -217,7 +217,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
 
 function safeRedirect(value: string, fallback: string): string {
   if (!value) return fallback;
-  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\\\")) return fallback;
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
   return value;
 }
 
