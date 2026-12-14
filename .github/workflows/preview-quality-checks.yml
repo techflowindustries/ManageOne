@@ -14,9 +14,23 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: manageone_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d manageone_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: postgresql://ci:ci@localhost:5432/manageone_ci
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/manageone_ci?schema=public
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,6 +45,8 @@ jobs:
         run: npm audit --audit-level=high
       - name: Validate Prisma schema
         run: npx prisma validate
+      - name: Apply migrations to disposable PostgreSQL
+        run: npx prisma migrate deploy
       - name: TypeScript check
         run: npm run typecheck
       - name: Unit tests
