@@ -89,6 +89,13 @@ describe("contratos de integridade entre empresas", () => {
     expect(session).toContain('FOREIGN KEY ("activeCompanyId", "userId") REFERENCES "Membership"("companyId", "userId")');
   });
 
+  it("exige que o criador de agendamento pertença à mesma empresa", () => {
+    const appointmentCreator = migration("20261214230000_appointment_creator_membership");
+    expect(appointmentCreator).toContain(
+      'FOREIGN KEY ("companyId", "createdById") REFERENCES "Membership"("companyId", "userId")',
+    );
+  });
+
   it("preserva a integridade referencial dos responsáveis por solicitações LGPD", () => {
     const lgpd = migration("20261214230000_data_request_reviewer_foreign_keys");
 
