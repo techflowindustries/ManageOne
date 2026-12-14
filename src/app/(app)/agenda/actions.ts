@@ -99,7 +99,7 @@ export async function createAppointmentAction(_prev: ActionState, formData: Form
     return { appointment } as const;
   });
 
-  if ("conflict" in result) {
+  if ("conflict" in result && result.conflict) {
     return {
       fieldErrors: {
         time: `Conflito de horário com ${result.conflict.customer.name} (${new Date(result.conflict.startsAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}).`,
