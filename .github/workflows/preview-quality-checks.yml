@@ -9,7 +9,7 @@ on:
       - sandbox/mercadopago
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate:
@@ -25,17 +25,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Synchronize sandbox lockfile
-        if: github.event_name == 'push' && github.ref == 'refs/heads/sandbox/mercadopago'
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          if ! git diff --quiet -- package-lock.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add package-lock.json
-            git commit -m "ci: synchronize sandbox dependency lockfile [skip ci]"
-            git push origin HEAD:sandbox/mercadopago
-          fi
       - name: Install dependencies
         run: npm ci
       - name: Dependency vulnerability audit
