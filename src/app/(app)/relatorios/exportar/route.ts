@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireModule } from "@/lib/auth/guards";
+import { canManage, requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { buildCsv, EXPORT_TITLE, resolveRange, type ExportType } from "@/lib/services/reports";
 
@@ -13,6 +13,10 @@ export async function GET(request: Request) {
 
   if (!type || !VALID.includes(type)) {
     return new NextResponse("Tipo de exportação inválido.", { status: 400 });
+  }
+
+  if (type === "clientes" && !canManage(session)) {
+    return new NextResponse("Exportação de dados pessoais restrita a proprietários e administradores.", { status: 403 });
   }
 
   const range = resolveRange(preset);
