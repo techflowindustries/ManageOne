@@ -9,6 +9,7 @@ import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { createSession, destroySession } from "@/lib/auth/manage-session";
 import { loginSchema, registerSchema } from "@/lib/validation/auth";
 import { getClientIp, getUserAgent } from "@/lib/auth/session";
+import { safeNextPath } from "@/lib/permissions";
 import { APP_URL } from "@/lib/config";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
 import { redirect } from "next/navigation";
@@ -207,18 +208,12 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   }
 
   const sub = await db.subscription.findUnique({ where: { companyId: membership.companyId } });
-  if (user.isPlatformAdmin) redirect(safeRedirect(next, "/admin"));
+  if (user.isPlatformAdmin) redirect(safeNextPath(next, "/admin"));
   if (!sub || sub.status !== "ATIVA" || !sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() <= Date.now()) {
     redirect("/assinatura");
   }
 
-  redirect(safeRedirect(next, "/painel"));
-}
-
-function safeRedirect(value: string, fallback: string): string {
-  if (!value) return fallback;
-  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
-  return value;
+  redirect(safeNextPath(next, "/painel"));
 }
 
 export async function logoutAction(): Promise<void> {
