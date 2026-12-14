@@ -256,12 +256,21 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   }
 
   const token = generateToken(32);
-  await db.passwordResetToken.create({
-    data: {
-      userId: user.id,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-    },
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+  // Mantém apenas um link ativo por usuário. O bloqueio da linha evita que
+  // duas solicitações concorrentes deixem tokens antigos válidos.
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+    await tx.passwordResetToken.deleteMany({
+      where: { userId: user.id, usedAt: null },
+    });
+    await tx.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(token),
+        expiresAt,
+      },
+    });
   });
   await audit({ actorUserId: user.id, action: "auth.password_reset_requested", entity: "User", entityId: user.id, ip });
 
