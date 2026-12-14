@@ -270,6 +270,13 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
     include: { customer: true },
   });
   if (!appointment) return { error: "Agendamento não encontrado." };
+  if (
+    !isManager(session.membership.role) &&
+    appointment.createdById !== session.user.id &&
+    appointment.employeeId !== session.user.id
+  ) {
+    return { error: "Você não tem permissão para alterar este agendamento." };
+  }
 
   const status = parsed.data.status as AppointmentStatus;
 
