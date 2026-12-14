@@ -206,8 +206,17 @@ export async function createPixOrderAction(
 
     const pix = order.payments.find((item) => item.qrCode || item.ticketUrl) ?? order.payments[0] ?? null;
     if (!order.id || !pix) {
-      await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
-      return { error: "O provedor não devolveu os dados do QR Code. Tente novamente." };
+      // A resposta incompleta não prova que o provedor deixou de criar a cobrança.
+      // Preserva o registro para conciliação manual e evita uma segunda cobrança.
+      await db.payment.update({
+        where: { id: payment.id },
+        data: {
+          notes: "Resposta incompleta do provedor ao criar a order Pix; verificar no Mercado Pago antes de tentar novamente.",
+        },
+      }).catch(() => undefined);
+      return {
+        error: "O provedor retornou uma resposta incompleta. A tentativa foi preservada para conferência; não gere outra cobrança até verificar no Mercado Pago.",
+      };
     }
 
     // A validade vem do provedor (`date_of_expiration`); se ele não devolver,
