@@ -762,10 +762,13 @@ model DataRequest {
   type       DataRequestType
   details    String            @db.Text
   status     DataRequestStatus @default(ABERTA)
-  notes      String?
-  createdAt  DateTime          @default(now())
-  resolvedAt DateTime?
-  company    Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  notes                  String?
+  identityVerifiedAt     DateTime?
+  identityVerifiedById   String?
+  handledById            String?
+  createdAt              DateTime          @default(now())
+  resolvedAt             DateTime?
+  company                Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([email])
