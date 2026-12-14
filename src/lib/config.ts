@@ -60,6 +60,13 @@ const requestedFeatures = {
 export const IS_PREVIEW_DEPLOYMENT =
   process.env.VERCEL_ENV?.trim().toLowerCase() === "preview";
 
+/**
+ * Liberação temporária para testes: só pode funcionar em Preview da Vercel.
+ * Nunca altera status de assinatura nem registra pagamento.
+ */
+export const PREVIEW_ACCESS_OVERRIDE =
+  IS_PREVIEW_DEPLOYMENT && envFlag("PREVIEW_ACCESS_OVERRIDE");
+
 const mpEnvironment = evaluateMercadoPagoEnvironment({
   rawEnv: process.env.MERCADOPAGO_ENV,
   accessToken: MERCADOPAGO_ACCESS_TOKEN,
