@@ -149,6 +149,9 @@ export async function updateQuoteAction(_prev: ActionState, formData: FormData):
 
   const existing = await db.quote.findFirst({ where: { id, companyId }, include: { items: true } });
   if (!existing) return { error: "Orçamento não encontrado nesta empresa." };
+  if (!isManager(session.membership.role) && existing.createdById !== session.user.id) {
+    return { error: "Você não tem permissão para editar este orçamento." };
+  }
   if (existing.status === "APROVADO" || existing.status === "RECUSADO") {
     return { error: "Orçamentos aprovados ou recusados não podem ser editados." };
   }
@@ -234,6 +237,9 @@ export async function updateQuoteStatusAction(_prev: ActionState, formData: Form
     include: { customer: { select: { name: true } } },
   });
   if (!quote) return { error: "Orçamento não encontrado." };
+  if (!isManager(session.membership.role) && quote.createdById !== session.user.id) {
+    return { error: "Você não tem permissão para alterar este orçamento." };
+  }
 
   const next = parsed.data.status as QuoteStatus;
   if (next === quote.status) return { success: "Status já está atualizado." };
