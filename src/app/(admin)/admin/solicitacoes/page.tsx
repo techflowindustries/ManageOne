@@ -16,8 +16,8 @@ const labels: Record<string, string> = {
 const statusLabels: Record<string, string> = {
   ABERTA: "Aguardando identidade", EM_ANALISE: "Em análise", CONCLUIDA: "Concluída", RECUSADA: "Recusada",
 };
-const tones: Record<string, "warning" | "info" | "success" | "danger"> = {
-  ABERTA: "warning", EM_ANALISE: "info", CONCLUIDA: "success", RECUSADA: "danger",
+const tones: Record<string, "warning" | "brand" | "success" | "danger"> = {
+  ABERTA: "warning", EM_ANALISE: "brand", CONCLUIDA: "success", RECUSADA: "danger",
 };
 
 export default async function AdminDataRequestsPage() {
