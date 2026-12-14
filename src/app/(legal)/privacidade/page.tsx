@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Política de privacidade" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Política de privacidade" updatedAt="12 de dezembro de 2026">
+    <LegalLayout title="Política de privacidade" updatedAt="14 de dezembro de 2026">
       <p>
         Esta política explica quais dados o ManageOne trata, com quais finalidades, por quanto tempo e
         como o titular pode exercer seus direitos, em conformidade com a Lei Geral de Proteção de Dados
