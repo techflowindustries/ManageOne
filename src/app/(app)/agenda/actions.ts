@@ -345,6 +345,9 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
 
 export async function createServiceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("AGENDA");
+  if (!isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode cadastrar serviços." };
+  }
   const parsed = serviceSchema.safeParse({
     name: formData.get("name"),
     description: formData.get("description") ?? "",
