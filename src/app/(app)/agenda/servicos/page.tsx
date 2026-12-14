@@ -35,14 +35,16 @@ export default async function ServicesPage() {
       />
 
       <div className="grid gap-4 [&>*]:min-w-0 lg:grid-cols-[1fr_1.3fr]">
-        <Card>
-          <CardHeader>
-            <CardTitle>Novo serviço</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <ServiceForm />
-          </CardBody>
-        </Card>
+        {manager ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Novo serviço</CardTitle>
+            </CardHeader>
+            <CardBody>
+              <ServiceForm />
+            </CardBody>
+          </Card>
+        ) : null}
 
         <Card>
           <CardHeader>
