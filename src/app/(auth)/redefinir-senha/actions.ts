@@ -44,11 +44,25 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
 
   const passwordHash = await hashPassword(parsed.data.password);
 
-  await db.$transaction([
-    db.user.update({ where: { id: record.userId }, data: { passwordHash } }),
-    db.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
-    db.passwordResetToken.deleteMany({ where: { userId: record.userId, id: { not: record.id } } }),
-  ]);
+  // Consome o token atomicamente: duas requisições simultâneas não podem
+  // redefinir a senha usando o mesmo link.
+  const completed = await db.$transaction(async (tx) => {
+    const claimed = await tx.passwordResetToken.updateMany({
+      where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    });
+    if (claimed.count !== 1) return false;
+
+    await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+    await tx.passwordResetToken.deleteMany({
+      where: { userId: record.userId, id: { not: record.id } },
+    });
+    return true;
+  });
+
+  if (!completed) {
+    return { error: "Este link já foi utilizado ou expirou. Solicite uma nova redefinição." };
+  }
 
   await destroyAllUserSessions(record.userId);
   await audit({
