@@ -86,15 +86,20 @@ export async function rejectPaymentAction(_prev: { error?: string; success?: str
   const paymentId = String(formData.get("paymentId") ?? "");
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 500);
 
+  if (!companyId || !paymentId) return { error: "Pagamento não encontrado nesta empresa." };
+  if (!reason) return { error: "Informe o motivo da recusa." };
+
+  // A leitura inicial fornece contexto; a condição no UPDATE impede que uma
+  // confirmação concorrente seja sobrescrita por uma recusa atrasada.
   const payment = await db.payment.findFirst({ where: { id: paymentId, companyId } });
   if (!payment) return { error: "Pagamento não encontrado nesta empresa." };
   if (payment.status === "CONFIRMADO") return { error: "Pagamento confirmado não pode ser recusado." };
-  if (!reason) return { error: "Informe o motivo da recusa." };
 
-  await db.payment.update({
-    where: { id: payment.id },
+  const updated = await db.payment.updateMany({
+    where: { id: paymentId, companyId, status: { not: "CONFIRMADO" } },
     data: { status: "RECUSADO", notes: reason, confirmedById: session.user.id, confirmedAt: new Date() },
   });
+  if (updated.count !== 1) return { error: "O pagamento foi atualizado por outra operação. Atualize a página." };
 
   await notifyCompany({
     companyId,
