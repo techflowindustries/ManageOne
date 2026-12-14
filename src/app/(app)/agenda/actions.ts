@@ -85,31 +85,55 @@ export async function createAppointmentAction(_prev: ActionState, formData: Form
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
   if (endsAt <= startsAt) return { fieldErrors: { durationMin: "Duração inválida." } };
 
-  const conflict = await findConflict({ companyId, employeeId: data.employeeId ?? null, startsAt, endsAt });
-  if (conflict) {
+  const priceCents = parseCents(data.price) ?? service?.priceCents ?? 0;
+
+  // Serializa agendamentos do mesmo funcionário para impedir dupla reserva
+  // quando duas requisições chegam ao mesmo tempo.
+  const result = await db.$transaction(async (tx) => {
+    if (data.employeeId) {
+      await tx.$queryRawUnsafe(
+        'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
+        companyId,
+        data.employeeId,
+      );
+      const conflict = await tx.appointment.findFirst({
+        where: {
+          companyId,
+          employeeId: data.employeeId,
+          status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+        },
+        select: { id: true, startsAt: true, customer: { select: { name: true } } },
+      });
+      if (conflict) return { conflict } as const;
+    }
+
+    const appointment = await tx.appointment.create({
+      data: {
+        companyId,
+        customerId: data.customerId,
+        serviceId: data.serviceId ?? null,
+        employeeId: data.employeeId ?? null,
+        title: service?.name ?? "Atendimento",
+        startsAt,
+        endsAt,
+        priceCents,
+        notes: data.notes || null,
+        createdById: session.user.id,
+      },
+    });
+    return { appointment } as const;
+  });
+
+  if ("conflict" in result) {
     return {
       fieldErrors: {
-        time: `Conflito de horário com ${conflict.customer.name} (${new Date(conflict.startsAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}).`,
+        time: `Conflito de horário com ${result.conflict.customer.name} (${new Date(result.conflict.startsAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}).`,
       },
     };
   }
-
-  const priceCents = parseCents(data.price) ?? service?.priceCents ?? 0;
-
-  const appointment = await db.appointment.create({
-    data: {
-      companyId,
-      customerId: data.customerId,
-      serviceId: data.serviceId ?? null,
-      employeeId: data.employeeId ?? null,
-      title: service?.name ?? "Atendimento",
-      startsAt,
-      endsAt,
-      priceCents,
-      notes: data.notes || null,
-      createdById: session.user.id,
-    },
-  });
+  const appointment = result.appointment;
 
   await upsertReminder({
     companyId,
