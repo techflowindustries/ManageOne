@@ -180,6 +180,8 @@ model User {
   confirmedPayments  Payment[]              @relation("PaymentConfirmedBy")
   supportTickets     SupportTicket[]
   auditLogs          AuditLog[]             @relation("ActorAuditLogs")
+  verifiedDataRequests DataRequest[]        @relation("DataRequestIdentityVerifier")
+  handledDataRequests  DataRequest[]        @relation("DataRequestHandler")
 
   @@index([status])
 }
@@ -769,7 +771,11 @@ model DataRequest {
   createdAt              DateTime          @default(now())
   resolvedAt             DateTime?
   company                Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  identityVerifier       User?              @relation("DataRequestIdentityVerifier", fields: [identityVerifiedById], references: [id], onDelete: SetNull)
+  handler                User?              @relation("DataRequestHandler", fields: [handledById], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([email])
+  @@index([identityVerifiedById])
+  @@index([handledById])
 }
