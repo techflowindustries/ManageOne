@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireModule } from "@/lib/auth/guards";
+import { isManager } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
 import { productSchema, stockMovementSchema } from "@/lib/validation/operations";
 import { parseCents } from "@/lib/format";
@@ -27,6 +28,9 @@ function productInput(formData: FormData) {
 
 export async function createProductAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("ESTOQUE");
+  if (!isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode alterar o cadastro de produtos e categorias." };
+  }
   const companyId = session.membership.companyId;
   const parsed = productSchema.safeParse(productInput(formData));
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
@@ -106,6 +110,9 @@ export async function createProductAction(_prev: ActionState, formData: FormData
 
 export async function updateProductAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("ESTOQUE");
+  if (!isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode alterar o cadastro de produtos e categorias." };
+  }
   const companyId = session.membership.companyId;
   const id = String(formData.get("id") ?? "");
 
@@ -282,6 +289,9 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
 
 export async function toggleProductAction(formData: FormData): Promise<void> {
   const session = await requireModule("ESTOQUE");
+  if (!isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode alterar o cadastro de produtos e categorias." };
+  }
   const id = String(formData.get("id") ?? "");
   const companyId = session.membership.companyId;
 
@@ -304,6 +314,9 @@ export async function toggleProductAction(formData: FormData): Promise<void> {
 
 export async function createCategoryAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("ESTOQUE");
+  if (!isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode alterar o cadastro de produtos e categorias." };
+  }
   const companyId = session.membership.companyId;
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 2) return { fieldErrors: { name: "Informe um nome com pelo menos 2 caracteres." } };
