@@ -107,9 +107,14 @@ export async function createPixOrderAction(
   if (!isManager) return { error: NOT_MANAGER };
   if (!MP_PIX_ORDERS_ENABLED) return { error: unavailableMessage(PIX_NOT_CONFIGURED) };
 
-  const limit = await consumeRateLimit(`pix-order:${companyId}`, 5, 10 * 60);
-  if (!limit.ok) {
-    return { error: "Você gerou várias cobranças em pouco tempo. Aguarde alguns minutos." };
+  // O sandbox de Preview não aplica limite de tentativas: permite repetir os
+  // testes sem esperar a janela de rate limit. Em Produção, a proteção permanece.
+  const isPixTestScenario = IS_PREVIEW_DEPLOYMENT && MERCADOPAGO_ENV === "test";
+  if (!isPixTestScenario) {
+    const limit = await consumeRateLimit(`pix-order:${companyId}`, 5, 10 * 60);
+    if (!limit.ok) {
+      return { error: "Você gerou várias cobranças em pouco tempo. Aguarde alguns minutos." };
+    }
   }
 
   const subscription = await db.subscription.findUnique({ where: { companyId } });
@@ -130,6 +135,7 @@ export async function createPixOrderAction(
       provider: PIX_PROVIDER,
       method: "PIX",
       status: "PENDENTE",
+      ...(isPixTestScenario ? { amountCents: PIX_TEST_ORDER_AMOUNT_CENTS } : {}),
       providerOrderId: { not: null },
       pixCode: { not: null },
       pixExpiresAt: { gt: new Date(now.getTime() + 60_000) },
@@ -145,9 +151,11 @@ export async function createPixOrderAction(
   // Dois cliques simultâneos passariam pelas checagens acima antes de qualquer
   // um gravar `providerOrderId`, gerando dois QRs pagáveis. Este bloqueio
   // atômico (uma criação a cada 20s por empresa) fecha a corrida.
-  const creationLock = await consumeRateLimit(`pix-order-create:${companyId}`, 1, 20);
-  if (!creationLock.ok) {
-    return { info: "Já existe uma cobrança sendo gerada. Aguarde alguns segundos e recarregue a página." };
+  if (!isPixTestScenario) {
+    const creationLock = await consumeRateLimit(`pix-order-create:${companyId}`, 1, 20);
+    if (!creationLock.ok) {
+      return { info: "Já existe uma cobrança sendo gerada. Aguarde alguns segundos e recarregue a página." };
+    }
   }
 
   // O provedor pode ter aceitado uma order cuja resposta se perdeu. Criar
@@ -170,7 +178,6 @@ export async function createPixOrderAction(
     };
   }
 
-  const isPixTestScenario = IS_PREVIEW_DEPLOYMENT && MERCADOPAGO_ENV === "test";
   const amountCents = isPixTestScenario
     ? PIX_TEST_ORDER_AMOUNT_CENTS
     : subscription.amountCents || PLAN_PRICE_CENTS;
