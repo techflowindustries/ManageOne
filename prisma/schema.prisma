@@ -310,9 +310,13 @@ model Customer {
   updatedAt        DateTime      @updatedAt
   company          Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   appointments     Appointment[]
+  appointmentsTenant Appointment[] @relation("AppointmentCustomerTenant")
   quotes           Quote[]
+  quotesTenant     Quote[] @relation("QuoteCustomerTenant")
   workOrders       WorkOrder[]
+  workOrdersTenant WorkOrder[] @relation("WorkOrderCustomerTenant")
 
+  @@unique([companyId, id])
   @@index([companyId, name])
   @@index([companyId, phone])
   @@index([companyId, lastInteractionAt])
@@ -330,7 +334,9 @@ model Service {
   updatedAt   DateTime      @updatedAt
   company     Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   appointments Appointment[]
+  appointmentsTenant Appointment[] @relation("AppointmentServiceTenant")
 
+  @@unique([companyId, id])
   @@index([companyId, active])
   @@index([companyId, name])
 }
@@ -352,7 +358,9 @@ model Appointment {
   updatedAt   DateTime          @updatedAt
   company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   customer    Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant Customer       @relation("AppointmentCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
   service     Service?          @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  serviceTenant Service?        @relation("AppointmentServiceTenant", fields: [companyId, serviceId], references: [companyId, id], onDelete: NoAction)
   employee    User?             @relation("EmployeeAppointments", fields: [employeeId], references: [id], onDelete: SetNull)
   createdBy   User              @relation("CreatedAppointments", fields: [createdById], references: [id], onDelete: Restrict)
 
@@ -380,6 +388,7 @@ model Quote {
   updatedAt     DateTime    @updatedAt
   company       Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
   customer      Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant Customer   @relation("QuoteCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
   createdBy     User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
   items         QuoteItem[]
 
@@ -407,7 +416,9 @@ model Category {
   name      String
   company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   products  Product[]
+  productsTenant Product[] @relation("ProductCategoryTenant")
 
+  @@unique([companyId, id])
   @@unique([companyId, name])
 }
 
@@ -428,8 +439,11 @@ model Product {
   updatedAt       DateTime        @updatedAt
   company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   category        Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryTenant  Category?       @relation("ProductCategoryTenant", fields: [companyId, categoryId], references: [companyId, id], onDelete: NoAction)
   movements       StockMovement[]
+  movementsTenant StockMovement[] @relation("StockMovementProductTenant")
 
+  @@unique([companyId, id])
   @@unique([companyId, code])
   @@index([companyId, name])
   @@index([companyId, active])
@@ -449,6 +463,7 @@ model StockMovement {
   createdAt        DateTime          @default(now())
   company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productTenant    Product           @relation("StockMovementProductTenant", fields: [companyId, productId], references: [companyId, id], onDelete: Restrict)
   user             User              @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([companyId, createdAt])
@@ -474,6 +489,7 @@ model WorkOrder {
   updatedAt    DateTime        @updatedAt
   company      Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   customer     Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant Customer      @relation("WorkOrderCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
   assignee     User?           @relation("AssignedOrders", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdBy    User            @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: Restrict)
   items        WorkOrderItem[]
