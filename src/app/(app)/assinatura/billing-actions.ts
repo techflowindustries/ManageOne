@@ -9,12 +9,14 @@ import {
   MERCADOPAGO_ENV_ISSUE_CODE,
   MP_CARD_RECURRING_ENABLED,
   MP_PIX_ORDERS_ENABLED,
+  IS_PREVIEW_DEPLOYMENT,
+  MERCADOPAGO_ENV,
   PLAN_NAME,
   PLAN_PRICE_CENTS,
   PIX_PROVIDER,
 } from "@/lib/config";
 import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
-import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES } from "@/lib/payments/mercadopago/orders";
+import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES, PIX_TEST_ORDER_AMOUNT_CENTS } from "@/lib/payments/mercadopago/orders";
 import { canStartPix, canStartRecurring } from "@/lib/payments/billing-rules";
 import {
   cancelRecurringSubscription,
@@ -168,7 +170,10 @@ export async function createPixOrderAction(
     };
   }
 
-  const amountCents = subscription.amountCents || PLAN_PRICE_CENTS;
+  const isPixTestScenario = IS_PREVIEW_DEPLOYMENT && MERCADOPAGO_ENV === "test";
+  const amountCents = isPixTestScenario
+    ? PIX_TEST_ORDER_AMOUNT_CENTS
+    : subscription.amountCents || PLAN_PRICE_CENTS;
 
   const payment = await db.payment.create({
     data: {
@@ -230,8 +235,9 @@ export async function createPixOrderAction(
 
     revalidateBilling();
     return {
-      success:
-        "Cobrança Pix gerada. O acesso é liberado automaticamente assim que o Mercado Pago confirmar o pagamento.",
+      success: isPixTestScenario
+        ? "Simulação Pix de teste criada por R$ 50,00. Não escaneie o QR Code: o Mercado Pago aprova este cenário automaticamente. Aguarde alguns segundos e clique em verificar."
+        : "Cobrança Pix gerada. O acesso é liberado automaticamente assim que o Mercado Pago confirmar o pagamento.",
     };
   } catch (error) {
     // Timeout/5xx: o provedor pode ter criado a order. Apagar o Payment aqui
