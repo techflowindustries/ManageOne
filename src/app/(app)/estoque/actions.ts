@@ -236,7 +236,7 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
     return { previousQuantity, newQuantity } as const;
   });
 
-  if ("error" in result) return { fieldErrors: { quantity: result.error } };
+  if ("error" in result) return { fieldErrors: { quantity: result.error ?? "Não foi possível registrar a movimentação." } };
 
   const { previousQuantity, newQuantity } = result;
   const crossedLowStock =
