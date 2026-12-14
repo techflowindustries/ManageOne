@@ -1,0 +1,153 @@
+# ---------------------------------------------------------------------------
+# Migracoes Prisma no banco de TESTE (Neon `manageone-sandbox`).
+#
+# Por que existe:
+#   O terminal local nao consegue receber a connection string de forma segura
+#   (stdin redirecionado) e nao deve registra-la em lugar nenhum. O GitHub
+#   Actions resolve isso: o valor fica em `secrets.SANDBOX_DATABASE_URL`,
+#   e mascarado nos logs pelo runner e nunca e escrito em disco.
+#
+# Seguranca:
+#   - Execucao apenas manual (`workflow_dispatch`) e com confirmacao digitada.
+#   - Nenhum gatilho automatico: um push NAO migra nada.
+#   - Permissao minima: `contents: read` e nada mais.
+#   - `persist-credentials: false`: o token do checkout nao fica no .git.
+#   - `concurrency` impede duas execucoes simultaneas.
+#   - Portao de conteudo (scripts/sandbox-db-check.mjs): o host direto do Neon
+#     nao contem o nome do projeto, entao a prova de que o banco NAO e producao
+#     vem do conteudo - o job ABORTA se houver empresa cadastrada.
+#   - Saida do Prisma passa por um filtro que redige qualquer `postgres://`.
+#
+# Como executar:
+#   GitHub > Actions > "Migrar banco sandbox" > Run workflow
+#   Branch: sandbox/mercadopago | confirmacao: MIGRAR
+# ---------------------------------------------------------------------------
+name: Migrar banco sandbox
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmacao:
+        description: 'Digite MIGRAR para confirmar a aplicacao das migracoes no banco de TESTE'
+        required: true
+        type: string
+
+# Sem escrita: o job nao cria commits, releases nem artefatos.
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-sandbox
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: migrate deploy (sandbox)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      # O segredo vira variavel de ambiente do processo. Nao e ecoado em lugar
+      # nenhum; o runner mascara o valor em qualquer linha de log.
+      DATABASE_URL: ${{ secrets.SANDBOX_DATABASE_URL }}
+      # Evita telemetria ruidosa da Prisma no log.
+      CHECKPOINT_DISABLE: '1'
+      CI: 'true'
+
+    steps:
+      - name: Confirmar intencao
+        env:
+          CONFIRMACAO: ${{ inputs.confirmacao }}
+        run: |
+          # Input vem por env (nunca interpolado direto no shell) para evitar
+          # injecao de comando.
+          if [ "$CONFIRMACAO" != "MIGRAR" ]; then
+            echo "::error::Confirmacao invalida. Digite MIGRAR para executar."
+            exit 1
+          fi
+          echo "Confirmacao recebida."
+
+      - name: Verificar segredo
+        run: |
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::O secret SANDBOX_DATABASE_URL nao esta disponivel neste repositorio/branch."
+            exit 1
+          fi
+          # Mostra apenas o esquema da URL, nunca host, usuario ou senha.
+          case "$DATABASE_URL" in
+            postgres://*|postgresql://*) echo "Conexao recebida (formato postgres)." ;;
+            *) echo "::error::SANDBOX_DATABASE_URL nao parece uma URL PostgreSQL."; exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Instalar dependencias (lockfile)
+        run: npm ci --no-audit --no-fund
+
+      - name: Gerar Prisma Client
+        run: npx prisma generate
+
+      - name: Portao de seguranca (somente leitura)
+        run: |
+          # Exit 3 = banco tem dados de cliente (provavel producao): aborta.
+          # Exit 4 = conexao falhou: aborta.
+          node scripts/sandbox-db-check.mjs pre
+
+      - name: Migrate status (antes)
+        run: |
+          # `migrate status` retorna 1 quando ha migracoes pendentes - isso e
+          # esperado aqui e NAO e falha. A conectividade ja foi provada no passo
+          # anterior (portao de seguranca). Portanto nao abortamos por isso.
+          npx prisma migrate status 2>&1 | sed -E 's#postgres(ql)?://[^ ]+#<conexao-oculta>#g' || true
+
+      - name: Migrate deploy
+        run: |
+          # Sem `|| true`: qualquer falha aqui interrompe o job.
+          npx prisma migrate deploy 2>&1 | sed -E 's#postgres(ql)?://[^ ]+#<conexao-oculta>#g' | tee deploy.log
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Migrate status (depois)
+        run: |
+          # Agora o banco precisa estar em dia: exit 0 obrigatorio.
+          set -o pipefail
+          npx prisma migrate status 2>&1 | sed -E 's#postgres(ql)?://[^ ]+#<conexao-oculta>#g' | tee status-final.log
+
+      - name: Conferir schema criado (somente leitura)
+        run: node scripts/sandbox-db-check.mjs post
+
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "## Migracao do sandbox"
+            echo ""
+            echo "- Branch: \`${GITHUB_REF_NAME}\`"
+            echo "- Commit: \`${GITHUB_SHA:0:7}\`"
+            echo "- Resultado do job: **${{ job.status }}**"
+            echo ""
+            if [ -f deploy.log ]; then
+              echo "### migrate deploy"
+              echo '```'
+              grep -E 'Applying migration|successfully|No pending|Error' deploy.log || echo '(sem linhas relevantes)'
+              echo '```'
+            fi
+            if [ -f status-final.log ]; then
+              echo "### migrate status (final)"
+              echo '```'
+              grep -E 'up to date|not yet been applied|Database schema' status-final.log || echo '(sem linhas relevantes)'
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Limpar saida temporaria
+        if: always()
+        run: rm -f deploy.log status-final.log
