@@ -62,15 +62,6 @@ function validateItems(rawItems: { description: string; quantity: number; unitPr
   return normalized.length > 0 ? normalized : null;
 }
 
-async function nextQuoteNumber(companyId: string): Promise<number> {
-  const last = await db.quote.findFirst({
-    where: { companyId },
-    orderBy: { number: "desc" },
-    select: { number: true },
-  });
-  return (last?.number ?? 0) + 1;
-}
-
 export async function createQuoteAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("ORCAMENTOS");
   const companyId = session.membership.companyId;
@@ -99,30 +90,39 @@ export async function createQuoteAction(_prev: ActionState, formData: FormData):
   if (discountCents > totals.subtotalCents) return { fieldErrors: { discount: "Desconto maior que o subtotal." } };
 
   const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
-  const number = await nextQuoteNumber(companyId);
-
   let quote;
+  let number: number;
   try {
-    quote = await db.quote.create({
-      data: {
-        companyId,
-        number,
-        customerId: customer.id,
-        validUntil,
-        notes: parsed.data.notes || null,
-        subtotalCents: totals.subtotalCents,
-        discountCents: totals.discountCents,
-        totalCents: totals.totalCents,
-        createdById: session.user.id,
-        items: {
-          create: items.map((item) => ({
-            description: item.description,
-            quantity: item.quantity,
-            unitPriceCents: item.unitPriceCents,
-            totalCents: Math.round(item.quantity * item.unitPriceCents),
-          })),
+    quote = await db.$transaction(async (tx) => {
+      // Bloqueio por empresa evita números duplicados em criações simultâneas.
+      await tx.$queryRawUnsafe('SELECT "id" FROM "Company" WHERE "id" = $1 FOR UPDATE', companyId);
+      const last = await tx.quote.findFirst({
+        where: { companyId },
+        orderBy: { number: "desc" },
+        select: { number: true },
+      });
+      number = (last?.number ?? 0) + 1;
+      return tx.quote.create({
+        data: {
+          companyId,
+          number,
+          customerId: customer.id,
+          validUntil,
+          notes: parsed.data.notes || null,
+          subtotalCents: totals.subtotalCents,
+          discountCents: totals.discountCents,
+          totalCents: totals.totalCents,
+          createdById: session.user.id,
+          items: {
+            create: items.map((item) => ({
+              description: item.description,
+              quantity: item.quantity,
+              unitPriceCents: item.unitPriceCents,
+              totalCents: Math.round(item.quantity * item.unitPriceCents),
+            })),
+          },
         },
-      },
+      });
     });
   } catch {
     return { error: "Não foi possível salvar o orçamento. Tente novamente." };
