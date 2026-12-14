@@ -17,6 +17,8 @@ import { RecurringControls } from "@/components/billing/recurring-controls";
 import { BillingTabs } from "@/components/billing/billing-tabs";
 import {
   MERCADOPAGO_PUBLIC_KEY,
+  IS_PREVIEW_DEPLOYMENT,
+  MERCADOPAGO_ENV,
   MERCADOPAGO_SANDBOX,
   MERCADOPAGO_CHECKOUT_ENABLED,
   MP_CARD_RECURRING_ENABLED,
@@ -79,6 +81,7 @@ export default async function SubscriptionPage() {
 
   const companyId = session.membership.companyId;
   const now = new Date();
+  const pixTestMode = IS_PREVIEW_DEPLOYMENT && MERCADOPAGO_ENV === "test";
 
   const [subscription, payments, pendingPix] = await Promise.all([
     db.subscription.findUnique({ where: { companyId } }),
@@ -95,6 +98,7 @@ export default async function SubscriptionPage() {
         status: "PENDENTE",
         providerOrderId: { not: null },
         pixCode: { not: null },
+        ...(pixTestMode ? { amountCents: 5000 } : {}),
       },
       orderBy: { createdAt: "desc" },
       select: {
@@ -140,7 +144,7 @@ export default async function SubscriptionPage() {
 
   const pixPane = MP_PIX_ORDERS_ENABLED ? (
     pixAllowed ? (
-      <PixOrderPanel charge={pixCharge} amountCents={amountCents} enabled />
+      <PixOrderPanel charge={pixCharge} amountCents={pixTestMode ? 5000 : amountCents} enabled testMode={pixTestMode} />
     ) : (
       <Alert tone="warning" title="Sua empresa está no cartão recorrente">
         Para pagar por Pix, primeiro cancele a cobrança automática do cartão. Isso evita que a
