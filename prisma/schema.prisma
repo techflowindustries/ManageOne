@@ -309,11 +309,11 @@ model Customer {
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
   company          Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  appointments     Appointment[]
+  appointments     Appointment[] @relation("AppointmentCustomer")
   appointmentsTenant Appointment[] @relation("AppointmentCustomerTenant")
-  quotes           Quote[]
+  quotes           Quote[] @relation("QuoteCustomer")
   quotesTenant     Quote[] @relation("QuoteCustomerTenant")
-  workOrders       WorkOrder[]
+  workOrders       WorkOrder[] @relation("WorkOrderCustomer")
   workOrdersTenant WorkOrder[] @relation("WorkOrderCustomerTenant")
 
   @@unique([companyId, id])
@@ -333,7 +333,7 @@ model Service {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   company     Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  appointments Appointment[]
+  appointments Appointment[] @relation("AppointmentService")
   appointmentsTenant Appointment[] @relation("AppointmentServiceTenant")
 
   @@unique([companyId, id])
@@ -357,9 +357,9 @@ model Appointment {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
   company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer    Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer    Customer          @relation("AppointmentCustomer", fields: [customerId], references: [id], onDelete: Restrict)
   customerTenant Customer       @relation("AppointmentCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "Appointment_companyId_customerId_tenant_fkey")
-  service     Service?          @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  service     Service?          @relation("AppointmentService", fields: [serviceId], references: [id], onDelete: SetNull)
   serviceTenant Service?        @relation("AppointmentServiceTenant", fields: [companyId, serviceId], references: [companyId, id], onDelete: NoAction, map: "Appointment_companyId_serviceId_tenant_fkey")
   employee    User?             @relation("EmployeeAppointments", fields: [employeeId], references: [id], onDelete: SetNull)
   createdBy   User              @relation("CreatedAppointments", fields: [createdById], references: [id], onDelete: Restrict)
@@ -387,7 +387,7 @@ model Quote {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
   company       Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer      Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer      Customer    @relation("QuoteCustomer", fields: [customerId], references: [id], onDelete: Restrict)
   customerTenant Customer   @relation("QuoteCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "Quote_companyId_customerId_tenant_fkey")
   createdBy     User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
   items         QuoteItem[]
@@ -415,7 +415,7 @@ model Category {
   companyId String
   name      String
   company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  products  Product[]
+  products  Product[] @relation("ProductCategory")
   productsTenant Product[] @relation("ProductCategoryTenant")
 
   @@unique([companyId, id])
@@ -438,9 +438,9 @@ model Product {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
   company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  category        Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  category        Category?       @relation("ProductCategory", fields: [categoryId], references: [id], onDelete: SetNull)
   categoryTenant  Category?       @relation("ProductCategoryTenant", fields: [companyId, categoryId], references: [companyId, id], onDelete: NoAction, map: "Product_companyId_categoryId_tenant_fkey")
-  movements       StockMovement[]
+  movements       StockMovement[] @relation("StockMovementProduct")
   movementsTenant StockMovement[] @relation("StockMovementProductTenant")
 
   @@unique([companyId, id])
@@ -462,7 +462,7 @@ model StockMovement {
   userId           String
   createdAt        DateTime          @default(now())
   company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product          Product           @relation("StockMovementProduct", fields: [productId], references: [id], onDelete: Restrict)
   productTenant    Product           @relation("StockMovementProductTenant", fields: [companyId, productId], references: [companyId, id], onDelete: Restrict, map: "StockMovement_companyId_productId_tenant_fkey")
   user             User              @relation(fields: [userId], references: [id], onDelete: Restrict)
 
@@ -488,7 +488,7 @@ model WorkOrder {
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   company      Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer     Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer     Customer        @relation("WorkOrderCustomer", fields: [customerId], references: [id], onDelete: Restrict)
   customerTenant Customer      @relation("WorkOrderCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "WorkOrder_companyId_customerId_tenant_fkey")
   assignee     User?           @relation("AssignedOrders", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdBy    User            @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: Restrict)
