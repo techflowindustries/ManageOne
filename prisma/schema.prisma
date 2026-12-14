@@ -195,6 +195,7 @@ model Session {
   createdAt       DateTime @default(now())
   lastUsedAt      DateTime @default(now())
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeMembership Membership? @relation("SessionActiveMembership", fields: [activeCompanyId, userId], references: [companyId, userId], onDelete: Cascade, map: "Session_activeCompanyId_userId_membership_fkey")
 
   @@index([userId])
   @@index([expiresAt])
@@ -275,6 +276,7 @@ model Membership {
   createdQuotes Quote[] @relation("QuoteCreatorMembership")
   createdOrders WorkOrder[] @relation("WorkOrderCreatorMembership")
   actorAuditLogs AuditLog[] @relation("AuditLogActorMembership")
+  sessions Session[] @relation("SessionActiveMembership")
   aiConversations AiConversation[] @relation("AiConversationUserMembership")
   supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
 
