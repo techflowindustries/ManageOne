@@ -81,7 +81,10 @@ async function processOrder(orderId: string): Promise<string> {
   }
 
   const firstPayment = order.payments[0] ?? null;
-  const state = mapOrderStatus(order.status);
+  const transactionPaid = ["processed", "approved"].includes((firstPayment?.status ?? "").trim().toLowerCase());
+  const state = mapOrderStatus(order.status) === "paid" || transactionPaid
+    ? "paid"
+    : mapOrderStatus(order.status);
 
   if (state !== "paid") {
     await updatePaymentProviderState({
@@ -103,7 +106,7 @@ async function processOrder(orderId: string): Promise<string> {
   }
 
   const decision = decideOrderActivation({
-    orderStatus: order.status,
+    orderStatus: transactionPaid ? "processed" : order.status,
     externalReference: order.externalReference,
     paidAmountCents: order.totalAmountCents,
     currencyId: order.currencyId,
