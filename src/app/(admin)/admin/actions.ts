@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/auth/session";
@@ -268,13 +267,22 @@ export async function adminSyncRecurringAction(
  */
 async function resolvePublicUrl(): Promise<string> {
   const configured = process.env.APP_URL?.trim();
-  if (configured) return configured.replace(/\/$/, "");
+  const vercelHost = process.env.VERCEL_URL?.trim();
+  const candidate = configured || (vercelHost ? `https://${vercelHost}` : "http://localhost:3000");
 
-  const store = await headers();
-  const host = store.get("x-forwarded-host") ?? store.get("host") ?? "localhost:3000";
-  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
-  const proto = store.get("x-forwarded-proto") ?? (isLocal ? "http" : "https");
-  return `${proto}://${host}`;
+  try {
+    const url = new URL(candidate);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {
+      throw new Error("Protocolo inválido");
+    }
+    if (url.username || url.password || url.search || url.hash) {
+      throw new Error("URL pública inválida");
+    }
+    return url.origin;
+  } catch {
+    throw new Error("APP_URL ou VERCEL_URL não contém um endereço público válido.");
+  }
 }
 
 /**
