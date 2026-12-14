@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Boxes, Package, Plus, Search, Tags } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
+import { isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -22,6 +23,7 @@ const PAGE_SIZE = 20;
 
 export default async function StockPage({ searchParams }: { searchParams: SearchParams }) {
   const session = await requireModule("ESTOQUE");
+  const manager = isManager(session.membership.role);
   const params = await searchParams;
   const companyId = session.membership.companyId;
   const q = params.q?.trim() ?? "";
@@ -76,14 +78,16 @@ export default async function StockPage({ searchParams }: { searchParams: Search
         title="Estoque"
         description="Produtos, saldos e alertas de reposição com histórico de movimentações."
         actions={
-          <>
-            <ButtonLink href="/estoque/categorias" size="sm" variant="outline">
-              <Tags size={14} aria-hidden /> Categorias
-            </ButtonLink>
-            <ButtonLink href="/estoque/novo" size="sm">
-              <Plus size={14} aria-hidden /> Novo produto
-            </ButtonLink>
-          </>
+          manager ? (
+            <>
+              <ButtonLink href="/estoque/categorias" size="sm" variant="outline">
+                <Tags size={14} aria-hidden /> Categorias
+              </ButtonLink>
+              <ButtonLink href="/estoque/novo" size="sm">
+                <Plus size={14} aria-hidden /> Novo produto
+              </ButtonLink>
+            </>
+          ) : null
         }
       />
 
@@ -168,7 +172,7 @@ export default async function StockPage({ searchParams }: { searchParams: Search
                 ? "Ajuste os filtros para ver outros itens."
                 : "Defina saldo mínimo para receber alertas automáticos quando precisar repor."
             }
-            action={<ButtonLink href="/estoque/novo" size="sm">Novo produto</ButtonLink>}
+            action={manager ? <ButtonLink href="/estoque/novo" size="sm">Novo produto</ButtonLink> : undefined}
           />
         ) : (
           <>
