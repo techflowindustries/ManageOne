@@ -1,4 +1,5 @@
 import "server-only";
+import { IS_PREVIEW_DEPLOYMENT, MERCADOPAGO_ENV } from "@/lib/config";
 import {
   amountToCents,
   centsToAmount,
@@ -34,6 +35,8 @@ export type OrderPaymentInfo = {
 
 /** Validade da order Pix criada por esta integração (o provedor aceita ISO 8601). */
 export const PIX_ORDER_EXPIRY_MINUTES = 30;
+/** Valor fixo exigido pelo cenário oficial de teste Pix da Orders API. */
+export const PIX_TEST_ORDER_AMOUNT_CENTS = 5000;
 
 export type OrderSnapshot = {
   id: string;
@@ -120,7 +123,9 @@ export type CreatePixOrderInput = {
 
 /** Cria uma order Pix. O QR só aparece depois que o provedor responde. */
 export async function createPixOrder(input: CreatePixOrderInput): Promise<OrderSnapshot> {
-  const amount = centsToAmount(input.amountCents);
+  const isPixTestScenario = IS_PREVIEW_DEPLOYMENT && MERCADOPAGO_ENV === "test";
+  const amountCents = isPixTestScenario ? PIX_TEST_ORDER_AMOUNT_CENTS : input.amountCents;
+  const amount = centsToAmount(amountCents);
   const raw = await mercadopagoRequest<RawOrder>(
     orderRequest(input.paymentId, {
       type: "online",
@@ -128,7 +133,10 @@ export async function createPixOrder(input: CreatePixOrderInput): Promise<OrderS
       external_reference: input.paymentId,
       total_amount: amount,
       ...(input.description ? { description: input.description.slice(0, 250) } : {}),
-      payer: { email: input.payerEmail },
+      payer: {
+        email: input.payerEmail,
+        ...(isPixTestScenario ? { first_name: "APRO" } : {}),
+      },
       transactions: {
         payments: [
           {
