@@ -25,15 +25,6 @@ function orderInput(formData: FormData) {
   };
 }
 
-async function nextOrderNumber(companyId: string): Promise<number> {
-  const last = await db.workOrder.findFirst({
-    where: { companyId },
-    orderBy: { number: "desc" },
-    select: { number: true },
-  });
-  return (last?.number ?? 0) + 1;
-}
-
 export async function createWorkOrderAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("ORDENS");
   const companyId = session.membership.companyId;
@@ -59,22 +50,32 @@ export async function createWorkOrderAction(_prev: ActionState, formData: FormDa
   if (valueCents < 0) return { fieldErrors: { value: "Valor inválido." } };
 
   const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
-  const number = await nextOrderNumber(companyId);
-
-  const order = await db.workOrder.create({
-    data: {
-      companyId,
-      number,
-      customerId: customer.id,
-      description: data.description,
-      assigneeId: data.assigneeId ?? null,
-      dueAt,
-      priority: data.priority,
-      valueCents,
-      notes: data.notes || null,
-      createdById: session.user.id,
-    },
+  // Serializa a numeração por empresa; o índice único continua sendo a
+  // última barreira caso algum outro fluxo crie OS sem usar este bloqueio.
+  const order = await db.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe('SELECT "id" FROM "Company" WHERE "id" = $1 FOR UPDATE', companyId);
+    const last = await tx.workOrder.findFirst({
+      where: { companyId },
+      orderBy: { number: "desc" },
+      select: { number: true },
+    });
+    const number = (last?.number ?? 0) + 1;
+    return tx.workOrder.create({
+      data: {
+        companyId,
+        number,
+        customerId: customer.id,
+        description: data.description,
+        assigneeId: data.assigneeId ?? null,
+        dueAt,
+        priority: data.priority,
+        valueCents,
+        notes: data.notes || null,
+        createdById: session.user.id,
+      },
+    });
   });
+  const number = order.number;
 
   if (order.assigneeId && order.assigneeId !== session.user.id) {
     await notifyCompany({
