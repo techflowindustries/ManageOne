@@ -267,6 +267,7 @@ model Membership {
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
   employeeAppointments Appointment[] @relation("AppointmentEmployeeMembership")
+  assignedWorkOrders WorkOrder[] @relation("WorkOrderAssigneeMembership")
 
   @@unique([userId, companyId])
   @@unique([companyId, userId])
@@ -494,6 +495,7 @@ model WorkOrder {
   customer     Customer        @relation("WorkOrderCustomer", fields: [customerId], references: [id], onDelete: Restrict)
   customerTenant Customer      @relation("WorkOrderCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "WorkOrder_companyId_customerId_tenant_fkey")
   assignee     User?           @relation("AssignedOrders", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assigneeMembership Membership? @relation("WorkOrderAssigneeMembership", fields: [companyId, assigneeId], references: [companyId, userId], onDelete: Restrict, map: "WorkOrder_companyId_assigneeId_membership_fkey")
   createdBy    User            @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: Restrict)
   items        WorkOrderItem[]
 
