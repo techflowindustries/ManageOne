@@ -67,6 +67,10 @@ export const IS_PREVIEW_DEPLOYMENT =
 export const PREVIEW_ACCESS_OVERRIDE =
   IS_PREVIEW_DEPLOYMENT && envFlag("PREVIEW_ACCESS_OVERRIDE");
 
+/** Simulador de assinatura sem provedor: permitido somente em Preview e com opt-in explícito. */
+export const PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED =
+  IS_PREVIEW_DEPLOYMENT && envFlag("PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED");
+
 const mpEnvironment = evaluateMercadoPagoEnvironment({
   rawEnv: process.env.MERCADOPAGO_ENV,
   accessToken: MERCADOPAGO_ACCESS_TOKEN,
