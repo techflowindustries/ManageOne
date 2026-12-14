@@ -165,49 +165,82 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
   const data = parsed.data;
-  const product = await db.product.findFirst({ where: { id: data.productId, companyId } });
+  const product = await db.product.findFirst({
+    where: { id: data.productId, companyId },
+    select: { id: true, name: true, minStock: true, supplier: true },
+  });
   if (!product) return { error: "Produto não encontrado nesta empresa." };
 
   const type = data.type as StockMovementType;
-  let newQuantity: number;
-
-  if (type === "ENTRADA") {
-    if (data.quantity <= 0) return { fieldErrors: { quantity: "Informe uma quantidade maior que zero." } };
-    newQuantity = product.quantity + data.quantity;
-  } else if (type === "SAIDA") {
-    if (data.quantity <= 0) return { fieldErrors: { quantity: "Informe uma quantidade maior que zero." } };
-    newQuantity = product.quantity - data.quantity;
-  } else {
-    newQuantity = data.quantity;
+  if ((type === "ENTRADA" || type === "SAIDA") && data.quantity <= 0) {
+    return { fieldErrors: { quantity: "Informe uma quantidade maior que zero." } };
   }
 
-  if (newQuantity < 0) {
-    const settings = await db.companySettings.findUnique({ where: { companyId }, select: { allowNegativeStock: true } });
-    if (!settings?.allowNegativeStock) {
-      return { fieldErrors: { quantity: `Saldo insuficiente: disponível ${product.quantity}.` } };
+  // Bloqueio de linha e cálculo atômico evitam lost updates em saídas simultâneas.
+  const result = await db.$transaction(async (tx) => {
+    const settings = await tx.companySettings.findUnique({
+      where: { companyId },
+      select: { allowNegativeStock: true },
+    });
+    const allowNegativeStock = settings?.allowNegativeStock ?? false;
+    const sql = [
+      'WITH locked AS (',
+      '  SELECT "id", "quantity" AS "previousQuantity"',
+      '  FROM "Product" WHERE "id" = $3 AND "companyId" = $4 FOR UPDATE',
+      '), updated AS (',
+      '  UPDATE "Product" AS p SET',
+      '    "quantity" = CASE',
+      '      WHEN $1::"StockMovementType" = \'ENTRADA\'::"StockMovementType" THEN locked."previousQuantity" + $2',
+      '      WHEN $1::"StockMovementType" = \'SAIDA\'::"StockMovementType" THEN locked."previousQuantity" - $2',
+      '      ELSE $2 END,',
+      '    "updatedAt" = NOW()',
+      '  FROM locked',
+      '  WHERE p."id" = locked."id"',
+      '    AND ($5::boolean OR $1::"StockMovementType" <> \'SAIDA\'::"StockMovementType" OR locked."previousQuantity" >= $2)',
+      '    AND (CASE',
+      '      WHEN $1::"StockMovementType" = \'ENTRADA\'::"StockMovementType" THEN locked."previousQuantity" + $2',
+      '      WHEN $1::"StockMovementType" = \'SAIDA\'::"StockMovementType" THEN locked."previousQuantity" - $2',
+      '      ELSE $2 END) BETWEEN -1000000 AND 1000000',
+      '  RETURNING locked."previousQuantity" AS "previousQuantity", p."quantity" AS "newQuantity"',
+      ') SELECT "previousQuantity", "newQuantity" FROM updated',
+    ].join("\\n");
+    const rows = await tx.$queryRawUnsafe<{ previousQuantity: number; newQuantity: number }[]>(
+      sql, type, data.quantity, product.id, companyId, allowNegativeStock,
+    );
+
+    if (rows.length === 0) {
+      const current = await tx.product.findFirst({
+        where: { id: product.id, companyId },
+        select: { quantity: true },
+      });
+      if (!current) return { error: "Produto não encontrado nesta empresa." } as const;
+      if (type === "SAIDA" && !allowNegativeStock && current.quantity < data.quantity) {
+        return { error: `Saldo insuficiente: disponível ${current.quantity}.` } as const;
+      }
+      return { error: "A quantidade resultante deve ficar entre -1.000.000 e 1.000.000." } as const;
     }
-  }
 
-  if (newQuantity < -1_000_000) return { fieldErrors: { quantity: "Quantidade acima do limite permitido." } };
-  if (newQuantity > 1_000_000) return { fieldErrors: { quantity: "Quantidade acima do limite permitido." } };
-
-  await db.$transaction(async (tx) => {
-    await tx.product.update({ where: { id: product.id }, data: { quantity: newQuantity } });
+    const { previousQuantity, newQuantity } = rows[0];
     await tx.stockMovement.create({
       data: {
         companyId,
         productId: product.id,
         type,
         quantity: data.quantity,
-        previousQuantity: product.quantity,
+        previousQuantity,
         newQuantity,
         reason: data.reason,
         userId: session.user.id,
       },
     });
+    return { previousQuantity, newQuantity } as const;
   });
 
-  const crossedLowStock = product.quantity > product.minStock && newQuantity <= product.minStock && product.minStock > 0;
+  if ("error" in result) return { fieldErrors: { quantity: result.error } };
+
+  const { previousQuantity, newQuantity } = result;
+  const crossedLowStock =
+    previousQuantity > product.minStock && newQuantity <= product.minStock && product.minStock > 0;
   if (crossedLowStock) {
     await notifyCompany({
       companyId,
@@ -236,7 +269,7 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
     action: "stock.movement_created",
     entity: "Product",
     entityId: product.id,
-    metadata: { type, quantity: data.quantity, previousQuantity: product.quantity, newQuantity },
+    metadata: { type, quantity: data.quantity, previousQuantity, newQuantity },
   });
 
   revalidatePath("/estoque");
