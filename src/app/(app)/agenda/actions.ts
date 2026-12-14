@@ -21,33 +21,6 @@ function toFieldErrors(issues: { path: (string | number | symbol)[]; message: st
   return fieldErrors;
 }
 
-async function findConflict({
-  companyId,
-  employeeId,
-  startsAt,
-  endsAt,
-  ignoreId,
-}: {
-  companyId: string;
-  employeeId: string | null;
-  startsAt: Date;
-  endsAt: Date;
-  ignoreId?: string;
-}) {
-  if (!employeeId) return null;
-  return db.appointment.findFirst({
-    where: {
-      companyId,
-      employeeId,
-      id: ignoreId ? { not: ignoreId } : undefined,
-      status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
-      startsAt: { lt: endsAt },
-      endsAt: { gt: startsAt },
-    },
-    select: { id: true, startsAt: true, endsAt: true, customer: { select: { name: true } } },
-  });
-}
-
 export async function createAppointmentAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("AGENDA");
 
