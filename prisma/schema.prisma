@@ -275,6 +275,8 @@ model Membership {
   createdQuotes Quote[] @relation("QuoteCreatorMembership")
   createdOrders WorkOrder[] @relation("WorkOrderCreatorMembership")
   actorAuditLogs AuditLog[] @relation("AuditLogActorMembership")
+  aiConversations AiConversation[] @relation("AiConversationUserMembership")
+  supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
 
   @@unique([userId, companyId])
   @@unique([companyId, userId])
@@ -680,6 +682,7 @@ model AiConversation {
   updatedAt DateTime    @updatedAt
   company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership @relation("AiConversationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiConversation_companyId_userId_membership_fkey")
   messages  AiMessage[]
 
   @@index([companyId, userId, updatedAt])
@@ -743,6 +746,7 @@ model SupportTicket {
   updatedAt   DateTime            @updatedAt
   company     Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership       @relation("SupportTicketUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "SupportTicket_companyId_userId_membership_fkey")
 
   @@index([companyId, status])
   @@index([createdAt])
