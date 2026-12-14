@@ -107,9 +107,20 @@ export async function updateMemberAction(_prev: ActionState, formData: FormData)
   const jobTitle = String(formData.get("jobTitle") ?? "").trim().slice(0, 80);
   const active = formData.get("active") === "on";
 
-  await db.membership.update({
-    where: { id: membershipId },
-    data: { role, moduleAccess: modules, jobTitle: jobTitle || null, active },
+  await db.$transaction(async (tx) => {
+    // Unassign appointments before deactivating the membership; the database
+    // also enforces that every non-null employee belongs to this company.
+    if (!active) {
+      await tx.appointment.updateMany({
+        where: { companyId, employeeId: target.userId },
+        data: { employeeId: null },
+      });
+    }
+
+    await tx.membership.update({
+      where: { id: membershipId },
+      data: { role, moduleAccess: modules, jobTitle: jobTitle || null, active },
+    });
   });
 
   if (!active) {
