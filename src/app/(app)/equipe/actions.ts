@@ -115,6 +115,11 @@ export async function updateMemberAction(_prev: ActionState, formData: FormData)
         where: { companyId, employeeId: target.userId },
         data: { employeeId: null },
       });
+
+      await tx.workOrder.updateMany({
+        where: { companyId, assigneeId: target.userId },
+        data: { assigneeId: null },
+      });
     }
 
     await tx.membership.update({
