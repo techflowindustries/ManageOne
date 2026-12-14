@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LegalLayout, LegalSection } from "@/components/legal/legal-layout";
-import { LEGAL } from "@/lib/config";
+import { LEGAL, SUPPORT_EMAIL } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Política de privacidade" };
 
@@ -46,7 +46,18 @@ export default function PrivacyPage() {
           limitado ao necessário. Quando a inteligência artificial está habilitada, o servidor envia ao
           provedor apenas o contexto estruturado da pergunta — nunca senhas, tokens ou credenciais.
         </p>
-        <p>[PREENCHER: liste os operadores contratados e os países de processamento antes da publicação.]</p>
+        <p>
+          Os prestadores identificados na arquitetura atual incluem Vercel (hospedagem e entrega da aplicação),
+          Neon (banco de dados), Mercado Pago (processamento de pagamentos, quando esse recurso estiver ativo)
+          e o provedor de inteligência artificial configurado pela instalação (quando a IA estiver ativa).
+        </p>
+        <p>
+          O banco de dados desta instalação de testes está na região de São Paulo, Brasil. A localização
+          efetiva do processamento pela hospedagem, pelo provedor de pagamentos e pelo provedor de IA depende
+          da região contratada e das configurações de cada serviço. Essas localidades e eventuais transferências
+          internacionais devem ser confirmadas nos contratos e avisos dos respectivos prestadores antes da
+          abertura comercial do serviço.
+        </p>
       </LegalSection>
 
       <LegalSection title="5. Retenção">
@@ -72,8 +83,8 @@ export default function PrivacyPage() {
           dados, além de informações sobre compartilhamento. Use a página{" "}
           <a href="/dados" className="font-medium text-brand hover:text-brand-strong">
             Tratamento de dados
-          </a>{" "}
-          ou escreva para {LEGAL.dpoEmail || "[PREENCHER: e-mail do encarregado]"}.
+          </a>
+          {SUPPORT_EMAIL ? <> ou escreva para <a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-brand hover:text-brand-strong">{SUPPORT_EMAIL}</a>.</> : "."}
         </p>
       </LegalSection>
 
@@ -86,7 +97,9 @@ export default function PrivacyPage() {
 
       <LegalSection title="9. Contato">
         <p>
-          Encarregado de proteção de dados: {LEGAL.dpoEmail || "[PREENCHER: nome e e-mail do DPO]"}.
+          {LEGAL.dpoEmail
+            ? <>Contato do encarregado de proteção de dados: {LEGAL.dpoEmail}.</>
+            : <>O canal para exercício dos direitos do titular é a página <a href="/dados" className="font-medium text-brand hover:text-brand-strong">Tratamento de dados</a>. A identificação e o contato direto do encarregado devem ser publicados antes da abertura comercial.</>}
         </p>
       </LegalSection>
     </LegalLayout>
