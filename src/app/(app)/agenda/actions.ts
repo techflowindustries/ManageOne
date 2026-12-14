@@ -300,16 +300,42 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
 
   const status = parsed.data.status as AppointmentStatus;
 
-  await db.$transaction(async (tx) => {
-    await tx.appointment.update({ where: { id: appointment.id }, data: { status } });
+  const conflict = await db.$transaction(async (tx) => {
+    if (
+      ["AGENDADO", "CONFIRMADO", "CONCLUIDO"].includes(status) &&
+      appointment.employeeId
+    ) {
+      await tx.$queryRawUnsafe(
+        'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
+        companyId,
+        appointment.employeeId,
+      );
+      const found = await tx.appointment.findFirst({
+        where: {
+          companyId,
+          employeeId: appointment.employeeId,
+          id: { not: appointment.id },
+          status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
+          startsAt: { lt: appointment.endsAt },
+          endsAt: { gt: appointment.startsAt },
+        },
+        select: { id: true },
+      });
+      if (found) return true;
+    }
 
+    await tx.appointment.update({ where: { id: appointment.id }, data: { status } });
     if (status === "CONCLUIDO") {
       await tx.customer.update({
         where: { id: appointment.customerId },
         data: { lastInteractionAt: appointment.startsAt },
       });
     }
+    return false;
   });
+  if (conflict) {
+    return { error: "Não é possível reativar este agendamento: o funcionário já possui outro atendimento nesse horário." };
+  }
 
   if (status === "NAO_COMPARECEU" || status === "CANCELADO") {
     await notifyCompany({
