@@ -11,13 +11,26 @@ import { resolveDataRequestAction, verifyDataRequestIdentityAction } from "../..
 
 export const metadata: Metadata = { title: "Analisar solicitação LGPD" };
 type Props = { params: Promise<{ id: string }> };
-
 const labels: Record<string, string> = {
   ACESSO: "Acesso aos dados", CORRECAO: "Correção", EXCLUSAO: "Exclusão", PORTABILIDADE: "Portabilidade / exportação",
 };
 const statuses: Record<string, string> = {
   ABERTA: "Aguardando verificação", EM_ANALISE: "Em análise", CONCLUIDA: "Concluída", RECUSADA: "Recusada",
 };
+const eventLabels: Record<string, string> = {
+  "privacy_request.identity_verified": "Identidade verificada",
+  "privacy_request.completed": "Solicitação concluída",
+  "privacy_request.rejected": "Solicitação recusada",
+};
+
+function protocol(id: string, createdAt: Date) {
+  return `LGPD-${createdAt.getFullYear()}-${id.slice(-8).toUpperCase()}`;
+}
+function internalTarget(createdAt: Date) {
+  const target = new Date(createdAt);
+  target.setDate(target.getDate() + 15);
+  return target;
+}
 
 export default async function AdminDataRequestDetailPage({ params }: Props) {
   await requirePlatformAdmin();
@@ -27,17 +40,29 @@ export default async function AdminDataRequestDetailPage({ params }: Props) {
     include: { company: { select: { id: true, name: true } } },
   });
   if (!request) notFound();
+  const events = await db.auditLog.findMany({
+    where: { entity: "DataRequest", entityId: request.id, action: { startsWith: "privacy_request." } },
+    select: { action: true, createdAt: true, actor: { select: { name: true, email: true } } },
+    orderBy: { createdAt: "asc" },
+  });
 
   const verified = Boolean(request.identityVerifiedAt);
   const final = request.status === "CONCLUIDA" || request.status === "RECUSADA";
+  const target = internalTarget(request.createdAt);
+  const overdue = target.getTime() < Date.now() && !final;
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Análise da solicitação" description={`Protocolo ${request.id.slice(-10).toUpperCase()} · recebida em ${formatDate(request.createdAt)}`} />
-      <Link href="/admin/solicitacoes" className="text-sm font-medium text-brand hover:underline">← Voltar à fila</Link>
+      <PageHeader title="Análise da solicitação" description={`Protocolo ${protocol(request.id, request.createdAt)} · recebida em ${formatDate(request.createdAt)}`} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Link href="/admin/solicitacoes" className="text-sm font-medium text-brand hover:underline">← Voltar à fila</Link>
+        <Link href={`/admin/solicitacoes/${request.id}/comprovante`} target="_blank" className="text-sm font-medium text-brand hover:underline">Abrir comprovante / Salvar como PDF ↗</Link>
+      </div>
       <Card>
         <CardHeader><CardTitle>Dados do pedido</CardTitle><Badge tone={final ? (request.status === "CONCLUIDA" ? "success" : "danger") : verified ? "brand" : "warning"}>{statuses[request.status]}</Badge></CardHeader>
         <CardBody className="grid gap-4 sm:grid-cols-2">
+          <div><p className="text-xs text-muted">Protocolo</p><p className="font-medium">{protocol(request.id, request.createdAt)}</p></div>
+          <div><p className="text-xs text-muted">Meta operacional interna (15 dias)</p><p className={overdue ? "font-semibold text-red-700" : "font-medium"}>{formatDate(target)}{overdue ? " · Atrasada" : ""}</p></div>
           <div><p className="text-xs text-muted">Nome informado</p><p className="font-medium">{request.name}</p></div>
           <div><p className="text-xs text-muted">E-mail informado</p><p className="font-medium">{request.email}</p></div>
           <div><p className="text-xs text-muted">Tipo</p><p>{labels[request.type]}</p></div>
@@ -81,7 +106,19 @@ export default async function AdminDataRequestDetailPage({ params }: Props) {
           ) : <p className="text-sm text-muted">A decisão ficará bloqueada até a verificação da identidade.</p>}
         </CardBody>
       </Card>
-      <p className="text-xs leading-relaxed text-muted">Este registro documenta a análise administrativa. A conclusão não executa automaticamente exclusão, portabilidade ou alteração de dados. A providência material deve ser realizada separadamente, após avaliar a legitimidade do pedido e eventuais deveres de retenção.</p>
+
+      <Card>
+        <CardHeader><CardTitle>Histórico de auditoria</CardTitle><span className="text-xs text-muted">{events.length} evento(s)</span></CardHeader>
+        <CardBody>
+          {events.length ? <ol className="space-y-3">{events.map((event, index) => (
+            <li key={`${event.action}-${event.createdAt.toISOString()}-${index}`} className="border-l-2 border-line pl-3">
+              <p className="text-sm font-medium">{eventLabels[event.action] ?? event.action}</p>
+              <p className="text-xs text-muted">{formatDate(event.createdAt)} · {event.actor?.name ?? event.actor?.email ?? "Administrador"}</p>
+            </li>
+          ))}</ol> : <p className="text-sm text-muted">Nenhum evento de auditoria disponível para esta solicitação.</p>}
+        </CardBody>
+      </Card>
+      <p className="text-xs leading-relaxed text-muted">A meta de 15 dias é operacional e não substitui a análise dos prazos legais aplicáveis. Este registro documenta a análise administrativa. A conclusão não executa automaticamente exclusão, portabilidade ou alteração de dados; a providência material deve ser realizada separadamente.</p>
     </div>
   );
 }
