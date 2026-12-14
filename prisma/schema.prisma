@@ -270,6 +270,7 @@ model Membership {
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
   employeeAppointments Appointment[] @relation("AppointmentEmployeeMembership")
+  createdAppointments Appointment[] @relation("AppointmentCreatorMembership")
   assignedWorkOrders WorkOrder[] @relation("WorkOrderAssigneeMembership")
   assignedReminders Reminder[] @relation("ReminderAssigneeMembership")
   createdReminders Reminder[] @relation("ReminderCreatorMembership")
@@ -380,6 +381,7 @@ model Appointment {
   employee    User?             @relation("EmployeeAppointments", fields: [employeeId], references: [id], onDelete: SetNull)
   employeeMembership Membership? @relation("AppointmentEmployeeMembership", fields: [companyId, employeeId], references: [companyId, userId], onDelete: Restrict, map: "Appointment_companyId_employeeId_membership_fkey")
   createdBy   User              @relation("CreatedAppointments", fields: [createdById], references: [id], onDelete: Restrict)
+  createdByMembership Membership @relation("AppointmentCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "Appointment_companyId_createdById_membership_fkey")
 
   @@index([companyId, startsAt])
   @@index([companyId, status])
