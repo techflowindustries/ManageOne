@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { isManager } from "@/lib/auth/session";
 import { requireModule } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { PageHeader } from "@/components/ui/page-header";
@@ -10,6 +12,7 @@ export const metadata: Metadata = { title: "Novo produto" };
 
 export default async function NewProductPage() {
   const session = await requireModule("ESTOQUE");
+  if (!isManager(session.membership.role)) notFound();
   const categories = await db.category.findMany({
     where: { companyId: session.membership.companyId },
     orderBy: { name: "asc" },
