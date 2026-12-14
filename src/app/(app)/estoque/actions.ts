@@ -289,9 +289,7 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
 
 export async function toggleProductAction(formData: FormData): Promise<void> {
   const session = await requireModule("ESTOQUE");
-  if (!isManager(session.membership.role)) {
-    return { error: "Somente proprietário ou administrador pode alterar o cadastro de produtos e categorias." };
-  }
+  if (!isManager(session.membership.role)) return;
   const id = String(formData.get("id") ?? "");
   const companyId = session.membership.companyId;
 
