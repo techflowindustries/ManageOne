@@ -36,14 +36,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-/** GET serve para o provedor testar a URL e para diagnóstico manual. */
+/** GET serve apenas para verificar disponibilidade, sem expor configuração. */
 export async function GET() {
-  return json({
-    ok: true,
-    provider: PIX_PROVIDER,
-    enabled: PIX_AUTOMATIC_ENABLED,
-    checkedAt: new Date().toISOString(),
-  });
+  return json({ ok: true });
 }
 
 async function logIgnored(companyId: string | null, reason: ActivationReason, providerPaymentId: string) {
