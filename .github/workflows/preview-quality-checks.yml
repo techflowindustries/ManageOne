@@ -49,7 +49,8 @@ jobs:
         run: npx prisma migrate deploy
       - name: Verify tenant membership constraints
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          PSQL_DATABASE_URL="${DATABASE_URL%%\?*}"
+          psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           DO $check$
           BEGIN
             IF NOT EXISTS (
