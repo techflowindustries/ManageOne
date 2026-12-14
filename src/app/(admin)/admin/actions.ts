@@ -93,13 +93,13 @@ export async function rejectPaymentAction(_prev: { error?: string; success?: str
   // confirmação concorrente seja sobrescrita por uma recusa atrasada.
   const payment = await db.payment.findFirst({ where: { id: paymentId, companyId } });
   if (!payment) return { error: "Pagamento não encontrado nesta empresa." };
-  if (payment.status === "CONFIRMADO") return { error: "Pagamento confirmado não pode ser recusado." };
+  if (payment.status !== "PENDENTE") return { error: "Somente pagamentos pendentes podem ser recusados." };
 
   const updated = await db.payment.updateMany({
-    where: { id: paymentId, companyId, status: { not: "CONFIRMADO" } },
+    where: { id: paymentId, companyId, status: "PENDENTE" },
     data: { status: "RECUSADO", notes: reason, confirmedById: session.user.id, confirmedAt: new Date() },
   });
-  if (updated.count !== 1) return { error: "O pagamento foi atualizado por outra operação. Atualize a página." };
+  if (updated.count !== 1) return { error: "O pagamento deixou de estar pendente durante a operação. Atualize a página." };
 
   await notifyCompany({
     companyId,
