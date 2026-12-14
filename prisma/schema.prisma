@@ -266,8 +266,10 @@ model Membership {
   updatedAt    DateTime    @updatedAt
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeAppointments Appointment[] @relation("AppointmentEmployeeMembership")
 
   @@unique([userId, companyId])
+  @@unique([companyId, userId])
   @@index([companyId, role])
   @@index([userId])
 }
@@ -362,6 +364,7 @@ model Appointment {
   service     Service?          @relation("AppointmentService", fields: [serviceId], references: [id], onDelete: SetNull)
   serviceTenant Service?        @relation("AppointmentServiceTenant", fields: [companyId, serviceId], references: [companyId, id], onDelete: NoAction, map: "Appointment_companyId_serviceId_tenant_fkey")
   employee    User?             @relation("EmployeeAppointments", fields: [employeeId], references: [id], onDelete: SetNull)
+  employeeMembership Membership? @relation("AppointmentEmployeeMembership", fields: [companyId, employeeId], references: [companyId, userId], onDelete: Restrict, map: "Appointment_companyId_employeeId_membership_fkey")
   createdBy   User              @relation("CreatedAppointments", fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([companyId, startsAt])
