@@ -229,30 +229,45 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
   const startsAt = zonedDateTimeToUtc(data.date, data.time);
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
 
-  const conflict = await findConflict({
-    companyId,
-    employeeId: data.employeeId ?? null,
-    startsAt,
-    endsAt,
-    ignoreId: id,
+  const conflict = await db.$transaction(async (tx) => {
+    if (data.employeeId) {
+      await tx.$queryRawUnsafe(
+        'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
+        companyId,
+        data.employeeId,
+      );
+      const found = await tx.appointment.findFirst({
+        where: {
+          companyId,
+          employeeId: data.employeeId,
+          id: { not: id },
+          status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+        },
+        select: { id: true },
+      });
+      if (found) return true;
+    }
+
+    await tx.appointment.update({
+      where: { id },
+      data: {
+        customerId: data.customerId,
+        serviceId: data.serviceId ?? null,
+        employeeId: data.employeeId ?? null,
+        title: service?.name ?? existing.title,
+        startsAt,
+        endsAt,
+        priceCents: parseCents(data.price) ?? existing.priceCents,
+        notes: data.notes || null,
+      },
+    });
+    return false;
   });
   if (conflict) {
     return { fieldErrors: { time: "Conflito de horário com outro atendimento do mesmo funcionário." } };
   }
-
-  await db.appointment.update({
-    where: { id },
-    data: {
-      customerId: data.customerId,
-      serviceId: data.serviceId ?? null,
-      employeeId: data.employeeId ?? null,
-      title: service?.name ?? existing.title,
-      startsAt,
-      endsAt,
-      priceCents: parseCents(data.price) ?? existing.priceCents,
-      notes: data.notes || null,
-    },
-  });
 
   await audit({
     companyId,
