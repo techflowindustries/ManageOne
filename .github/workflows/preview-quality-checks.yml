@@ -50,7 +50,7 @@ jobs:
       - name: Verify tenant membership constraints
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
+          DO $check$
           BEGIN
             IF NOT EXISTS (
               SELECT 1 FROM pg_constraint
@@ -67,7 +67,7 @@ jobs:
             ) THEN
               RAISE EXCEPTION 'An unvalidated foreign key references Membership';
             END IF;
-          END $;
+          END $check$;
           SQL
       - name: TypeScript check
         run: npm run typecheck
