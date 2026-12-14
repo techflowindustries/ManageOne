@@ -355,3 +355,66 @@ export async function generatePasswordResetLinkAction(
     expiresAt: expiresAt.toISOString(),
   };
 }
+
+
+/** Confirmação manual de identidade do titular da solicitação LGPD. */
+export async function verifyDataRequestIdentityAction(formData: FormData): Promise<void> {
+  const session = await requirePlatformAdmin();
+  const requestId = String(formData.get("requestId") ?? "").trim();
+  const confirmation = formData.get("identityConfirmed") === "on";
+  if (!requestId || !confirmation) throw new Error("Confirme a verificação de identidade antes de continuar.");
+
+  const result = await db.dataRequest.updateMany({
+    where: { id: requestId, identityVerifiedAt: null, status: "ABERTA" },
+    data: {
+      identityVerifiedAt: new Date(),
+      identityVerifiedById: session.user.id,
+      handledById: session.user.id,
+      status: "EM_ANALISE",
+    },
+  });
+  if (result.count !== 1) throw new Error("Solicitação não encontrada ou já alterada. Atualize a página.");
+
+  await audit({
+    actorUserId: session.user.id,
+    action: "privacy_request.identity_verified",
+    entity: "DataRequest",
+    entityId: requestId,
+  });
+  revalidatePath("/admin/solicitacoes");
+  revalidatePath(`/admin/solicitacoes/${requestId}`);
+}
+
+/** Registra a decisão final; não executa exclusão, exportação ou alteração de dados. */
+export async function resolveDataRequestAction(formData: FormData): Promise<void> {
+  const session = await requirePlatformAdmin();
+  const requestId = String(formData.get("requestId") ?? "").trim();
+  const status = String(formData.get("status") ?? "");
+  const notes = String(formData.get("notes") ?? "").trim().slice(0, 2000);
+
+  if (!requestId || !["CONCLUIDA", "RECUSADA"].includes(status)) {
+    throw new Error("Decisão inválida.");
+  }
+  if (notes.length < 10) throw new Error("Registre uma justificativa ou resumo da resposta (mínimo 10 caracteres).");
+
+  const result = await db.dataRequest.updateMany({
+    where: { id: requestId, identityVerifiedAt: { not: null }, status: "EM_ANALISE" },
+    data: {
+      status: status as "CONCLUIDA" | "RECUSADA",
+      notes,
+      handledById: session.user.id,
+      resolvedAt: new Date(),
+    },
+  });
+  if (result.count !== 1) throw new Error("A solicitação precisa estar com identidade verificada e em análise.");
+
+  await audit({
+    actorUserId: session.user.id,
+    action: status === "CONCLUIDA" ? "privacy_request.completed" : "privacy_request.rejected",
+    entity: "DataRequest",
+    entityId: requestId,
+    metadata: { status, noteLength: notes.length },
+  });
+  revalidatePath("/admin/solicitacoes");
+  revalidatePath(`/admin/solicitacoes/${requestId}`);
+}
