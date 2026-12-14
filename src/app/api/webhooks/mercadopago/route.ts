@@ -165,8 +165,15 @@ export async function POST(request: NextRequest) {
 
     return json({ ok: true, result });
   } catch (error) {
-    // Falha transitória do provedor: responde 5xx e deixa o evento sem
-    // `processedAt`, para o reenvio (ou a conciliação) tentar de novo.
+    // Recurso inexistente no provedor é uma condição definitiva: não há
+    // benefício em pedir reenvios. A assinatura já foi validada.
+    if (error instanceof MercadoPagoError && error.status === 404) {
+      await markWebhookEventProcessed(registration.id, "recurso_nao_encontrado");
+      console.warn("[mp/webhook] recurso inexistente no provedor", topic, dataId);
+      return json({ ok: true, ignored: "recurso_nao_encontrado" });
+    }
+
+    // Falhas transitórias do provedor mantêm o evento pendente para retry.
     const transient =
       error instanceof MercadoPagoError && (error.status === null || (error.status ?? 0) >= 500);
 
