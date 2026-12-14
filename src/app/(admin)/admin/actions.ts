@@ -130,15 +130,19 @@ export async function setSubscriptionStatusAction(_prev: { error?: string; succe
   const companyId = String(formData.get("companyId") ?? "");
   const action = String(formData.get("action") ?? "");
 
+  if (!companyId) return { error: "Empresa inválida." };
   const subscription = await db.subscription.findUnique({ where: { companyId } });
   if (!subscription) return { error: "Assinatura não encontrada." };
 
+  const now = new Date();
   if (action === "suspender") {
     if (subscription.status === "CANCELADA") return { error: "Assinatura cancelada não pode ser suspensa." };
-    await db.subscription.update({
-      where: { id: subscription.id },
-      data: { status: "SUSPENSA", suspendedAt: new Date() },
+    const updated = await db.subscription.updateMany({
+      where: { id: subscription.id, companyId, status: { not: "CANCELADA" } },
+      data: { status: "SUSPENSA", suspendedAt: now },
     });
+    if (updated.count !== 1) return { error: "A assinatura foi alterada por outra operação. Atualize a página." };
+
     await notifyCompany({
       companyId,
       type: "ASSINATURA",
@@ -155,13 +159,23 @@ export async function setSubscriptionStatusAction(_prev: { error?: string; succe
       entityId: subscription.id,
     });
   } else if (action === "reativar") {
-    if (!subscription.currentPeriodEnd || subscription.currentPeriodEnd.getTime() <= Date.now()) {
+    if (subscription.status === "CANCELADA") {
+      return { error: "Assinatura cancelada não pode ser reativada por este controle. Confirme um novo pagamento." };
+    }
+    if (!subscription.currentPeriodEnd || subscription.currentPeriodEnd.getTime() <= now.getTime()) {
       return { error: "Período vencido. Confirme um pagamento para reativar." };
     }
-    await db.subscription.update({
-      where: { id: subscription.id },
+    const updated = await db.subscription.updateMany({
+      where: {
+        id: subscription.id,
+        companyId,
+        status: { not: "CANCELADA" },
+        currentPeriodEnd: { gt: now },
+      },
       data: { status: "ATIVA", suspendedAt: null },
     });
+    if (updated.count !== 1) return { error: "A assinatura foi alterada ou venceu durante a operação. Atualize a página." };
+
     await notifyCompany({
       companyId,
       type: "ASSINATURA",
