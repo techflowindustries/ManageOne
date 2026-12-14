@@ -364,22 +364,29 @@ export async function verifyDataRequestIdentityAction(formData: FormData): Promi
   const confirmation = formData.get("identityConfirmed") === "on";
   if (!requestId || !confirmation) throw new Error("Confirme a verificação de identidade antes de continuar.");
 
-  const result = await db.dataRequest.updateMany({
-    where: { id: requestId, identityVerifiedAt: null, status: "ABERTA" },
-    data: {
-      identityVerifiedAt: new Date(),
-      identityVerifiedById: session.user.id,
-      handledById: session.user.id,
-      status: "EM_ANALISE",
-    },
-  });
-  if (result.count !== 1) throw new Error("Solicitação não encontrada ou já alterada. Atualize a página.");
+  await db.$transaction(async (tx) => {
+    const result = await tx.dataRequest.updateMany({
+      where: { id: requestId, identityVerifiedAt: null, status: "ABERTA" },
+      data: {
+        identityVerifiedAt: new Date(),
+        identityVerifiedById: session.user.id,
+        handledById: session.user.id,
+        status: "EM_ANALISE",
+      },
+    });
+    if (result.count !== 1) {
+      throw new Error("Solicitação não encontrada ou já alterada. Atualize a página.");
+    }
 
-  await audit({
-    actorUserId: session.user.id,
-    action: "privacy_request.identity_verified",
-    entity: "DataRequest",
-    entityId: requestId,
+    // A mudança de estado e o evento são atômicos: falha de auditoria reverte a decisão.
+    await tx.auditLog.create({
+      data: {
+        actorUserId: session.user.id,
+        action: "privacy_request.identity_verified",
+        entity: "DataRequest",
+        entityId: requestId,
+      },
+    });
   });
   revalidatePath("/admin/solicitacoes");
   revalidatePath(`/admin/solicitacoes/${requestId}`);
@@ -397,23 +404,30 @@ export async function resolveDataRequestAction(formData: FormData): Promise<void
   }
   if (notes.length < 10) throw new Error("Registre uma justificativa ou resumo da resposta (mínimo 10 caracteres).");
 
-  const result = await db.dataRequest.updateMany({
-    where: { id: requestId, identityVerifiedAt: { not: null }, status: "EM_ANALISE" },
-    data: {
-      status: status as "CONCLUIDA" | "RECUSADA",
-      notes,
-      handledById: session.user.id,
-      resolvedAt: new Date(),
-    },
-  });
-  if (result.count !== 1) throw new Error("A solicitação precisa estar com identidade verificada e em análise.");
+  await db.$transaction(async (tx) => {
+    const result = await tx.dataRequest.updateMany({
+      where: { id: requestId, identityVerifiedAt: { not: null }, status: "EM_ANALISE" },
+      data: {
+        status: status as "CONCLUIDA" | "RECUSADA",
+        notes,
+        handledById: session.user.id,
+        resolvedAt: new Date(),
+      },
+    });
+    if (result.count !== 1) {
+      throw new Error("A solicitação precisa estar com identidade verificada e em análise.");
+    }
 
-  await audit({
-    actorUserId: session.user.id,
-    action: status === "CONCLUIDA" ? "privacy_request.completed" : "privacy_request.rejected",
-    entity: "DataRequest",
-    entityId: requestId,
-    metadata: { status, noteLength: notes.length },
+    // A decisão só é confirmada se o evento de auditoria também for persistido.
+    await tx.auditLog.create({
+      data: {
+        actorUserId: session.user.id,
+        action: status === "CONCLUIDA" ? "privacy_request.completed" : "privacy_request.rejected",
+        entity: "DataRequest",
+        entityId: requestId,
+        metadata: { status, noteLength: notes.length },
+      },
+    });
   });
   revalidatePath("/admin/solicitacoes");
   revalidatePath(`/admin/solicitacoes/${requestId}`);
