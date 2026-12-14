@@ -43,6 +43,17 @@ Passo a passo (Neon):
    npm run seed:demo        # opcional: dados de demonstração
    ```
 
+   Prefira o script, que recebe a conexão sem eco, recusa alvo local/produção e
+   imprime a saída com host mascarado:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts/migrate-sandbox.ps1 -DryRun   # só mostra o alvo
+   powershell -ExecutionPolicy Bypass -File scripts/migrate-sandbox.ps1           # pede a conexão oculta e migra
+   ```
+
+   Ele remove `DATABASE_URL` ao final e **não** define
+   `PREVIEW_DATABASE_ISOLATED` (isso é um passo separado, depois da conferência).
+
    Confirme que a URL é a do banco de teste (`ep-sandbox...`) antes de executar.
    `migrate deploy` aplica todas as migrações pendentes — inclusive
    `20261213190000_mercadopago_fundacao` — **apenas nesse banco**.
