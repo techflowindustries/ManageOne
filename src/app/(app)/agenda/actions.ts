@@ -177,6 +177,31 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
   const data = parsed.data;
+
+  // Revalida todos os vínculos enviados no formulário dentro da empresa ativa.
+  const customer = await db.customer.findFirst({
+    where: { id: data.customerId, companyId },
+    select: { id: true },
+  });
+  if (!customer) return { fieldErrors: { customerId: "Cliente não encontrado nesta empresa." } };
+
+  const employee = data.employeeId
+    ? await db.membership.findFirst({
+        where: { userId: data.employeeId, companyId, active: true },
+        select: { userId: true },
+      })
+    : null;
+  if (data.employeeId && !employee) {
+    return { fieldErrors: { employeeId: "Funcionário não encontrado nesta empresa." } };
+  }
+
+  const service = data.serviceId
+    ? await db.service.findFirst({ where: { id: data.serviceId, companyId } })
+    : null;
+  if (data.serviceId && !service) {
+    return { fieldErrors: { serviceId: "Serviço não encontrado nesta empresa." } };
+  }
+
   const startsAt = zonedDateTimeToUtc(data.date, data.time);
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
 
@@ -190,8 +215,6 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
   if (conflict) {
     return { fieldErrors: { time: "Conflito de horário com outro atendimento do mesmo funcionário." } };
   }
-
-  const service = data.serviceId ? await db.service.findFirst({ where: { id: data.serviceId, companyId } }) : null;
 
   await db.appointment.update({
     where: { id },
