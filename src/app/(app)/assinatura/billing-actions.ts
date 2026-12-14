@@ -614,7 +614,8 @@ export async function failPreviewSubscriptionRenewalAction(): Promise<BillingSta
     },
   });
 
-  const expiredAt = new Date(Date.now() - 60_000);
+  // Expira além do limite máximo de tolerância (30 dias) para garantir o bloqueio no teste.
+  const expiredAt = new Date(Date.now() - 31 * 86_400_000);
   await db.subscription.update({
     where: { id: subscription.id },
     data: {
