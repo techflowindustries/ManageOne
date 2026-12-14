@@ -3,7 +3,7 @@ import { cache } from "react";
 import { db } from "@/lib/db";
 import { canAccessModule, type SessionMembership } from "@/lib/auth/session";
 import { hasActiveAccess } from "@/lib/payments/billing-rules";
-import { SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
+import { SUBSCRIPTION_GRACE_DAYS, PREVIEW_ACCESS_OVERRIDE } from "@/lib/config";
 import { toDateKey, zonedDateTimeToUtc } from "@/lib/format";
 import { moduleLabel, roleLabel, subscriptionStatusLabel } from "@/lib/labels";
 import type { ModuleKey } from "@prisma/client";
@@ -74,7 +74,7 @@ export const getShellData = cache(async (membership: SessionMembership, userId: 
       ? {
           status: sub.status,
           statusLabel: subscriptionStatusLabel[sub.status],
-          active: sub.status === "ATIVA" && hasActiveAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS),
+          active: PREVIEW_ACCESS_OVERRIDE || (sub.status === "ATIVA" && hasActiveAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS)),
           daysLeft: sub.currentPeriodEnd
             ? Math.ceil((sub.currentPeriodEnd.getTime() - Date.now()) / 86_400_000)
             : null,
