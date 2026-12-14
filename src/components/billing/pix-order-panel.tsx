@@ -46,10 +46,12 @@ export function PixOrderPanel({
   charge,
   amountCents,
   enabled,
+  testMode,
 }: {
   charge: BillingPixCharge | null;
   amountCents: number;
   enabled: boolean;
+  testMode: boolean;
 }) {
   const [createState, createAction, creating] = useActionState(
     createPixOrderAction,
@@ -90,6 +92,12 @@ export function PixOrderPanel({
       <CardBody className="space-y-4">
         {charge && !expired ? (
           <>
+            {testMode ? (
+              <Alert tone="warning" title="Simulação de Pix — não escaneie este QR Code">
+                O Mercado Pago não realiza uma transferência Pix neste teste. O cenário APRO atualiza o pagamento automaticamente. Aguarde alguns segundos e use o botão abaixo para consultar a aprovação.
+                <p className="mt-1 font-medium">Valor de teste: {formatCurrency(charge.amountCents)}</p>
+              </Alert>
+            ) : (
             <div className="grid gap-4 sm:grid-cols-[196px_1fr]">
               <div className="rounded-lg border border-line bg-white p-2">
                 {image ? (
@@ -139,17 +147,18 @@ export function PixOrderPanel({
                 ) : null}
               </div>
             </div>
+            )}
 
-            <Alert tone="info" title="Liberação automática">
+            {!testMode ? <Alert tone="info" title="Liberação automática">
               Assim que o banco confirmar o pagamento, o aviso chega ao sistema, o Mercado Pago é
               consultado e a assinatura é renovada sem ninguém precisar aprovar.
-            </Alert>
+            </Alert> : null}
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <form action={refreshAction}>
                 <Button type="submit" size="md" disabled={refreshing} className="w-full sm:w-auto">
                   <RefreshCw size={15} className={refreshing ? "animate-spin" : undefined} aria-hidden />
-                  {refreshing ? "Verificando..." : "Já paguei — verificar agora"}
+                  {refreshing ? "Verificando..." : testMode ? "Verificar aprovação do teste" : "Já paguei — verificar agora"}
                 </Button>
               </form>
               <BillingFeedback state={refreshState} />
@@ -157,9 +166,10 @@ export function PixOrderPanel({
           </>
         ) : (
           <>
-            <Alert tone="info" title="Gere sua cobrança Pix">
-              O QR Code é exclusivo da sua empresa e do valor da mensalidade. Depois do pagamento, o
-              acesso é liberado automaticamente. A cada mês você gera uma nova cobrança.
+            <Alert tone="info" title={testMode ? "Iniciar teste Pix" : "Gere sua cobrança Pix"}>
+              {testMode
+                ? "Este ambiente usa o cenário oficial de teste do Mercado Pago. Nenhum pagamento real será feito; a aprovação é simulada pelo provedor."
+                : "O QR Code é exclusivo da sua empresa e do valor da mensalidade. Depois do pagamento, o acesso é liberado automaticamente. A cada mês você gera uma nova cobrança."}
             </Alert>
             {expired ? (
               <p className="text-[12px] text-warning">
@@ -169,7 +179,7 @@ export function PixOrderPanel({
             <form action={createAction}>
               <Button type="submit" size="md" disabled={creating} className="w-full sm:w-auto">
                 <QrCode size={15} aria-hidden />
-                {creating ? "Gerando cobrança..." : expired ? "Gerar nova cobrança Pix" : "Gerar cobrança Pix"}
+                {creating ? "Gerando teste..." : expired ? (testMode ? "Iniciar novo teste Pix" : "Gerar nova cobrança Pix") : (testMode ? "Iniciar teste Pix" : "Gerar cobrança Pix")}
               </Button>
             </form>
             <BillingFeedback state={createState} />
