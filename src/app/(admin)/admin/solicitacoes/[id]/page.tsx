@@ -36,7 +36,7 @@ export default async function AdminDataRequestDetailPage({ params }: Props) {
       <PageHeader title="Análise da solicitação" description={`Protocolo ${request.id.slice(-10).toUpperCase()} · recebida em ${formatDate(request.createdAt)}`} />
       <Link href="/admin/solicitacoes" className="text-sm font-medium text-brand hover:underline">← Voltar à fila</Link>
       <Card>
-        <CardHeader><CardTitle>Dados do pedido</CardTitle><Badge tone={final ? (request.status === "CONCLUIDA" ? "success" : "danger") : verified ? "info" : "warning"}>{statuses[request.status]}</Badge></CardHeader>
+        <CardHeader><CardTitle>Dados do pedido</CardTitle><Badge tone={final ? (request.status === "CONCLUIDA" ? "success" : "danger") : verified ? "brand" : "warning"}>{statuses[request.status]}</Badge></CardHeader>
         <CardBody className="grid gap-4 sm:grid-cols-2">
           <div><p className="text-xs text-muted">Nome informado</p><p className="font-medium">{request.name}</p></div>
           <div><p className="text-xs text-muted">E-mail informado</p><p className="font-medium">{request.email}</p></div>
