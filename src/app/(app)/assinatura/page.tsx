@@ -14,6 +14,7 @@ import { PixAutoPanel, type PendingPixCharge } from "@/components/pix/pix-auto-p
 import { PixOrderPanel, type BillingPixCharge } from "@/components/billing/pix-order-panel";
 import { CardSubscriptionForm } from "@/components/billing/card-subscription-form";
 import { RecurringControls } from "@/components/billing/recurring-controls";
+import { PreviewSubscriptionSimulator } from "@/components/billing/preview-subscription-simulator";
 import { BillingTabs } from "@/components/billing/billing-tabs";
 import {
   MERCADOPAGO_PUBLIC_KEY,
@@ -29,6 +30,7 @@ import {
   PLAN_PRICE_CENTS,
   PLAN_PRICE_LABEL,
   SUBSCRIPTION_GRACE_DAYS,
+  PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED,
 } from "@/lib/config";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
@@ -118,6 +120,7 @@ export default async function SubscriptionPage() {
 
   const amountCents = subscription?.amountCents ?? PLAN_PRICE_CENTS;
   const recurringActive = isRecurringActive(subscription);
+  const isSimulatedRecurring = Boolean(subscription?.providerPreapprovalId?.startsWith("preview_sim_"));
   const recurringCancelled = (subscription?.providerStatus ?? "").toLowerCase() === "cancelled";
   const pixAllowed = canStartPix(subscription);
   const nextCharge = resolveNextChargeAt(subscription?.nextChargeAt ?? null, subscription?.currentPeriodEnd ?? null);
@@ -157,7 +160,9 @@ export default async function SubscriptionPage() {
     <PixPaymentPanel awaitingConfirmation={subscription?.status === "AGUARDANDO_PAGAMENTO"} amountCents={amountCents} />
   );
 
-  const cardPane = recurringActive ? (
+  const cardPane = PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED ? (
+    <PreviewSubscriptionSimulator isSimulated={isSimulatedRecurring} accessActive={active} />
+  ) : recurringActive ? (
     <Card>
       <CardHeader>
         <div>
@@ -189,11 +194,15 @@ export default async function SubscriptionPage() {
           que o pagamento é aprovado. Se o cartão falhar, o provedor tenta novamente por alguns dias
           antes de suspender.
         </p>
-        <RecurringControls
-          hasRecurring={Boolean(subscription?.providerPreapprovalId)}
-          hasAccessUntil={subscription?.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : null}
-          providerStatus={subscription?.providerStatus ?? null}
-        />
+        {isSimulatedRecurring ? (
+          <p className="text-[11px] text-muted">Recorrência fictícia de Preview. Nenhuma cobrança externa será feita.</p>
+        ) : (
+          <RecurringControls
+            hasRecurring={Boolean(subscription?.providerPreapprovalId)}
+            hasAccessUntil={subscription?.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : null}
+            providerStatus={subscription?.providerStatus ?? null}
+          />
+        )}
       </CardBody>
     </Card>
   ) : (
