@@ -4,6 +4,7 @@ import { Mail, ShieldCheck, RefreshCw, ExternalLink, Inbox } from "lucide-react"
 import { requirePlatformAdmin } from "@/lib/auth/session";
 import { getPlatformGmailInbox } from "@/lib/services/gmail-inbox";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
+import { GmailMessageAnalysis } from "@/components/admin/gmail-message-analysis";
 
 export const metadata: Metadata = { title: "E-mail da plataforma" };
 export const dynamic = "force-dynamic";
@@ -87,6 +88,7 @@ export default async function AdminEmailPage() {
                       Abrir no Gmail <ExternalLink size={12} />
                     </a>
                   </div>
+                  <GmailMessageAnalysis messageId={message.id} />
                 </div>
               ))
             )}
@@ -97,7 +99,7 @@ export default async function AdminEmailPage() {
       <Card>
         <CardBody className="flex items-start gap-2">
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-muted" />
-          <p className="text-xs leading-relaxed text-muted">A tela consulta somente remetente, assunto, data e trecho de mensagens da Caixa de entrada. Não baixa anexos, não armazena o conteúdo dos e-mails e não envia, responde, arquiva ou exclui mensagens. A classificação atual usa regras locais; a análise por IA será adicionada após validarmos esta leitura.</p>
+          <p className="text-xs leading-relaxed text-muted">A tela consulta somente remetente, assunto, data e trecho de mensagens da Caixa de entrada. Não baixa anexos, não armazena o conteúdo dos e-mails e não envia, responde, arquiva ou exclui mensagens. A análise por IA é acionada manualmente para cada mensagem e envia somente remetente, assunto e trecho (snippet) ao provedor de IA configurado. A análise não é salva e nenhuma ação é executada no Gmail.</p>
         </CardBody>
       </Card>
     </div>
