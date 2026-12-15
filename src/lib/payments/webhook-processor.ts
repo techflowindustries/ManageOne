@@ -287,7 +287,7 @@ async function processPreapproval(preapprovalId: string): Promise<string> {
       ...(mapped === "cancelled"
         ? {
             cancelAtPeriodEnd: !closeNow,
-            ...(closeNow ? { status: "CANCELADA" as const, cancelledAt: now } : {}),
+            ...(closeNow ? { status: "CANCELADA" as const } : {}),
           }
         : {}),
     },

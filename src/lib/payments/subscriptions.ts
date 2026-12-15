@@ -153,6 +153,7 @@ export async function startRecurringSubscription(input: {
         cardBrand: adopted.paymentMethodId ?? subscription.cardBrand,
         nextChargeAt,
         cancelAtPeriodEnd: false,
+        cancelledAt: null,
       },
     });
 
@@ -235,6 +236,7 @@ export async function startRecurringSubscription(input: {
       cardLast4: input.cardLast4?.replace(/\D/g, "").slice(-4) || subscription.cardLast4,
       nextChargeAt,
       cancelAtPeriodEnd: false,
+      cancelledAt: null,
     },
   });
 
@@ -302,7 +304,11 @@ export async function cancelRecurringSubscription(input: {
       providerStatus: "cancelled",
       cancelAtPeriodEnd: !closeNow,
       nextChargeAt: null,
-      ...(closeNow ? { status: "CANCELADA" as const, cancelledAt: now } : {}),
+      // Registrar o instante da solicitação mesmo quando o acesso continua
+      // até o fim do período. Isso permite distinguir cobranças já aprovadas
+      // de novas cobranças após o cancelamento.
+      cancelledAt: subscription.cancelledAt ?? (!alreadyCancelled ? now : null),
+      ...(closeNow ? { status: "CANCELADA" as const } : {}),
     },
   });
 
@@ -353,7 +359,7 @@ export async function syncPreapproval(subscription: Subscription): Promise<{
       ...(mapped === "cancelled"
         ? {
             cancelAtPeriodEnd: !closeNow,
-            ...(closeNow ? { status: "CANCELADA" as const, cancelledAt: now } : {}),
+            ...(closeNow ? { status: "CANCELADA" as const } : {}),
           }
         : {}),
     },
@@ -366,8 +372,10 @@ export async function syncPreapproval(subscription: Subscription): Promise<{
  * Aplica uma cobrança recorrente.
  *
  * `authorized_payment.status` não é prova de pagamento: buscamos o pagamento
- * subjacente e exigimos `approved`, assinatura autorizada, valor exato em BRL
- * e cobrança ainda não aplicada.
+ * subjacente e exigimos `approved`, valor exato em BRL e cobrança ainda não
+ * aplicada. Após cancelamento local, só honramos aprovação anterior ao instante
+ * de cancelamento registrado; cancelamentos externos sem timestamp confiável
+ * permanecem bloqueados.
  */
 export async function applyAuthorizedPayment(input: {
   subscription: Subscription;
@@ -418,6 +426,8 @@ export async function applyAuthorizedPayment(input: {
   const decision = decideRecurringActivation({
     preapprovalStatus: input.preapprovalStatus,
     paymentStatus: providerPayment.status,
+    paymentApprovedAt: providerPayment.dateApproved,
+    cancelledAt: subscription.cancelledAt,
     externalReference: providerPayment.externalReference,
     paidAmountCents: providerPayment.amountCents,
     currencyId: providerPayment.currencyId,
@@ -486,7 +496,8 @@ export async function reconcileRecurringSubscription(subscription: Subscription)
   }
 
   // Assinatura cancelada/pausada não gera cobrança nova; ainda assim conferimos
-  // as cobranças já emitidas para não perder um pagamento feito antes do cancelamento.
+  // cobranças emitidas. applyAuthorizedPayment só honra uma aprovação anterior
+  // ao cancelamento quando existe timestamp local confiável.
   const charges = await searchAuthorizedPayments(fresh.providerPreapprovalId, 20);
   let activated = 0;
 

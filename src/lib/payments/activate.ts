@@ -44,6 +44,8 @@ export type ActivationInput = {
    * Sem essa opção, só `PENDENTE` é ativado.
    */
   reviveRejected?: boolean;
+  /** Mantém a data de cancelamento para conciliar outras cobranças pré-cancelamento. */
+  preserveCancellationAt?: boolean;
 };
 
 type ProviderStateInput = {
@@ -135,7 +137,7 @@ export async function activatePayment(input: ActivationInput): Promise<Activatio
             ? subscription.lastPaymentAt
             : input.paidAt,
         suspendedAt: null,
-        cancelledAt: null,
+        ...(input.preserveCancellationAt ? {} : { cancelledAt: null }),
         // Uma cobrança recebida reabre a assinatura, mas não altera o modo de
         // cobrança escolhido pelo cliente (Pix manual ou cartão recorrente).
       },

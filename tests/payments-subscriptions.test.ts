@@ -280,7 +280,7 @@ describe("cancelRecurringSubscription", () => {
       nextChargeAt: null,
     });
     expect(update.data.status).toBeUndefined();
-    expect(update.data.cancelledAt).toBeUndefined();
+    expect(update.data.cancelledAt).toEqual(NOW);
   });
 
   it("encerra a assinatura na hora quando o período já venceu", async () => {
