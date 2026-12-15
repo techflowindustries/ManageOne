@@ -467,6 +467,8 @@ export async function applyAuthorizedPayment(input: {
     // A primeira cobrança recorrente pode ter sido criada como RECUSADO por
     // uma tentativa anterior; o pagamento aprovado prevalece.
     reviveRejected: true,
+    // Preserva a fronteira temporal para conciliar outras cobranças anteriores.
+    preserveCancellationAt: true,
   });
 
   return {
