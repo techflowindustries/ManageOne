@@ -226,20 +226,28 @@ export async function updateWorkOrderStatusAction(_prev: ActionState, formData: 
     return { error: "Somente proprietário ou administrador pode reabrir ou cancelar ordens." };
   }
 
-  await db.$transaction(async (tx) => {
-    await tx.workOrder.update({
-      where: { id: order.id },
+  const updated = await db.$transaction(async (tx) => {
+    const result = await tx.workOrder.updateMany({
+      where: { id: order.id, companyId, status: order.status },
       data: {
         status: next,
         ...(next === "CONCLUIDA" ? { completedAt: new Date() } : {}),
         ...(next === "ABERTA" ? { completedAt: null } : {}),
       },
     });
+    if (result.count !== 1) return false;
 
     if (next === "CONCLUIDA") {
-      await tx.customer.update({ where: { id: order.customerId }, data: { lastInteractionAt: new Date() } });
+      await tx.customer.updateMany({
+        where: { id: order.customerId, companyId },
+        data: { lastInteractionAt: new Date() },
+      });
     }
+    return true;
   });
+  if (!updated) {
+    return { error: "A ordem foi alterada por outra operação. Atualize a página e tente novamente." };
+  }
 
   if (next === "CONCLUIDA") {
     await notifyCompany({
