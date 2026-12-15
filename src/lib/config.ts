@@ -8,17 +8,6 @@ export const PLAN_PRICE_CENTS = 4990;
 export const PLAN_PRICE_LABEL = "R$ 49,90";
 export const PLAN_DESCRIPTION = "Todos os cinco módulos e a inteligência artificial incluídos.";
 
-/**
- * Código Pix estático do plano único (R$ 49,90), fornecido pelo proprietário.
- * O valor está no campo 54 do próprio código; não altere para outro valor.
- */
-export const PIX_CODE =
-  "00020101021126580014br.gov.bcb.pix0136ca550ac0-aa49-438a-9f0a-1e694a2d8f87520400005303986540549.905802BR5917EDUARDO C DE LIMA6006ITAJAI62070503***6304CCAF";
-
-/** Caminho da imagem ORIGINAL do QR Code. O arquivo deve ser fornecido pelo proprietário. */
-export const PIX_QR_PATH = "/pix/pix-manageone.png";
-export const PIX_RECEIVER_NAME = "EDUARDO C DE LIMA";
-
 export const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL?.trim() || "";
 export const SUPPORT_WHATSAPP = process.env.SUPPORT_WHATSAPP?.trim() || "";
 
