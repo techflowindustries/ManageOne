@@ -91,7 +91,9 @@ export async function GET(request: NextRequest) {
         { status: "RECUSADO", createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } },
       ],
     },
-    orderBy: { createdAt: "asc" },
+    // Evita starvation: cobranças pendentes reconsultadas atualizam updatedAt,
+    // permitindo que as próximas mais antigas sem revisão entrem no lote seguinte.
+    orderBy: { updatedAt: "asc" },
     take: 50,
     select: { id: true, companyId: true, providerOrderId: true, pixExpiresAt: true, status: true },
   });
