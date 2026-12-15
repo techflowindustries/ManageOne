@@ -200,14 +200,14 @@ describe("buildWebhookDedupeKey", () => {
       resourceId: "ORD01ABC",
       eventId: "notif-1",
       action: "order.created",
-      ts: "1700000000",
+      eventCreatedAt: "2026-12-15T10:00:00Z",
     });
     const retry = buildWebhookDedupeKey({
       topic: "orders",
       resourceId: "ORD01ABC",
       eventId: "notif-1",
       action: "order.updated",
-      ts: "1700000900",
+      eventCreatedAt: "2026-12-15T10:00:00Z",
     });
     expect(first).toBe(retry);
     expect(first).toBe("mercadopago:order:event:notif-1");
