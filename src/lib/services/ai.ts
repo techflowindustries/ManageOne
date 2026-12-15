@@ -52,14 +52,46 @@ export function aiConfigured(): boolean {
   return AI_CONFIGURED;
 }
 
-export async function getAiUsage(companyId: string) {
+export async function getAiUsage(companyId: string, period = monthKey()) {
   const [settings, usage] = await Promise.all([
     db.companySettings.findUnique({ where: { companyId }, select: { aiMonthlyLimit: true } }),
-    db.aiUsage.findUnique({ where: { companyId_period: { companyId, period: monthKey() } } }),
+    db.aiUsage.findUnique({ where: { companyId_period: { companyId, period } } }),
   ]);
   const limit = settings?.aiMonthlyLimit ?? 100;
   const used = usage?.messageCount ?? 0;
-  return computeAiUsage(limit, used);
+  return { ...computeAiUsage(limit, used), period };
+}
+
+/**
+ * Reserva uma unidade de cota em uma escrita condicional no banco.
+ * O UPDATE é atômico: solicitações concorrentes não conseguem ultrapassar o limite.
+ */
+async function reserveAiUsage(companyId: string, period: string, limit: number): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    await tx.aiUsage.upsert({
+      where: { companyId_period: { companyId, period } },
+      create: { companyId, period, messageCount: 0 },
+      update: {},
+    });
+
+    const reserved = await tx.aiUsage.updateMany({
+      where: { companyId, period, messageCount: { lt: limit } },
+      data: { messageCount: { increment: 1 } },
+    });
+    return reserved.count === 1;
+  });
+}
+
+/** Devolve a reserva quando a chamada ao provedor não produz uma resposta utilizável. */
+async function releaseAiUsage(companyId: string, period: string): Promise<void> {
+  try {
+    await db.aiUsage.updateMany({
+      where: { companyId, period, messageCount: { gt: 0 } },
+      data: { messageCount: { decrement: 1 } },
+    });
+  } catch (error) {
+    console.error("[ai] falha ao devolver reserva de cota", error);
+  }
 }
 
 /**
@@ -135,7 +167,18 @@ export async function askAi(ctx: AiTenantContext, question: string): Promise<AiO
     { role: "user" as const, content: question },
   ];
 
+  let quotaReserved = false;
   try {
+    const reserved = await reserveAiUsage(ctx.companyId, usage.period, usage.limit);
+    if (!reserved) {
+      return {
+        ok: false,
+        reason: "limit",
+        message: `Limite mensal de ${usage.limit} mensagens atingido. Ajuste o limite em Configurações ou aguarde o próximo mês.`,
+      };
+    }
+    quotaReserved = true;
+
     const response = await fetch(`${AI_BASE_URL.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: {
@@ -147,6 +190,8 @@ export async function askAi(ctx: AiTenantContext, question: string): Promise<AiO
     });
 
     if (!response.ok) {
+      await releaseAiUsage(ctx.companyId, usage.period);
+      quotaReserved = false;
       console.error("[ai] resposta do provedor", response.status);
       await audit({
         companyId: ctx.companyId,
@@ -164,6 +209,8 @@ export async function askAi(ctx: AiTenantContext, question: string): Promise<AiO
     };
     const raw = payload.choices?.[0]?.message?.content?.trim();
     if (!raw) {
+      await releaseAiUsage(ctx.companyId, usage.period);
+      quotaReserved = false;
       return { ok: false, reason: "error", message: "A IA não retornou uma resposta. Tente novamente." };
     }
 
@@ -228,12 +275,9 @@ export async function askAi(ctx: AiTenantContext, question: string): Promise<AiO
           ...(history.length === 0 ? { title: redactSecrets(question).slice(0, 60) } : {}),
         },
       });
-      await tx.aiUsage.upsert({
-        where: { companyId_period: { companyId: ctx.companyId, period: monthKey() } },
-        create: { companyId: ctx.companyId, period: monthKey(), messageCount: 1 },
-        update: { messageCount: { increment: 1 } },
-      });
     });
+
+    quotaReserved = false;
 
     await audit({
       companyId: ctx.companyId,
@@ -250,6 +294,9 @@ export async function askAi(ctx: AiTenantContext, question: string): Promise<AiO
 
     return { ok: true, answer: finalAnswer, proposal };
   } catch (error) {
+    if (quotaReserved) {
+      await releaseAiUsage(ctx.companyId, usage.period);
+    }
     console.error("[ai] falha na chamada", error);
     return { ok: false, reason: "error", message: "Não foi possível falar com o provedor de IA agora. Tente novamente." };
   }
