@@ -201,6 +201,11 @@ export default async function SubscriptionPage() {
           Nenhuma cobrança nova será feita no cartão. Seu acesso segue até
           {subscription.currentPeriodEnd ? ` ${formatDate(subscription.currentPeriodEnd)}` : " o fim do período pago"}.
           Depois disso, renove pelo Pix ou cadastre um cartão novamente.
+          {subscription.cancelledAt ? (
+            <span className="mt-1 block text-[12px]">
+              Cancelamento registrado em {formatDateTime(subscription.cancelledAt)}.
+            </span>
+          ) : null}
         </Alert>
       ) : null}
       <CardSubscriptionForm
