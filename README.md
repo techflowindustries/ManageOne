@@ -2,7 +2,7 @@
 
 SaaS de gestão para pequenos negócios: agenda com controle de faltas, orçamentos, clientes com retorno, estoque com alerta, ordens de serviço, relatórios, lembretes, notificações e um assistente de IA que lê os dados reais da empresa.
 
-Plano único **ManageOne Completo — R$ 49,90/mês**, com pagamento por **Pix**. Com as credenciais do Mercado Pago configuradas, cada empresa recebe uma cobrança própria, o webhook assinado confirma o recebimento e a assinatura é ativada sem intervenção manual. Sem essas credenciais, o sistema cai no modo manual: QR estático e confirmação por um administrador da plataforma. Não existe simulação de pagamento nem aprovação pelo navegador.
+Plano único **ManageOne Completo — R$ 49,90/mês**, com pagamento por **Pix ou cartão de crédito recorrente pelo Mercado Pago**. Cada empresa recebe uma cobrança própria, o webhook assinado confirma o pagamento e a assinatura é ativada automaticamente. A integração fica desligada por padrão até as flags `MERCADOPAGO_*_ENABLED` serem ligadas; enquanto estiverem desligadas, a tela informa indisponibilidade e nenhuma cobrança é criada — não existe cobrança nem confirmação manual de pagamentos. Não existe simulação de pagamento nem aprovação pelo navegador.
 
 ---
 
@@ -90,7 +90,7 @@ Os dados ficam em `%LOCALAPPDATA%\Gestao360\pg` quando o caminho do projeto cont
 ```
 prisma/            schema, migrações e seed do Prisma
 scripts/           PostgreSQL local, criação de admin e dados de demonstração
-public/            imagens e o QR Code Pix original (public/pix)
+public/            imagens e assets estáticos
 src/app/
   (marketing)/     site público: home, preços, FAQ
   (auth)/          login, cadastro, recuperação e redefinição de senha
@@ -149,12 +149,13 @@ Sem SMTP **e sem caixa Gmail conectada**, a recuperação de senha informa que o
 
 ---
 
-## Pagamentos e Pix
+## Pagamentos
 
-O plano único custa **R$ 49,90/mês**. Há dois caminhos de cobrança:
+O plano único custa **R$ 49,90/mês**. A cobrança é feita exclusivamente pelo **Mercado Pago**:
 
-- **Mercado Pago (automático):** Pix pela Orders API e cartão recorrente pela API de Assinaturas, com webhook assinado (`x-signature`), consulta autenticada ao provedor e conciliação horária. Fica **desligado por padrão** — as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança acontece. Guia operacional completo, incluindo ordem segura de ativação e sandbox, em [docs/PAGAMENTOS.md](docs/PAGAMENTOS.md).
-- **Pix manual (contingência):** o código Pix do plano está em `src/lib/config.ts` (`PIX_CODE`) e é copiado exatamente como recebido. A imagem do QR Code deve ser o **arquivo original** do recebedor em `public/pix/pix-manageone.png`. Enquanto a imagem não for adicionada, a página de assinatura mostra apenas o código copia-e-cola e um aviso — nenhum QR alternativo é gerado. Leia `public/pix/LEIA-ME.txt`. A confirmação é manual, feita em `/admin/empresas/[id]` pelo administrador global, e fica registrada na auditoria.
+- **Pix pela Orders API** e **cartão de crédito recorrente pela API de Assinaturas**, com webhook assinado (`x-signature`), consulta autenticada ao provedor e conciliação horária.
+- Fica **desligada por padrão** — as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança acontece. Enquanto estiver desligada, a tela de assinatura informa que o pagamento está indisponível; não há QR estático nem confirmação manual no admin.
+- Guia operacional completo, incluindo ordem segura de ativação e sandbox, em [docs/PAGAMENTOS.md](docs/PAGAMENTOS.md).
 
 ---
 
@@ -182,7 +183,7 @@ Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de
 
 1. Preencher `LEGAL_*` com os dados reais da empresa (as páginas legais exibem avisos enquanto estiverem vazios).
 2. Configurar `SMTP_*` e/ou conectar a caixa Gmail central em `/admin/email`; configurar `SUPPORT_EMAIL`.
-3. Adicionar a imagem original do QR Code Pix.
+3. Configurar o Mercado Pago (credenciais, webhook e flags `MERCADOPAGO_*_ENABLED`) e validar a cobrança em sandbox antes de ligar em produção.
 4. Configurar a IA (opcional) e revisar o limite mensal por empresa.
 5. Usar um PostgreSQL gerenciado, conferir `npx prisma migrate status` (sem migrações pendentes antes do deploy que usa os campos novos), rodar `npx prisma migrate deploy` e criar o administrador global.
 6. Revisar os textos legais com apoio jurídico — o conteúdo atual é um modelo, não uma consultoria.

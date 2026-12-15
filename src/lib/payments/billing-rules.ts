@@ -5,6 +5,7 @@
  * testes usam exatamente a mesma decisão.
  */
 
+/** `PIX_MANUAL` é o nome interno legado do modo Pix (hoje via Mercado Pago). */
 export type BillingModeLike = "PIX_MANUAL" | "CARD_RECURRING";
 
 export type SubscriptionAccessSnapshot = {
@@ -61,8 +62,8 @@ export function isRecurringActive(subscription: RecurringStateSnapshot | null | 
 /**
  * Uma empresa tem um modo por vez.
  *
- * Pix manual é sempre permitido quando **não** há recorrência autorizada: o
- * cliente consegue pagar mesmo com o cartão em atraso. Com recorrência ativa,
+ * O Pix via Mercado Pago é permitido quando **não** há recorrência autorizada:
+ * o cliente consegue pagar mesmo com o cartão em atraso. Com recorrência ativa,
  * gerar Pix poderia cobrar duas vezes, então é preciso cancelar antes.
  */
 export function canStartPix(subscription: RecurringStateSnapshot | null | undefined): boolean {

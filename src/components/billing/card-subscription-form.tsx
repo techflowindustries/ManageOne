@@ -201,8 +201,8 @@ export function CardSubscriptionForm({
   if (!enabled) {
     return (
       <Alert tone="info" title="Cartão recorrente indisponível">
-        A cobrança automática no cartão não está habilitada neste ambiente. Use o Pix mensal ou
-        fale com o suporte.
+        A cobrança automática no cartão não está habilitada neste ambiente. Fale com o suporte
+        para verificar as formas de pagamento disponíveis.
       </Alert>
     );
   }

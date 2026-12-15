@@ -155,7 +155,7 @@ relatórios ou Git.
 | --- | --- |
 | Preview sem `PREVIEW_DATABASE_ISOLATED=true` | Toda consulta ao banco lança erro explícito; `/api/health` responde `503 {"status":"degraded"}` (sem detalhar o motivo, pois o endpoint é público). Nenhum dado é lido/gravado |
 | Preview sem `DATABASE_URL` | `PREVIEW_BANCO: missing_database_url`; mesma recusa |
-| Preview com `MERCADOPAGO_ENV=production` | Cobrança automática desligada (`preview_requires_test`); Pix manual permanece |
+| Preview com `MERCADOPAGO_ENV=production` | Cobrança automática desligada (`preview_requires_test`); a tela informa indisponibilidade (sem fallback manual) |
 | Produção | Sem mudança: o guard só age quando `VERCEL_ENV=preview` |
 
 ## 6. Depois dos testes

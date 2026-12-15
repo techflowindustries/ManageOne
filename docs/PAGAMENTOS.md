@@ -5,8 +5,9 @@ recorrente pela **API de Assinaturas**, webhooks e conciliação.
 
 > **Estado atual:** a integração está implementada e **desligada por padrão**.
 > As flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem
-> `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. O Pix manual (QR estático
-> + confirmação no admin) continua como contingência ativa.
+> `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. Não há cobrança nem
+> confirmação manual: a tela oferece apenas Pix via Orders API e cartão
+> recorrente e, com as flags desligadas, informa indisponibilidade.
 >
 > A aplicação das migrações depende do ambiente: antes de qualquer deploy que
 > use os campos novos, rode `npx prisma migrate status` no banco alvo e aplique
@@ -19,7 +20,7 @@ recorrente pela **API de Assinaturas**, webhooks e conciliação.
 
 | Modo | Significado | Como cobra |
 | --- | --- | --- |
-| `PIX_MANUAL` | Padrão de toda empresa | Pix gerado no mês, pago por QR/copia-e-cola |
+| `PIX_MANUAL` | Nome interno legado do modo Pix (via Mercado Pago) | Pix gerado no mês, pago por QR/copia-e-cola |
 | `CARD_RECURRING` | Cliente aderiu ao cartão | Mercado Pago cobra sozinho, a cada mês |
 
 Regras aplicadas em `src/lib/payments/billing-rules.ts`:
@@ -33,13 +34,15 @@ Regras aplicadas em `src/lib/payments/billing-rules.ts`:
 - `isRecurringActive`: exige `billingMode = CARD_RECURRING`,
   `providerPreapprovalId` e `providerStatus = authorized`.
 
-Trocar de cartão para Pix (`switchToPixAction`) cancela a recorrência no
-provedor, zera `nextChargeAt` e muda o modo — **sem** encurtar o período pago.
+Para trocar de cartão para Pix, cancele a recorrência: o acesso segue até o fim
+do período pago e, após o cancelamento, a aba Pix fica liberada para gerar uma
+nova cobrança. Não há mais troca automática de modo nem retorno ao pagamento
+manual.
 
 ## 2. Fluxo Pix (Orders API)
 
 ```
-Cliente em /assinatura → aba "Pix mensal"
+Cliente em /assinatura → aba "Pix"
    │  createPixOrderAction
    ▼
 Payment PENDENTE (provider = mercadopago)
@@ -74,7 +77,7 @@ Payment CONFIRMADO + Subscription ATIVA + notificação + auditoria
 ## 3. Fluxo cartão recorrente (Assinaturas)
 
 ```
-Cliente em /assinatura → aba "Cartão recorrente"
+Cliente em /assinatura → aba "Cartão de crédito"
    │  MercadoPago.js v2 (CardForm) tokeniza número/validade/CVV em iframes
    ▼
 Server Action recebe apenas: token, bandeira, últimos 4
@@ -106,7 +109,7 @@ Decisões que não podem ser afrouxadas:
 
 ### Cancelamento
 
-`cancelRecurringSubscription` (cliente, suporte ou troca de modo):
+`cancelRecurringSubscription` (cliente ou suporte):
 
 1. `PUT /preapproval/{id}` com `status=cancelled` — irreversível no provedor.
 2. `providerStatus = cancelled`, `cancelAtPeriodEnd = true`, `nextChargeAt = null`.
@@ -337,8 +340,8 @@ código antes da migração quebra as telas.
    sandbox que o CardForm monta sem `Refused to frame/connect`.
 5. **Flags, uma por vez**, testando em sandbox: primeiro
    `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois
-   `MERCADOPAGO_CARD_RECURRING_ENABLED`. Reverta a flag se o teste falhar; o Pix
-   manual continua como contingência.
+   `MERCADOPAGO_CARD_RECURRING_ENABLED`. Reverta a flag se o teste falhar; a tela
+   volta a informar indisponibilidade até a flag ser religada.
 6. **Conciliação**: cadastre o cron horário e confirme um `200` com resumo
    (seção 5).
 
@@ -351,7 +354,8 @@ código antes da migração quebra as telas.
   também começa com `APP_USR`, então o prefixo não distingue ambientes — o que
   separa é a declaração + a credencial copiada do seletor "Teste" do painel.
 - Sem `MERCADOPAGO_ENV` válido, a cobrança automática fica **desligada**
-  (fail-closed): a tela mostra o Pix manual. O motivo aparece nos testes
+  (fail-closed): a tela informa que o pagamento está indisponível (sem fallback
+  manual). O motivo aparece nos testes
   automatizados de `payments-environment` e nos logs de inicialização — o
   `/api/health` não expõe configuração.
 - A tela de assinatura exibe o aviso "Ambiente de teste (sandbox)" quando
@@ -383,8 +387,9 @@ npm run build
 
 ## 9. Rollback
 
-- **Flag**: desligar `MERCADOPAGO_*_ENABLED` volta a tela ao Pix manual na hora;
-  as rotas novas respondem `ignored` e o webhook não processa.
+- **Flag**: desligar `MERCADOPAGO_*_ENABLED` faz a tela informar indisponibilidade
+  na hora (não há fallback manual); as rotas novas respondem `ignored` e o
+  webhook não processa.
 - **Cron**: remover o agendamento ou apagar `CRON_SECRET` (a rota passa a 503).
 - **Migração**: os campos são nullable ou têm default. Reverter o código antes
   de dropar colunas; não remova `WebhookEvent` com eventos pendentes.
@@ -401,8 +406,9 @@ npm run build
   ambiente — chave de teste com token de produção (ou o contrário) falha na
   tokenização.
 - Vercel Hobby é para uso não comercial; um produto pago exige plano compatível.
-- O fluxo Pix legado (`/api/pix/webhook`, `/v1/payments`) continua no código
-  para o modo `PIX_AUTOMATIC_ENABLED`. Não remova antes de migrar quem já usa.
+- O fluxo Pix legado (`/api/pix/webhook` e `/v1/payments`) e a confirmação
+  manual no admin foram removidos. Pagamentos antigos em andamento devem ser
+  conferidos diretamente no painel do Mercado Pago.
 
 ## 11. Onde olhar quando algo falha
 

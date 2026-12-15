@@ -81,7 +81,7 @@ export function PixOrderPanel({
         <div>
           <CardTitle>Pagamento via Pix</CardTitle>
           <p className="mt-0.5 text-[12.5px] text-muted">
-            {formatCurrency(amountCents)} por mês · renovação manual a cada mês
+            {formatCurrency(amountCents)} por mês · pagamento via Pix pelo Mercado Pago
           </p>
         </div>
         <Badge tone={charge && !expired ? "warning" : "brand"} dot>
@@ -169,7 +169,7 @@ export function PixOrderPanel({
             <Alert tone="info" title={testMode ? "Iniciar teste Pix" : "Gere sua cobrança Pix"}>
               {testMode
                 ? "Este ambiente usa o cenário oficial de teste do Mercado Pago. Nenhum pagamento real será feito; a aprovação é simulada pelo provedor."
-                : "O QR Code é exclusivo da sua empresa e do valor da mensalidade. Depois do pagamento, o acesso é liberado automaticamente. A cada mês você gera uma nova cobrança."}
+                : "O QR Code é exclusivo da sua empresa e do valor da mensalidade. Depois do pagamento, o acesso é liberado automaticamente. A cada mês você gera uma nova cobrança Pix pelo Mercado Pago."}
             </Alert>
             {expired ? (
               <p className="text-[12px] text-warning">

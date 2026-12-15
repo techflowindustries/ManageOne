@@ -40,8 +40,9 @@ export default function TermsPage() {
           configurados.
         </p>
         <p>
-          O pagamento é feito por Pix. A assinatura só é ativada após a confirmação manual do recebimento
-          por um administrador autorizado. O cadastro, por si só, não ativa o acesso pago.
+          O pagamento é feito por Pix ou cartão de crédito recorrente, processados pelo Mercado Pago.
+          A assinatura é ativada automaticamente após a confirmação do pagamento pelo provedor. O
+          cadastro, por si só, não ativa o acesso pago.
         </p>
       </LegalSection>
 

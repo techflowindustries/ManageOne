@@ -347,7 +347,7 @@ export function BenefitsSection() {
 const steps = [
   { number: "1", title: "Crie sua conta", text: "Cadastre seus dados e o nome da empresa em menos de dois minutos." },
   { number: "2", title: "Cadastre sua empresa", text: "Informe o tipo de negócio e finalize o onboarding guiado." },
-  { number: "3", title: "Contrate o plano", text: "Pagamento via Pix. A ativação acontece após a confirmação do recebimento." },
+  { number: "3", title: "Contrate o plano", text: "Pagamento via Pix ou cartão de crédito pelo Mercado Pago. A ativação acontece automaticamente após a confirmação." },
   { number: "4", title: "Organize sua operação", text: "Clientes, agenda, orçamentos, estoque e ordens em um só painel." },
 ];
 
@@ -440,7 +440,7 @@ export function PricingSection() {
                 Começar agora
               </ButtonLink>
               <p className="mt-3 text-center text-[11.5px] leading-relaxed text-muted">
-                Pagamento via Pix. A conta é ativada após a confirmação manual do recebimento.
+                Pagamento via Pix ou cartão recorrente pelo Mercado Pago. A conta é ativada automaticamente após a confirmação do pagamento.
               </p>
             </div>
           </div>
@@ -485,7 +485,7 @@ const faqs = [
   {
     question: "Como funciona o pagamento?",
     answer:
-      "O pagamento é feito por Pix, com QR Code e código copia e cola exclusivos da sua empresa. Quando o banco confirma o recebimento, o sistema identifica o pagamento e libera o acesso automaticamente, sem precisar enviar comprovante. Se algo não bater, a confirmação fica com um administrador autorizado como segurança.",
+      "O pagamento é processado pelo Mercado Pago. Você pode pagar por Pix, com QR Code e código copia e cola exclusivos da sua empresa, ou cadastrar um cartão de crédito para cobrança recorrente. Quando o Mercado Pago confirma o pagamento, o sistema libera o acesso automaticamente, sem precisar enviar comprovante.",
   },
   {
     question: "Posso acessar pelo celular?",
@@ -542,7 +542,7 @@ export function FinalCtaSection() {
           <h2 className="text-xl font-semibold text-white sm:text-2xl">Sua empresa sob controle. Em um só lugar.</h2>
           <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-white/55">
             Crie sua conta, cadastre a empresa e organize a operação. A ativação acontece após a
-            confirmação do pagamento via Pix.
+            confirmação do pagamento pelo Mercado Pago.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">

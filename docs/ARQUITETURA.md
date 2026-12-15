@@ -115,7 +115,7 @@ Convenções:
 
 ```
 Cadastro → AGUARDANDO_PAGAMENTO
-   │  cliente escolhe o modo: Pix mensal (manual) ou cartão recorrente
+   │  cliente escolhe o modo: Pix (via Mercado Pago) ou cartão recorrente
    ▼
 Mercado Pago confirma o pagamento (consulta autenticada à API)
    │  webhook assinado / "verificar agora" / conciliação agendada
@@ -130,15 +130,14 @@ ATIVA
    └─ cancelamento → CANCELADA
 ```
 
-- **Um modo por empresa** (`BillingMode`): `PIX_MANUAL` ou `CARD_RECURRING`. Com recorrência autorizada, gerar Pix fica bloqueado para não cobrar duas vezes.
-- **Confirmação manual continua existindo**: o administrador pode registrar um Pix recebido em `/admin/empresas/[id]`.
+- **Um modo por empresa** (`BillingMode`): `PIX_MANUAL` (nome interno legado do modo Pix via Mercado Pago) ou `CARD_RECURRING`. Com recorrência autorizada, gerar Pix fica bloqueado para não cobrar duas vezes.
+- **Sem confirmação manual**: pagamentos são confirmados exclusivamente pelo Mercado Pago (webhook assinado, consulta "verificar agora" ou conciliação). O admin não registra nem confirma pagamentos manualmente.
 - **Nada de confiar no navegador ou no corpo do webhook**: valor, empresa e status vêm do banco e de uma consulta autenticada ao provedor.
 - **Idempotência**: `Payment.providerPaymentId/providerOrderId/providerAuthorizedPaymentId` são únicos, a ativação usa `updateMany` com `status: "PENDENTE"` e `WebhookEvent.dedupeKey` descarta reenvios.
-- **Modo manual** (sem credenciais): QR estático de R$ 49,90 definido em `src/lib/config.ts`, conferido por leitor de código de barras, e confirmação em `/admin`.
 
 ## Pagamentos — Mercado Pago
 
-A integração está **implementada e desligada por padrão**: as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. O Pix manual segue como contingência ativa. A aplicação das migrações depende do ambiente — confira `npx prisma migrate status` antes de qualquer deploy que use os campos novos. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+A integração está **implementada e desligada por padrão**: as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. Não há fallback manual: enquanto a integração estiver desligada, a tela informa que o pagamento está indisponível. A aplicação das migrações depende do ambiente — confira `npx prisma migrate status` antes de qualquer deploy que use os campos novos. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
 
 | Arquivo | Papel |
 | --- | --- |

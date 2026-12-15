@@ -88,7 +88,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
     <div className="space-y-4">
       <PageHeader
         title="Empresas"
-        description="Visão global das contas, assinaturas e pagamentos Pix aguardando verificação manual."
+        description="Visão global das contas, assinaturas e pagamentos em processamento no Mercado Pago."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -101,7 +101,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
       {pendingPayments.length > 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>Aguardando confirmação de Pix</CardTitle>
+            <CardTitle>Aguardando confirmação do Mercado Pago</CardTitle>
             <span className="text-[11.5px] text-muted">{pendingCount} pagamento(s) pendente(s)</span>
           </CardHeader>
           <Table className="min-w-0">
@@ -126,7 +126,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
                       href={`/admin/empresas/${payment.company.id}`}
                       className="text-[11.5px] font-medium text-brand hover:text-brand-strong"
                     >
-                      Verificar
+                      Ver detalhes
                     </Link>
                   </TD>
                 </TR>
@@ -226,7 +226,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
                         <Badge tone="neutral">Sem assinatura</Badge>
                       )}
                       {company._count.payments > 0 ? (
-                        <p className="mt-1 text-[11px] font-medium text-warning">{company._count.payments} Pix pendente(s)</p>
+                        <p className="mt-1 text-[11px] font-medium text-warning">{company._count.payments} pagamento(s) pendente(s)</p>
                       ) : null}
                     </TD>
                     <TD className="text-[11px] text-muted">
@@ -251,8 +251,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
       </Card>
 
       <p className="text-[11.5px] leading-relaxed text-muted">
-        A ativação só acontece após a confirmação manual do recebimento do Pix. Nenhum pagamento é aprovado
-        automaticamente e nenhuma empresa recebe acesso sem essa ação.
+        A ativação acontece automaticamente quando o Mercado Pago confirma o pagamento via Pix ou
+        cartão. Não há confirmação manual de pagamentos.
       </p>
     </div>
   );
