@@ -177,10 +177,9 @@ export async function updateQuoteAction(_prev: ActionState, formData: FormData):
 
   const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
 
-  await db.$transaction(async (tx) => {
-    await tx.quoteItem.deleteMany({ where: { quoteId: id } });
-    await tx.quote.update({
-      where: { id },
+  const updated = await db.$transaction(async (tx) => {
+    const result = await tx.quote.updateMany({
+      where: { id, companyId, status: existing.status },
       data: {
         customerId: customer.id,
         validUntil,
@@ -188,17 +187,25 @@ export async function updateQuoteAction(_prev: ActionState, formData: FormData):
         subtotalCents: totals.subtotalCents,
         discountCents: totals.discountCents,
         totalCents: totals.totalCents,
-        items: {
-          create: items.map((item) => ({
-            description: item.description,
-            quantity: item.quantity,
-            unitPriceCents: item.unitPriceCents,
-            totalCents: Math.round(item.quantity * item.unitPriceCents),
-          })),
-        },
       },
     });
+    if (result.count !== 1) return false;
+
+    await tx.quoteItem.deleteMany({ where: { quoteId: id } });
+    await tx.quoteItem.createMany({
+      data: items.map((item) => ({
+        quoteId: id,
+        description: item.description,
+        quantity: item.quantity,
+        unitPriceCents: item.unitPriceCents,
+        totalCents: Math.round(item.quantity * item.unitPriceCents),
+      })),
+    });
+    return true;
   });
+  if (!updated) {
+    return { error: "O orçamento foi alterado por outra operação. Atualize a página e tente novamente." };
+  }
 
   await audit({
     companyId,
