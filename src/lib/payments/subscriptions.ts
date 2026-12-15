@@ -307,7 +307,7 @@ export async function cancelRecurringSubscription(input: {
       // Registrar o instante da solicitação mesmo quando o acesso continua
       // até o fim do período. Isso permite distinguir cobranças já aprovadas
       // de novas cobranças após o cancelamento.
-      cancelledAt: subscription.cancelledAt ?? now,
+      cancelledAt: subscription.cancelledAt ?? (!alreadyCancelled ? now : null),
       ...(closeNow ? { status: "CANCELADA" as const } : {}),
     },
   });
@@ -359,7 +359,7 @@ export async function syncPreapproval(subscription: Subscription): Promise<{
       ...(mapped === "cancelled"
         ? {
             cancelAtPeriodEnd: !closeNow,
-            ...(closeNow ? { status: "CANCELADA" as const, cancelledAt: now } : {}),
+            ...(closeNow ? { status: "CANCELADA" as const } : {}),
           }
         : {}),
     },
