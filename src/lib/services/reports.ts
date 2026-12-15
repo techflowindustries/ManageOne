@@ -58,11 +58,15 @@ export async function getOperationalReport(companyId: string, range: ReportRange
     ]);
 
   const serviceIds = completedByService.map((row) => row.serviceId).filter((id): id is string => Boolean(id));
-  const services = await db.service.findMany({ where: { companyId, id: { in: serviceIds } }, select: { id: true, name: true } });
-  const serviceName = new Map(services.map((service) => [service.id, service.name]));
-
   const employeeIds = completedByEmployee.map((row) => row.employeeId).filter((id): id is string => Boolean(id));
-  const employees = await db.user.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true } });
+
+  // Os dois lookups só dependem dos agrupamentos acima; buscá-los em paralelo
+  // evita uma ida extra ao banco sem alterar os nomes resolvidos.
+  const [services, employees] = await Promise.all([
+    db.service.findMany({ where: { companyId, id: { in: serviceIds } }, select: { id: true, name: true } }),
+    db.user.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true } }),
+  ]);
+  const serviceName = new Map(services.map((service) => [service.id, service.name]));
   const employeeName = new Map(employees.map((employee) => [employee.id, employee.name]));
 
   const completedCount = appointmentTotals._count._all;

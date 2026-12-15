@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertTriangle, Bot, Lightbulb, RotateCcw, Sparkles, UserRound } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
-import { db } from "@/lib/db";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, Plus, Settings2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings2 } from "lucide-react";
 import { requireModule, canManage } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +19,6 @@ import {
   monthRangeKeys,
   parseDateKey,
   shiftMonthKey,
-  startOfWeekKey,
   todayKey,
   weekDays,
 } from "@/lib/calendar";

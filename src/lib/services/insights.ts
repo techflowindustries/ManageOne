@@ -47,7 +47,6 @@ export async function analyzeCompany(companyId: string): Promise<CompanyAnalysis
     appointmentsToday,
     confirmedToday,
     noShowLast30,
-    staleQuotes,
     staleQuotesAgg,
     lowStock,
     lowStockList,
@@ -60,10 +59,12 @@ export async function analyzeCompany(companyId: string): Promise<CompanyAnalysis
     db.appointment.count({ where: { companyId, startsAt: { gte: todayStart } } }),
     db.appointment.count({ where: { companyId, startsAt: { gte: todayStart }, status: "CONFIRMADO" } }),
     db.appointment.count({ where: { companyId, status: "NAO_COMPARECEU", startsAt: { gte: last30 } } }),
-    db.quote.count({ where: { companyId, status: { in: ["ENVIADO", "AGUARDANDO"] }, createdAt: { lt: staleLimit } } }),
+    // Contagem e soma compartilham o mesmo filtro: um único aggregate devolve
+    // os dois valores que antes exigiam duas consultas idênticas em escopo.
     db.quote.aggregate({
       where: { companyId, status: { in: ["ENVIADO", "AGUARDANDO"] }, createdAt: { lt: staleLimit } },
       _sum: { totalCents: true },
+      _count: { _all: true },
     }),
     db.product.count({ where: { companyId, active: true, quantity: { lte: db.product.fields.minStock } } }),
     db.product.findMany({
@@ -87,6 +88,7 @@ export async function analyzeCompany(companyId: string): Promise<CompanyAnalysis
     db.customer.count({ where: { companyId } }),
   ]);
 
+  const staleQuotes = staleQuotesAgg._count._all;
   const insights: Insight[] = [];
 
   if (overdueOrders > 0) {

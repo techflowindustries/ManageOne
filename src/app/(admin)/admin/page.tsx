@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { FilterForm } from "@/components/ui/filter-form";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatCurrency, formatDate, relativeTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import type { Prisma, SubscriptionStatus } from "@prisma/client";

@@ -59,7 +59,7 @@ async function main() {
 
   const passwordHash = await hashPassword(PASSWORD);
 
-  const { company, owner } = await db.$transaction(async (tx) => {
+  const { company } = await db.$transaction(async (tx) => {
     const owner = await tx.user.create({
       data: {
         name: "Proprietário Demonstração",

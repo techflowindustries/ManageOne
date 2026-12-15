@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertCircle } from "lucide-react";
 import type { ActionState } from "@/lib/action-state";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/card";
+import { Field, Input, Select } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/skeleton";
 
 type Option = { id: string; name: string };

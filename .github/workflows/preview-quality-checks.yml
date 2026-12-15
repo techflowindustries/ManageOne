@@ -83,5 +83,7 @@ jobs:
         run: bash scripts/test-payment-concurrency.sh
       - name: TypeScript check
         run: npm run typecheck
+      - name: ESLint
+        run: npm run lint
       - name: Unit tests
         run: npm test
