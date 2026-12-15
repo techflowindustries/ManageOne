@@ -14,6 +14,7 @@ import { APP_URL } from "@/lib/config";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
 import { sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import type { ActionState } from "@/lib/action-state";
 
 export type { ActionState };
@@ -266,7 +267,17 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   });
   await audit({ actorUserId: user.id, action: "auth.password_reset_requested", entity: "User", entityId: user.id, ip });
 
-  const link = `${APP_URL}/redefinir-senha?token=${encodeURIComponent(token)}`;
+  const requestHeaders = await headers();
+  const forwardedHost = requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const requestHost = forwardedHost || requestHeaders.get("host")?.trim();
+  const requestProtocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  // Em Preview, manter o link no mesmo deployment e banco de teste; em Production,
+  // usar a URL pública configurada para a aplicação.
+  const publicOrigin =
+    process.env.VERCEL_ENV === "preview" && requestHost && /^[a-z0-9.-]+\\.vercel\\.app$/i.test(requestHost)
+      ? `${requestProtocol}://${requestHost}`
+      : APP_URL;
+  const link = `${publicOrigin}/redefinir-senha?token=${encodeURIComponent(token)}`;
 
   try {
     // Preferir a caixa Gmail central do Manage One; SMTP permanece como fallback.
