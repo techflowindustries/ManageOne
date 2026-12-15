@@ -89,6 +89,52 @@ export function canManageMember({
   return { ok: true };
 }
 
+/**
+ * Redefinir a senha de outra pessoa é takeover de conta global (o e-mail é
+ * único e pode ter vínculo com mais de uma empresa). Além das regras de papel,
+ * exige vínculo ativo nesta empresa e recusa contas que também estejam ativas
+ * em outra empresa ou que sejam administradoras da plataforma.
+ */
+export function canResetMemberCredentials({
+  actorRole,
+  actorUserId,
+  targetUserId,
+  targetRole,
+  targetMembershipActive,
+  targetUserActive,
+  targetIsPlatformAdmin,
+  targetHasOtherActiveMembership,
+}: {
+  actorRole: CompanyRoleLike;
+  actorUserId: string;
+  targetUserId: string;
+  targetRole: CompanyRoleLike;
+  targetMembershipActive: boolean;
+  targetUserActive: boolean;
+  targetIsPlatformAdmin: boolean;
+  targetHasOtherActiveMembership: boolean;
+}): { ok: true } | { ok: false; reason: string } {
+  const base = canManageMember({ actorRole, actorUserId, targetUserId, targetRole });
+  if (!base.ok) return base;
+  if (!targetMembershipActive) {
+    return { ok: false, reason: "Este vínculo está inativo. Reative o acesso antes de redefinir a senha." };
+  }
+  if (!targetUserActive) {
+    return { ok: false, reason: "Esta conta de usuário está inativa e não pode ter a senha redefinida." };
+  }
+  if (targetIsPlatformAdmin) {
+    return { ok: false, reason: "A conta de administração da plataforma não pode ser alterada por esta tela." };
+  }
+  if (targetHasOtherActiveMembership) {
+    return {
+      ok: false,
+      reason:
+        "Esta conta também possui acesso ativo em outra empresa. Peça à pessoa para redefinir a senha pelo link de recuperação.",
+    };
+  }
+  return { ok: true };
+}
+
 /** Só o proprietário cria administradores; o administrador cria apenas funcionários. */
 export function canAssignRole(actorRole: CompanyRoleLike, role: "ADMINISTRADOR" | "FUNCIONARIO"): boolean {
   if (role === "FUNCIONARIO") return isManager(actorRole);

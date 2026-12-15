@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireManager } from "@/lib/auth/guards";
-import { canAssignRole, canManageMember } from "@/lib/permissions";
+import { canAssignRole, canManageMember, canResetMemberCredentials } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
 import { hashPassword, validatePasswordStrength } from "@/lib/auth/password";
 import { memberSchema } from "@/lib/validation/operations";
@@ -160,8 +160,12 @@ export async function updateMemberAction(_prev: ActionState, formData: FormData)
     }
 
     if (!active) {
-      // Encerra as sessões da pessoa na MESMA transação da desativação.
-      await tx.session.deleteMany({ where: { userId: current.userId } });
+      // Encerra somente as sessões vinculadas a esta empresa, na MESMA transação
+      // da desativação. Se a pessoa também atua em outra empresa, a sessão de
+      // lá não pode ser derrubada por um gestor de fora.
+      await tx.session.deleteMany({
+        where: { userId: current.userId, activeCompanyId: companyId },
+      });
     }
     return { ok: true, deactivatedUserId: !active ? current.userId : null };
   });
@@ -187,18 +191,34 @@ export async function resetMemberPasswordAction(_prev: ActionState, formData: Fo
   const membershipId = String(formData.get("membershipId") ?? "");
   const password = String(formData.get("password") ?? "");
 
+  const userSelect = {
+    id: true,
+    status: true,
+    isPlatformAdmin: true,
+    memberships: {
+      where: { active: true, companyId: { not: companyId } },
+      select: { id: true },
+      take: 1,
+    },
+  } as const;
+
   const target = await db.membership.findFirst({
     where: { id: membershipId, companyId },
-    include: { user: { select: { id: true } } },
+    include: { user: { select: userSelect } },
   });
   if (!target) return { error: "Vínculo não encontrado nesta empresa." };
 
-  // Redefinir senha é takeover de conta: precisa das mesmas regras de papel.
-  const allowed = canManageMember({
+  // Redefinir senha é takeover de conta global: precisa das mesmas regras de
+  // papel e não pode atingir conta inativa, de outra empresa ou admin global.
+  const allowed = canResetMemberCredentials({
     actorRole: session.membership.role,
     actorUserId: session.user.id,
     targetUserId: target.userId,
     targetRole: target.role,
+    targetMembershipActive: target.active,
+    targetUserActive: target.user.status === "ATIVO",
+    targetIsPlatformAdmin: target.user.isPlatformAdmin,
+    targetHasOtherActiveMembership: target.user.memberships.length > 0,
   });
   if (!allowed.ok) {
     return {
@@ -213,21 +233,46 @@ export async function resetMemberPasswordAction(_prev: ActionState, formData: Fo
   if (strength) return { fieldErrors: { password: strength } };
 
   const passwordHash = await hashPassword(password);
-  await db.$transaction(async (tx) => {
-    const updated = await tx.user.updateMany({ where: { id: target.userId }, data: { passwordHash } });
-    if (updated.count !== 1) throw new Error("Usuário não encontrado.");
-    // Encerra sessões antigas da pessoa; se for o próprio gestor, mantém a sessão atual.
-    if (target.userId !== session.user.id) {
-      await tx.session.deleteMany({ where: { userId: target.userId } });
+  const reset = await db.$transaction(async (tx) => {
+    // Relê dentro da transação para não confiar em estado que pode ter mudado
+    // entre a checagem e a gravação (ex.: vínculo desativado nesse intervalo).
+    const current = await tx.membership.findFirst({
+      where: { id: membershipId, companyId },
+      include: { user: { select: userSelect } },
+    });
+    if (!current) return { ok: false as const, reason: "Vínculo não encontrado nesta empresa." };
+
+    const currentAllowed = canResetMemberCredentials({
+      actorRole: session.membership.role,
+      actorUserId: session.user.id,
+      targetUserId: current.userId,
+      targetRole: current.role,
+      targetMembershipActive: current.active,
+      targetUserActive: current.user.status === "ATIVO",
+      targetIsPlatformAdmin: current.user.isPlatformAdmin,
+      targetHasOtherActiveMembership: current.user.memberships.length > 0,
+    });
+    if (!currentAllowed.ok) return { ok: false as const, reason: currentAllowed.reason };
+
+    const updated = await tx.user.updateMany({
+      where: { id: current.userId, status: "ATIVO", isPlatformAdmin: false },
+      data: { passwordHash },
+    });
+    if (updated.count !== 1) {
+      return { ok: false as const, reason: "Não foi possível redefinir a senha desta conta agora." };
     }
+    // Sem outro vínculo ativo, todas as sessões desta conta pertencem a esta empresa.
+    await tx.session.deleteMany({ where: { userId: current.userId } });
+    return { ok: true as const, userId: current.userId };
   });
+  if (!reset.ok) return { error: reset.reason };
 
   await audit({
     companyId,
     actorUserId: session.user.id,
     action: "member.password_reset",
     entity: "User",
-    entityId: target.userId,
+    entityId: reset.userId,
   });
 
   revalidatePath("/equipe");
