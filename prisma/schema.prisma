@@ -781,3 +781,14 @@ model DataRequest {
   @@index([identityVerifiedById])
   @@index([handledById])
 }
+
+/// Caixa Gmail central da plataforma. Não pertence a nenhuma empresa cliente.
+/// O refresh token é sempre armazenado cifrado no backend.
+model GmailMailbox {
+  id                    String   @id @default(cuid())
+  email                 String   @unique
+  encryptedRefreshToken String   @db.Text
+  scopes                String[] @default([])
+  connectedAt           DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
