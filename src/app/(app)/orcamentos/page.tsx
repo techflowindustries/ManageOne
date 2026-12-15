@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { FilterForm } from "@/components/ui/filter-form";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { quoteStatusLabel, quoteStatusTone } from "@/lib/labels";

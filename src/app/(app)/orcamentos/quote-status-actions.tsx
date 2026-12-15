@@ -6,15 +6,6 @@ import type { ActionState } from "@/lib/action-state";
 import type { QuoteStatus } from "@prisma/client";
 import { updateQuoteStatusAction } from "./actions";
 
-const LABEL: Record<QuoteStatus, string> = {
-  RASCUNHO: "Rascunho",
-  ENVIADO: "Enviado",
-  AGUARDANDO: "Aguardando resposta",
-  APROVADO: "Aprovado",
-  RECUSADO: "Recusado",
-  EXPIRADO: "Expirado",
-};
-
 const TRANSITIONS: Record<QuoteStatus, { status: QuoteStatus; label: string; primary?: boolean }[]> = {
   RASCUNHO: [
     { status: "ENVIADO", label: "Marcar como enviado", primary: true },

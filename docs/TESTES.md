@@ -3,8 +3,9 @@
 ## Automatizados
 
 ```bash
-npm test          # Vitest, 27 arquivos / 342 testes
+npm test          # Vitest, 36 arquivos / 449 testes
 npm run typecheck # tsc --noEmit
+npm run lint      # ESLint 9 (flat config em eslint.config.mjs)
 npm run build     # build de produção
 ```
 
@@ -23,12 +24,14 @@ npm run build     # build de produção
 | `tests/pix-rules.test.ts`, `tests/pix-signature.test.ts` | regras do Pix legado (decisão de ativação, valor, período) e validação HMAC do webhook Pix (manifesto, tolerância, replay) |
 | `tests/preview-safety.test.ts` | guard fail-closed do banco em Preview (`PREVIEW_DATABASE_ISOLATED`) |
 | `tests/tenant-integrity-migrations.test.ts` | constraints de vínculo por empresa nas migrações |
+| `tests/tenant-session.test.ts`, `tests/tenant-actions-isolation.test.ts`, `tests/tenant-financial-isolation.test.ts` | sessão e guards reais (cookie opaco validado por hash, sessão expirada, usuário inativo, vínculo ativo, assinatura/módulo/permissão); isolamento multi-tenant nas Server Actions operacionais (clientes, lembretes, orçamentos, ordens, agenda, estoque, equipe) com IDs/`companyId` de outra empresa e `updateMany` condicionado; cobrança, exportação de relatórios e ações administrativas usando sempre a empresa da sessão e exigindo gestor/admin da plataforma |
+| `tests/services-performance.test.ts` | regressão das otimizações de consulta: aggregates de receita de orçamento/OS no mesmo `Promise.all` do dashboard, lookups de serviço/usuário em paralelo no relatório operacional e contagem+soma de orçamentos parados em um único aggregate nos insights |
 | `tests/gmail-crypto.test.ts` | AES-256-GCM do token Gmail com AAD do e-mail da caixa, recusa de AAD diferente, leitura de token legado, adulteração detectada |
 | `tests/privacy-identity.test.ts` | métodos permitidos de verificação de identidade LGPD, normalização da evidência resumida e leitura do metadata de auditoria |
 
-Os testes não usam banco nem rede: cobrem regras puras extraídas para `src/lib/*` (por exemplo `permissions.ts`, `csv.ts`, `report-range.ts`, `ai-limit.ts`, `appointment-status.ts`, `pagination.ts`, `prisma-errors.ts`, `privacy-identity.ts`) e serviços de pagamento com banco/provedor simulados. O alias de Vitest substitui `server-only` por um stub (`tests/stubs`). Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais reais.
+Os testes não usam banco nem rede: cobrem regras puras extraídas para `src/lib/*` (por exemplo `permissions.ts`, `csv.ts`, `report-range.ts`, `ai-limit.ts`, `appointment-status.ts`, `pagination.ts`, `prisma-errors.ts`, `privacy-identity.ts`) e serviços de pagamento, sessão/actions multi-tenant, relatórios e dashboard com banco/provedor simulados. O alias de Vitest substitui `server-only` por um stub (`tests/stubs`). Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais reais.
 
-O workflow `.github/workflows/preview-quality-checks.yml` roda, a cada push/PR para `sandbox/mercadopago`: `npm ci`, `npm audit --audit-level=high`, `prisma validate`, `prisma migrate deploy` em um PostgreSQL descartável, verificação das constraints de vínculo por empresa, `typecheck` e `npm test`.
+O workflow `.github/workflows/preview-quality-checks.yml` roda a cada push/PR para `sandbox/mercadopago` (e em PRs para `main`): `npm ci`, `npm audit --audit-level=high`, `prisma validate`, `prisma migrate deploy` em um PostgreSQL descartável, verificação das constraints de vínculo por empresa, teste de concorrência da ativação de pagamento, `typecheck`, `lint` (ESLint) e `npm test`.
 
 ## Verificação manual recomendada
 
@@ -44,11 +47,15 @@ O workflow `.github/workflows/preview-quality-checks.yml` roda, a cada push/PR p
 
 ## Último resultado registrado (15/12/2026)
 
-- `npx vitest run`: 27 arquivos, 342 testes aprovados.
+- `npx vitest run`: 36 arquivos, 449 testes aprovados.
 - `npx tsc --noEmit`: sem erros.
+- `npm run lint`: 0 erros e 0 avisos (ESLint 9.39.5 + `eslint-config-next` 15.5.29; o npm exibe aviso de que o ESLint 9 não tem mais suporte e a config do Next 15 ainda não aceita ESLint 10).
+- `npx prisma validate`: schema válido (resta apenas o aviso de depreciação de `package.json#prisma`, previsto para remoção no Prisma 7).
+- `npm audit --audit-level=high`: 0 vulnerabilidades.
 - `npm run build` (produção): compilação concluída com as rotas do App Router, incluindo `robots.txt` e `sitemap.xml`.
 - Em Preview da Vercel (verificação anterior): `/api/health` → 200 `{"status":"ok"}`; `GET /api/webhooks/mercadopago` → `{"ok":true}`; `/` → 200.
 - Verificações com banco/sessão real (HTTP) não são executadas pelos testes unitários; quando necessárias, devem ser feitas manualmente seguindo a lista acima, sempre em banco de teste — nunca no banco de produção.
+- Performance: as mudanças de consulta foram verificadas por revisão, typecheck, build e testes com banco simulado. Não foi executado benchmark nem teste de carga; o ganho real de latência não foi medido.
 
 ## Indexação
 
