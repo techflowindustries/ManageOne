@@ -151,7 +151,7 @@ export async function getPlatformGmailInbox(): Promise<PlatformGmailInbox> {
   }
 
   try {
-    const refreshToken = decryptGmailToken(mailbox.encryptedRefreshToken);
+    const refreshToken = decryptGmailToken(mailbox.encryptedRefreshToken, mailbox.email);
     const accessToken = await refreshAccessToken(refreshToken);
     if (!accessToken) return { status: "reconnect", email: mailbox.email, connectedAt: mailbox.connectedAt };
 
@@ -229,12 +229,12 @@ export async function analyzePlatformGmailMessage(messageId: string): Promise<Gm
 
   const mailbox = await db.gmailMailbox.findFirst({
     orderBy: { connectedAt: "desc" },
-    select: { encryptedRefreshToken: true, scopes: true },
+    select: { email: true, encryptedRefreshToken: true, scopes: true },
   });
   if (!mailbox || !mailbox.scopes.includes("https://www.googleapis.com/auth/gmail.readonly")) {
     throw new Error("A conexão Gmail precisa ser renovada.");
   }
-  const refreshToken = decryptGmailToken(mailbox.encryptedRefreshToken);
+  const refreshToken = decryptGmailToken(mailbox.encryptedRefreshToken, mailbox.email);
   const accessToken = await refreshAccessToken(refreshToken);
   if (!accessToken) throw new Error("A conexão Gmail precisa ser renovada.");
   const fullMessage = await gmailFetch<GmailMessageResponse>(

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requirePlatformAdmin } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import { parseIdentityVerificationMetadata } from "@/lib/privacy-identity";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -24,12 +25,16 @@ export async function GET(_request: Request, { params }: Context) {
     include: { company: { select: { name: true } } },
   });
   if (!request) notFound();
+  const verified = Boolean(request.identityVerifiedAt);
 
   const events = await db.auditLog.findMany({
     where: { entity: "DataRequest", entityId: request.id, action: { startsWith: "privacy_request." } },
-    select: { action: true, createdAt: true, actor: { select: { name: true, email: true } } },
+    select: { action: true, createdAt: true, metadata: true, actor: { select: { name: true, email: true } } },
     orderBy: { createdAt: "asc" },
   });
+  const verification = parseIdentityVerificationMetadata(
+    events.find((event) => event.action === "privacy_request.identity_verified")?.metadata,
+  );
   const eventNames: Record<string, string> = {
     "privacy_request.identity_verified": "Identidade verificada",
     "privacy_request.completed": "Solicitação concluída",
@@ -43,7 +48,15 @@ export async function GET(_request: Request, { params }: Context) {
   };
   const target = new Date(request.createdAt);
   target.setDate(target.getDate() + 15);
-  const history = events.map((event) => `<li><strong>${escapeHtml(eventNames[event.action] ?? event.action)}</strong><br><span>${escapeHtml(date(event.createdAt))} · ${escapeHtml(event.actor?.name ?? event.actor?.email ?? "Administrador")}</span></li>`).join("");
+  const history = events
+    .map((event) => {
+      const detail = event.action === "privacy_request.identity_verified" ? parseIdentityVerificationMetadata(event.metadata) : null;
+      const extra = detail
+        ? `<br><span>Método: ${escapeHtml(detail.methodLabel)}${detail.evidence ? ` · Evidência: ${escapeHtml(detail.evidence)}` : ""}</span>`
+        : "";
+      return `<li><strong>${escapeHtml(eventNames[event.action] ?? event.action)}</strong><br><span>${escapeHtml(date(event.createdAt))} · ${escapeHtml(event.actor?.name ?? event.actor?.email ?? "Administrador")}</span>${extra}</li>`;
+    })
+    .join("");
   const html = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Comprovante ${escapeHtml(protocol(request.id, request.createdAt))}</title>
 <style>
@@ -54,7 +67,8 @@ export async function GET(_request: Request, { params }: Context) {
 <div><dt>Titular informado</dt><dd>${escapeHtml(request.name)}</dd></div><div><dt>E-mail informado</dt><dd>${escapeHtml(request.email)}</dd></div>
 <div><dt>Tipo de solicitação</dt><dd>${escapeHtml(typeNames[request.type] ?? request.type)}</dd></div><div><dt>Status</dt><dd>${escapeHtml(statusNames[request.status] ?? request.status)}</dd></div>
 <div><dt>Empresa vinculada</dt><dd>${escapeHtml(request.company?.name ?? "Solicitação geral")}</dd></div><div><dt>Recebida em</dt><dd>${escapeHtml(date(request.createdAt))}</dd></div>
-<div><dt>Identidade verificada em</dt><dd>${escapeHtml(date(request.identityVerifiedAt))}</dd></div><div><dt>Decisão registrada em</dt><dd>${escapeHtml(date(request.resolvedAt))}</dd></div>
+<div><dt>Identidade verificada em</dt><dd>${escapeHtml(date(request.identityVerifiedAt))}</dd></div><div><dt>Método de verificação</dt><dd>${escapeHtml(verification?.methodLabel ?? (verified ? "Método não registrado" : "—"))}</dd></div>
+<div><dt>Evidência resumida da verificação</dt><dd>${escapeHtml(verification?.evidence || (verified ? "Evidência não registrada" : "—"))}</dd></div><div><dt>Decisão registrada em</dt><dd>${escapeHtml(date(request.resolvedAt))}</dd></div>
 <div><dt>Meta operacional interna (15 dias)</dt><dd>${escapeHtml(date(target))}</dd></div>
 </dl></section>
 <section><h2>Descrição apresentada</h2><p>${escapeHtml(request.details)}</p></section>

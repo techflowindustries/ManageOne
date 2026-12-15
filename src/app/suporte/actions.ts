@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth/session";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { audit } from "@/lib/audit";
+import { sendSupportNotification } from "@/lib/email";
 import type { ActionState } from "@/lib/action-state";
 
 const schema = z.object({
@@ -54,6 +55,26 @@ export async function createSupportTicketAction(_prev: ActionState, formData: Fo
     entity: "SupportTicket",
     entityId: ticket.id,
   });
+
+  // Aviso ao e-mail de suporte (quando SMTP e SUPPORT_EMAIL existem). Best-effort:
+  // o chamado já está salvo e visível em /admin/suporte; falha de e-mail não
+  // pode virar erro para o cliente.
+  try {
+    await sendSupportNotification({
+      subject: `Chamado ${ticket.id.slice(-6).toUpperCase()}: ${parsed.data.subject}`,
+      message: [
+        `Empresa: ${session.membership.company.name}`,
+        `Solicitante: ${session.user.name} <${session.user.email}>`,
+        `Protocolo: ${ticket.id.slice(-6).toUpperCase()}`,
+        "",
+        parsed.data.message,
+        "",
+        "Acompanhe e responda em /admin/suporte.",
+      ].join("\n"),
+    });
+  } catch (error) {
+    console.error("[suporte] falha ao notificar novo chamado", error instanceof Error ? error.message : "erro");
+  }
 
   return {
     success: `Chamado ${ticket.id.slice(-6).toUpperCase()} aberto. A resposta será enviada ao e-mail ${session.user.email}.`,

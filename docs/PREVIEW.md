@@ -55,8 +55,8 @@ Passo a passo (Neon):
    `PREVIEW_DATABASE_ISOLATED` (isso é um passo separado, depois da conferência).
 
    Confirme que a URL é a do banco de teste (`ep-sandbox...`) antes de executar.
-   `migrate deploy` aplica todas as migrações pendentes — inclusive
-   `20261213190000_mercadopago_fundacao` — **apenas nesse banco**.
+   `migrate deploy` aplica todas as migrações pendentes **apenas nesse banco**
+   (rode `npx prisma migrate status` antes para conferir o que será aplicado).
 4. Guarde a URL no cofre da Vercel (escopo **Preview**), nunca no Git.
 
 Alternativas equivalentes: um projeto Supabase/ Railway/ RDS exclusivo de teste,
@@ -119,22 +119,41 @@ Com a Preview no ar:
 curl https://<alias-da-branch>/api/health
 ```
 
-Confira:
+O `/api/health` é público e, de propósito, **mínimo** (não expõe ambiente,
+flags nem credenciais):
 
-- `environment`: `preview`
-- `env.PREVIEW`: `true` e `env.PREVIEW_BANCO`: `isolated`
-- `env.MERCADOPAGO_ENV`: `test` e `env.SANDBOX`: `true`
-- `database.reachable`: `true`
-- `env.MERCADOPAGO_ISSUE`: `null`
+- `200` com `{"status":"ok"}` → o banco de teste respondeu ao `SELECT 1`;
+- `503` com `{"status":"degraded"}` → banco inacessível **ou** Preview bloqueada
+  pelo guard (falta `PREVIEW_DATABASE_ISOLATED=true`, falta `DATABASE_URL` ou
+  faltou redeploy após salvar as variáveis).
 
-Se `PREVIEW_BANCO` vier `not_confirmed`, a Preview está **bloqueada de
-propósito**: falta `PREVIEW_DATABASE_ISOLATED=true` ou o redeploy.
+Para confirmar a separação em si, olhe a configuração (não o endpoint):
+
+- `npx vercel env ls` → `DATABASE_URL` de teste, `PREVIEW_DATABASE_ISOLATED=true`
+  e `MERCADOPAGO_ENV=test` no escopo **Preview**; nenhuma credencial de produção
+  herdada por "All Environments";
+- a tela `/assinatura` na Preview mostra o aviso “Ambiente de teste (sandbox)”
+  quando o checkout está ligado;
+- `GET /api/webhooks/mercadopago` → `{"ok":true}`; `POST` sem segredo → `503`.
+
+Se a Preview estiver **bloqueada de propósito** pelo guard, toda consulta ao
+banco lança erro até existir `PREVIEW_DATABASE_ISOLATED=true` no escopo Preview
+e um novo deployment.
+
+### Acesso à Preview e proteção
+
+Com a Deployment Protection da Vercel ligada (SSO), só o dono/time autenticado
+abre a URL da Preview. O comando `vercel curl` pode criar automaticamente um
+**Protection Bypass for Automation** no projeto para chamadas de linha de
+comando; esse segredo persiste até ser revogado em **Settings → Deployment
+Protection**. Revogue-o quando terminar os testes e nunca o copie para issues,
+relatórios ou Git.
 
 ## 5. O que acontece se algo estiver errado
 
 | Situação | Comportamento |
 | --- | --- |
-| Preview sem `PREVIEW_DATABASE_ISOLATED=true` | Toda consulta ao banco lança erro explícito; `/api/health` responde `503` com o motivo. Nenhum dado é lido/gravado |
+| Preview sem `PREVIEW_DATABASE_ISOLATED=true` | Toda consulta ao banco lança erro explícito; `/api/health` responde `503 {"status":"degraded"}` (sem detalhar o motivo, pois o endpoint é público). Nenhum dado é lido/gravado |
 | Preview sem `DATABASE_URL` | `PREVIEW_BANCO: missing_database_url`; mesma recusa |
 | Preview com `MERCADOPAGO_ENV=production` | Cobrança automática desligada (`preview_requires_test`); Pix manual permanece |
 | Produção | Sem mudança: o guard só age quando `VERCEL_ENV=preview` |
@@ -143,5 +162,7 @@ propósito**: falta `PREVIEW_DATABASE_ISOLATED=true` ou o redeploy.
 
 - Remover/limpar o banco de teste e as variáveis de Preview, se não forem mais
   usadas.
+- Revogar o **Protection Bypass for Automation** em Settings → Deployment
+  Protection, caso o `vercel curl` tenha criado um.
 - A branch `sandbox/mercadopago` pode ser apagada; a `main` não é afetada.
 - Nenhuma migração é aplicada em produção por este fluxo.

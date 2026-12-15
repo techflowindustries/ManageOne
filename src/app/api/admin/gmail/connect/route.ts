@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { requirePlatformAdmin } from "@/lib/auth/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const STATE_COOKIE = "manageone_gmail_oauth_state";
+const VERIFIER_COOKIE = "manageone_gmail_oauth_verifier";
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send";
 
 export async function GET() {
@@ -18,6 +19,11 @@ export async function GET() {
   }
 
   const state = randomBytes(32).toString("base64url");
+  // PKCE (S256): o verificador fica só no cookie httpOnly desta sessão de
+  // autorização e é enviado apenas na troca do código no servidor.
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
@@ -27,14 +33,18 @@ export async function GET() {
   url.searchParams.set("prompt", "consent");
   url.searchParams.set("include_granted_scopes", "true");
   url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", challenge);
+  url.searchParams.set("code_challenge_method", "S256");
 
   const response = NextResponse.redirect(url);
-  response.cookies.set(STATE_COOKIE, state, {
+  const cookieOptions = {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: "lax" as const,
     path: "/api/admin/gmail",
     maxAge: 10 * 60,
-  });
+  };
+  response.cookies.set(STATE_COOKIE, state, cookieOptions);
+  response.cookies.set(VERIFIER_COOKIE, verifier, cookieOptions);
   return response;
 }

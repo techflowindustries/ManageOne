@@ -17,7 +17,7 @@ const faqs = [
   },
   {
     q: "Meu pagamento Pix não liberou o acesso",
-    a: "A confirmação é manual. Um administrador verifica o recebimento na conta bancária e ativa a assinatura. Se demorar, abra um chamado com a data e o valor do Pix.",
+    a: "Dependendo da configuração da plataforma, a confirmação é automática pelo Mercado Pago ou manual por um administrador. Se o acesso não liberar em alguns minutos, abra um chamado com a data, o valor e o identificador do Pix.",
   },
   {
     q: "Como adiciono um funcionário?",

@@ -22,6 +22,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <Link href="/admin/solicitacoes" className="rounded-md border border-white/20 px-2.5 py-1 font-medium text-white/90 hover:bg-white/10">
             Solicitações LGPD
           </Link>
+          <Link href="/admin/suporte" className="rounded-md border border-white/20 px-2.5 py-1 font-medium text-white/90 hover:bg-white/10">
+            Chamados de suporte
+          </Link>
           <Link href="/admin/email" className="rounded-md border border-white/20 px-2.5 py-1 font-medium text-white/90 hover:bg-white/10">
             E-mail da plataforma
           </Link>

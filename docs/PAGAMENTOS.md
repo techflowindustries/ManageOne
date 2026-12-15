@@ -3,12 +3,15 @@
 Guia operacional da cobrança do ManageOne: Pix pela **Orders API**, cartão
 recorrente pela **API de Assinaturas**, webhooks e conciliação.
 
-> **Estado atual:** a integração está implementada e **desligada**. As flags
-> `MERCADOPAGO_*_ENABLED` não existem no ambiente, a migração
-> `20261213190000_mercadopago_fundacao` está criada e **não aplicada**, e o Pix
-> manual (QR estático + confirmação no admin) continua sendo o caminho ativo.
-> Nada aqui autoriza deploy ou cobrança real: siga a seção
-> [Ativação segura](#ativação-segura).
+> **Estado atual:** a integração está implementada e **desligada por padrão**.
+> As flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem
+> `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. O Pix manual (QR estático
+> + confirmação no admin) continua como contingência ativa.
+>
+> A aplicação das migrações depende do ambiente: antes de qualquer deploy que
+> use os campos novos, rode `npx prisma migrate status` no banco alvo e aplique
+> o que estiver pendente. Nada aqui autoriza deploy ou cobrança real: siga a
+> seção [Ativação segura](#ativação-segura).
 
 ## 1. Dois modos por empresa
 
@@ -153,9 +156,10 @@ Tópicos aceitos:
 | `subscription_preapproval` | `GET /preapproval/{id}` |
 | `subscription_authorized_payment` | `GET /authorized_payments/{id}` + pagamento |
 
-`GET /api/webhooks/mercadopago` é diagnóstico: devolve `enabled`,
-`environment` (`test`/`production`/`unset`/`invalid`), `sandbox`, `issue` e
-quais tópicos estão ligados, **sem** revelar credencial.
+`GET /api/webhooks/mercadopago` é apenas um teste de disponibilidade: responde
+`{"ok":true}`, **sem** revelar credencial, ambiente ou configuração. O
+`/api/health` também é mínimo e público (`{"status":"ok"}` ou
+`{"status":"degraded"}`); ele não expõe flags nem variáveis.
 
 ### Como configurar no painel (exato)
 
@@ -191,11 +195,15 @@ salvar a chave — salvar a chave é obrigatório.
 
 **Como validar que o webhook chegou** (sem abrir nada para a internet):
 
-1. `GET /api/webhooks/mercadopago` → `enabled: true`, `environment` correto e
-   os quatro tópicos `true`.
-2. Gere uma cobrança de teste (Pix de teste ou cartão de teste) e confira o
+1. Confirme que a migração está aplicada (`npx prisma migrate status`), que
+   `MERCADOPAGO_WEBHOOK_SECRET` está no escopo certo (`npx vercel env ls`) e que
+   a tela `/assinatura` mostra as abas/avisos esperados para as flags ligadas.
+2. Teste o endpoint: `GET /api/webhooks/mercadopago` → `{"ok":true}`; `POST`
+   sem `x-signature` válida → `401`; com o segredo ausente → `503`; com
+   assinatura válida e todas as flags desligadas → `200 {"ok":true,"ignored":"integracao_desativada"}`.
+3. Gere uma cobrança de teste (Pix de teste ou cartão de teste) e confira o
    `AuditLog`/`WebhookEvent` correspondente.
-3. O painel tem o botão de **reenviar** notificações; use-o para testar a
+4. O painel tem o botão de **reenviar** notificações; use-o para testar a
    assinatura HMAC depois de ajustar o secret.
 
 ## 5. Conciliação agendada
@@ -264,10 +272,12 @@ cada flag é `flag pedida` **e** `ambiente apto`: sem `MERCADOPAGO_ENV` válido 
 sem credencial, `PIX_ORDERS`/`CARTAO` permanecem `false` mesmo com a flag em
 `true` — não há fallback silencioso para produção.
 
-Confira o resultado em `GET /api/health` (`MERCADOPAGO_ENV`, `SANDBOX`,
-`MERCADOPAGO_READY`, `CARTAO_READY`, `MERCADOPAGO_ISSUE`, `FLAGS_PEDIDAS`,
-`PIX_ORDERS`, `CARTAO`, `CRON`) — o endpoint informa **se existe**, nunca o
-valor de credencial.
+`GET /api/health` é público e devolve somente `{"status":"ok"}` ou
+`{"status":"degraded"}`, sem expor flags, variáveis ou credenciais. Para
+conferir o efeito das flags, use a tela `/assinatura` (abas disponíveis e aviso
+“Ambiente de teste (sandbox)” quando `MERCADOPAGO_ENV=test`) e a resposta do
+webhook descrita na seção 4; a separação de credenciais é conferida pelos
+escopos de ambiente (`npx vercel env ls`).
 
 ## 6.1 Content Security Policy
 
@@ -299,9 +309,10 @@ caso a caso — não abra `https:` genérico.
 A ordem importa: o Prisma Client já conhece as colunas novas, então publicar o
 código antes da migração quebra as telas.
 
-1. **Migração** (primeiro, em janela controlada):
+1. **Migração** (primeiro, em janela controlada). Confira o que está pendente antes:
 
    ```bash
+   npx prisma migrate status
    npx prisma migrate deploy
    ```
 
@@ -340,12 +351,15 @@ código antes da migração quebra as telas.
   também começa com `APP_USR`, então o prefixo não distingue ambientes — o que
   separa é a declaração + a credencial copiada do seletor "Teste" do painel.
 - Sem `MERCADOPAGO_ENV` válido, a cobrança automática fica **desligada**
-  (fail-closed): a tela mostra o Pix manual e o `/api/health` aponta o motivo.
+  (fail-closed): a tela mostra o Pix manual. O motivo aparece nos testes
+  automatizados de `payments-environment` e nos logs de inicialização — o
+  `/api/health` não expõe configuração.
 - A tela de assinatura exibe o aviso "Ambiente de teste (sandbox)" quando
   `MERCADOPAGO_ENV=test` e o checkout está ligado.
 - Contas de teste e cartões de teste são gerados no painel de desenvolvedores.
-- Webhooks de sandbox exigem URL pública (túnel ou preview). O GET do endpoint
-  confirma o ambiente (`environment`, `sandbox`) e os tópicos ligados.
+- Webhooks de sandbox exigem URL pública (túnel ou preview). Confirme o
+  ambiente pela tela `/assinatura` (aviso de sandbox) e pelos escopos de
+  variáveis da Vercel; o endpoint do webhook não expõe configuração.
 
 ## 8. Como testar sem cobrar
 
