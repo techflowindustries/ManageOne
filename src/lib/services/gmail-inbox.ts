@@ -44,7 +44,7 @@ function htmlToText(html: string): string {
   return decodeHtmlEntities(
     html
       .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<(script|style|head|title)[^>]*>[\s\S]*?<\/\\1>/gi, " ")
+      .replace(/<(script|style|head|title)[^>]*>[\s\S]*?<\/\1>/gi, " ")
       .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6])\s*[^>]*>/gi, "\n")
       .replace(/<[^>]+>/g, " "),
   ).replace(/[ \t]+/g, " ").replace(/\n\s+/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
