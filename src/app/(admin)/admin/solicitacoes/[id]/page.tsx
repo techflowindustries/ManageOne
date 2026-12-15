@@ -103,7 +103,19 @@ export default async function AdminDataRequestDetailPage({ params }: Props) {
               </label>
               <button className="rounded-md bg-ink px-4 py-2 text-sm font-medium text-white hover:bg-slate-700" type="submit">Salvar decisão</button>
             </form>
-          ) : <p className="text-sm text-muted">A decisão ficará bloqueada até a verificação da identidade.</p>}
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm text-muted">A conclusão fica bloqueada até a verificação da identidade. A recusa pode ser registrada desde já (ex.: pedido fraudulento ou duplicado).</p>
+              <form action={resolveDataRequestAction} className="space-y-3">
+                <input type="hidden" name="requestId" value={request.id} />
+                <input type="hidden" name="status" value="RECUSADA" />
+                <label className="block text-sm font-medium">Justificativa da recusa
+                  <textarea name="notes" required minLength={10} maxLength={2000} rows={3} className="mt-1 block w-full rounded-md border border-line bg-white p-3 text-sm" placeholder="Descreva o fundamento da recusa. Não inclua senhas, documentos completos ou dados desnecessários." />
+                </label>
+                <button className="rounded-md border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-slate-50" type="submit">Recusar solicitação</button>
+              </form>
+            </div>
+          )}
         </CardBody>
       </Card>
 

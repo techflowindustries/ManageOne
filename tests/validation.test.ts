@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forgotPasswordSchema, registerSchema } from "@/lib/validation/auth";
+import { forgotPasswordSchema, loginSchema, registerSchema } from "@/lib/validation/auth";
 import {
   appointmentSchema,
   customerSchema,
@@ -43,6 +43,14 @@ describe("registerSchema", () => {
     const parsed = registerSchema.safeParse({ ...validRegister, password: "abc123", passwordConfirm: "abc123" });
     expect(parsed.success).toBe(false);
     if (!parsed.success) expect(toFieldErrors(parsed.error.issues).password).toMatch(/10 caracteres/);
+  });
+});
+
+describe("loginSchema", () => {
+  it("rejeita senha acima do limite antes de chegar ao scrypt", () => {
+    const parsed = loginSchema.safeParse({ email: "ana@example.com", password: "a".repeat(201) });
+    expect(parsed.success).toBe(false);
+    expect(loginSchema.safeParse({ email: "ana@example.com", password: "a".repeat(200) }).success).toBe(true);
   });
 });
 

@@ -8,6 +8,7 @@ import { SESSION_COOKIE, SUBSCRIPTION_GRACE_DAYS, PREVIEW_ACCESS_OVERRIDE } from
 import { hashToken } from "@/lib/auth/tokens";
 import { canAccessModule } from "@/lib/permissions";
 import { hasActiveAccess } from "@/lib/payments/billing-rules";
+import { resolveClientIp } from "@/lib/security/client-ip";
 
 export type SessionMembership = Membership & {
   company: Company & { settings: CompanySettings | null; modules: CompanyModule[] };
@@ -73,7 +74,12 @@ export async function requireUser(): Promise<AuthSession> {
 
 export async function requireMembership(): Promise<AuthSession & { membership: SessionMembership }> {
   const session = await requireUser();
-  if (!session.membership) redirect("/admin");
+  if (!session.membership) {
+    // Sem vínculo ativo: administrador da plataforma vai para o admin; qualquer
+    // outro usuário volta ao login. Redirecionar para /admin aqui criava um
+    // loop (/painel → /admin → /painel) para quem não é administrador global.
+    redirect(session.user.isPlatformAdmin ? "/admin" : "/login?erro=sem-vinculo");
+  }
   return session as AuthSession & { membership: SessionMembership };
 }
 
@@ -110,19 +116,15 @@ export async function requireActiveSubscription(): Promise<AuthSession & { membe
 
 export async function getClientIp(): Promise<string> {
   const h = await headers();
-  // Em Vercel, x-real-ip é definido pela infraestrutura. Não confie no
-  // primeiro item de x-forwarded-for: um cliente pode tentar injetar esse valor.
-  const realIp = h.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 100);
-
-  // Fallback para proxies que acrescentam o IP do cliente ao final da cadeia.
-  const forwarded = h.get("x-forwarded-for");
-  if (forwarded) {
-    const chain = forwarded.split(",").map((value) => value.trim()).filter(Boolean);
-    const candidate = chain.at(-1);
-    if (candidate) return candidate.slice(0, 100);
-  }
-  return "local";
+  // Só confia nos cabeçalhos de proxy na Vercel (onde a infraestrutura os
+  // define) ou em instalação própria que declare um proxy confiável.
+  // Detalhes e regra de validação em @/lib/security/client-ip.
+  return resolveClientIp({
+    vercel: process.env.VERCEL === "1",
+    trustProxy: process.env.TRUST_PROXY === "1",
+    realIp: h.get("x-real-ip"),
+    forwardedFor: h.get("x-forwarded-for"),
+  });
 }
 
 export async function getUserAgent(): Promise<string> {

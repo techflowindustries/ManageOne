@@ -12,7 +12,7 @@ import { getClientIp, getUserAgent } from "@/lib/auth/session";
 import { safeNextPath } from "@/lib/permissions";
 import { APP_URL } from "@/lib/config";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
-import { sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
+import { isPlatformGmailSenderAvailable, sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/action-state";
 
@@ -185,6 +185,18 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   }
 
   const membership = user.memberships[0] ?? null;
+  if (!membership && !user.isPlatformAdmin) {
+    // Conta ativa, mas sem vínculo ativo em nenhuma empresa: não cria sessão
+    // nem redireciona para /onboarding (que exige vínculo e entraria em loop).
+    await audit({
+      actorUserId: user.id,
+      action: "auth.login_blocked_no_membership",
+      entity: "User",
+      entityId: user.id,
+      ip,
+    });
+    return { error: "Sua conta não está vinculada a nenhuma empresa ativa. Fale com o suporte." };
+  }
 
   await createSession({
     userId: user.id,
@@ -205,7 +217,8 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   });
 
   if (!membership) {
-    redirect(user.isPlatformAdmin ? "/admin" : "/onboarding");
+    // Só chega aqui quem é administrador da plataforma (checado acima).
+    redirect("/admin");
   }
 
   const sub = await db.subscription.findUnique({ where: { companyId: membership.companyId } });
@@ -241,6 +254,18 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   // para não armazenar o e-mail em texto puro na tabela RateLimit.
   const accountLimit = await consumeRateLimit(`forgot-account:${hashToken(email)}`, 3, 3600);
   if (!accountLimit.ok) return { success: genericSuccess };
+
+  const devResetLinkEnabled =
+    process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true";
+  // Verifica a disponibilidade dos provedores ANTES de consultar o usuário:
+  // quando não há como enviar, a resposta (e o trabalho) precisa ser a mesma
+  // para e-mail existente ou inexistente, para não enumerar contas.
+  const gmailAvailable = await isPlatformGmailSenderAvailable();
+  const smtpAvailable = isSmtpConfigured();
+  if (!gmailAvailable && !smtpAvailable && !devResetLinkEnabled) {
+    console.error("[forgot-password] nenhum provedor de e-mail disponível");
+    return { success: genericSuccess };
+  }
 
   const user = await db.user.findUnique({ where: { email } });
   if (!user) {
@@ -280,10 +305,11 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
 
   try {
     // Preferir a caixa Gmail central do Manage One; SMTP permanece como fallback.
+    if (!gmailAvailable) throw new Error("Caixa Gmail da plataforma não conectada.");
     await sendPlatformGmailPasswordResetEmail({ to: user.email, name: user.name, link });
     return { success: genericSuccess };
   } catch (gmailError) {
-    if (isSmtpConfigured()) {
+    if (smtpAvailable) {
       try {
         await sendPasswordResetEmail({ to: user.email, name: user.name, link });
         return { success: genericSuccess };
@@ -296,13 +322,15 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
     } else {
       console.error("[forgot-password] envio indisponível", gmailError instanceof Error ? gmailError.message : "erro");
     }
-    if (process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true") {
+    if (devResetLinkEnabled) {
       return {
         success: "O envio de e-mail não está disponível neste ambiente. Use o link abaixo apenas para testar a redefinição.",
         devResetLink: link,
       };
     }
     await db.passwordResetToken.deleteMany({ where: { userId: user.id, tokenHash: hashToken(token), usedAt: null } });
-    return { success: "Não foi possível enviar o e-mail de recuperação agora. Tente novamente mais tarde ou fale com o suporte." };
+    // Mesma resposta do caminho de sucesso: uma mensagem diferente aqui
+    // revelaria a existência da conta quando o provedor está fora do ar.
+    return { success: genericSuccess };
   }
 }

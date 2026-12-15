@@ -37,8 +37,20 @@ export function canAccessModule(membership: ModuleAccessLike, key: ModuleKey): b
 /** Evita redirecionamento aberto: apenas caminhos internos absolutos. */
 export function safeNextPath(value: string | null | undefined, fallback: string): string {
   if (!value) return fallback;
+  // Espaços e caracteres de controle são removidos/normalizados por navegadores
+  // antes do parse da URL ("/\t/evil.example" vira "//evil.example"), por isso
+  // são recusados antes de qualquer outra checagem.
+  if (/[\u0000-\u001f\u007f\s]/.test(value)) return fallback;
   if (!value.startsWith("/") || value.startsWith("//")) return fallback;
   if (value.includes("\\")) return fallback;
+  try {
+    const base = "https://manageone.invalid";
+    const resolved = new URL(value, base);
+    if (resolved.origin !== base) return fallback;
+    if (!resolved.pathname.startsWith("/")) return fallback;
+  } catch {
+    return fallback;
+  }
   return value;
 }
 

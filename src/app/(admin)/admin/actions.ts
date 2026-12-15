@@ -320,7 +320,9 @@ export async function generatePasswordResetLinkAction(
   const userId = String(formData.get("userId") ?? "");
 
   const membership = await db.membership.findFirst({
-    where: { companyId, userId },
+    // Apenas vínculos ativos: um usuário removido da empresa não deve receber
+    // link de redefinição por este caminho.
+    where: { companyId, userId, active: true },
     select: { userId: true, user: { select: { name: true, email: true, status: true } } },
   });
   if (!membership) return { error: "Usuário não encontrado nesta empresa." };
@@ -331,13 +333,15 @@ export async function generatePasswordResetLinkAction(
   const token = generateToken(32);
   const expiresAt = new Date(Date.now() + MANUAL_RESET_TTL_HOURS * 60 * 60 * 1000);
 
-  // Um link válido por vez: invalida os anteriores ainda não usados.
-  await db.$transaction([
-    db.passwordResetToken.deleteMany({ where: { userId, usedAt: null } }),
-    db.passwordResetToken.create({
+  // Um link válido por vez: bloqueia a linha do usuário para que duas chamadas
+  // concorrentes não deixem dois tokens válidos ao mesmo tempo.
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+    await tx.passwordResetToken.deleteMany({ where: { userId, usedAt: null } });
+    await tx.passwordResetToken.create({
       data: { userId, tokenHash: hashToken(token), expiresAt },
-    }),
-  ]);
+    });
+  });
 
   await audit({
     companyId,
@@ -404,9 +408,15 @@ export async function resolveDataRequestAction(formData: FormData): Promise<void
   }
   if (notes.length < 10) throw new Error("Registre uma justificativa ou resumo da resposta (mínimo 10 caracteres).");
 
+  // Conclusão exige identidade verificada e análise em curso. A recusa pode ser
+  // registrada desde a abertura (ex.: pedido fraudulento ou duplicado), sem
+  // verificação de identidade, para não deixar a fila travada.
+  const canResolve = status === "CONCLUIDA";
   await db.$transaction(async (tx) => {
     const result = await tx.dataRequest.updateMany({
-      where: { id: requestId, identityVerifiedAt: { not: null }, status: "EM_ANALISE" },
+      where: canResolve
+        ? { id: requestId, identityVerifiedAt: { not: null }, status: "EM_ANALISE" }
+        : { id: requestId, status: { in: ["ABERTA", "EM_ANALISE"] } },
       data: {
         status: status as "CONCLUIDA" | "RECUSADA",
         notes,
@@ -415,7 +425,11 @@ export async function resolveDataRequestAction(formData: FormData): Promise<void
       },
     });
     if (result.count !== 1) {
-      throw new Error("A solicitação precisa estar com identidade verificada e em análise.");
+      throw new Error(
+        canResolve
+          ? "Para concluir, a solicitação precisa estar com identidade verificada e em análise."
+          : "Solicitação não encontrada ou já encerrada. Atualize a página.",
+      );
     }
 
     // A decisão só é confirmada se o evento de auditoria também for persistido.

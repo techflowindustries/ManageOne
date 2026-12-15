@@ -2,7 +2,8 @@ import { z } from "zod";
 
 export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email("Informe um e-mail válido."),
-  password: z.string().min(1, "Informe sua senha."),
+  // Limite máximo evita que payloads gigantes cheguem ao scrypt (custo de CPU/memória).
+  password: z.string().min(1, "Informe sua senha.").max(200, "Senha inválida."),
 });
 
 export const registerSchema = z
@@ -45,7 +46,7 @@ export const resetPasswordSchema = z
 
 export const changePasswordSchema = z
   .object({
-    currentPassword: z.string().min(1, "Informe a senha atual."),
+    currentPassword: z.string().min(1, "Informe a senha atual.").max(200, "Senha inválida."),
     password: z.string().min(10, "A nova senha deve ter pelo menos 10 caracteres.").max(200),
     passwordConfirm: z.string(),
   })

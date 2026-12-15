@@ -141,6 +141,7 @@ async function gmailFetch<T>(url: string, accessToken: string): Promise<T> {
 /** Busca apenas metadados e snippets; não baixa anexos nem grava o conteúdo dos e-mails. */
 export async function getPlatformGmailInbox(): Promise<PlatformGmailInbox> {
   const mailbox = await db.gmailMailbox.findFirst({
+    orderBy: { connectedAt: "desc" },
     select: { email: true, encryptedRefreshToken: true, connectedAt: true, scopes: true },
   });
   if (!mailbox) return { status: "disconnected" };
@@ -227,6 +228,7 @@ export async function analyzePlatformGmailMessage(messageId: string): Promise<Gm
   if (!message) throw new Error("Mensagem não encontrada na caixa atual.");
 
   const mailbox = await db.gmailMailbox.findFirst({
+    orderBy: { connectedAt: "desc" },
     select: { encryptedRefreshToken: true, scopes: true },
   });
   if (!mailbox || !mailbox.scopes.includes("https://www.googleapis.com/auth/gmail.readonly")) {

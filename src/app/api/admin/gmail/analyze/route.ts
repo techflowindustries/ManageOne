@@ -1,12 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePlatformAdmin } from "@/lib/auth/session";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { analyzePlatformGmailMessage } from "@/lib/services/gmail-inbox";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  await requirePlatformAdmin();
+  const session = await requirePlatformAdmin();
+
+  // Cada análise baixa a mensagem completa e chama o provedor de IA (custo por
+  // chamada). Limita por administrador para evitar uso repetido/automatizado.
+  const limit = await consumeRateLimit(`gmail-analyze:${session.user.id}`, 20, 600);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Muitas análises em pouco tempo. Aguarde alguns minutos." },
+      { status: 429, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   let body: unknown;
   try { body = await request.json(); } catch {
