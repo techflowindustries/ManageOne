@@ -143,11 +143,22 @@ export const SUBSCRIPTION_GRACE_DAYS =
 /** Segredo das rotinas agendadas (`/api/cron/payments`). Sem ele, a rota fica fechada. */
 export const CRON_SECRET = process.env.CRON_SECRET?.trim() || "";
 
+/**
+ * Dados públicos do responsável/encarregado (LGPD) e canal de contato.
+ * Têm padrão com os dados fornecidos pela responsável; podem ser
+ * sobrescritos por variável de ambiente sem alterar o código.
+ */
+export const LEGAL_DPO_NAME =
+  process.env.LEGAL_DPO_NAME?.trim() || "Maria Madalena Barbosa Cabral de Lima";
+export const LEGAL_CONTACT_EMAIL =
+  process.env.LEGAL_CONTACT_EMAIL?.trim() || "manageone.servicess@gmail.com";
+
 export const LEGAL = {
   companyName: process.env.LEGAL_COMPANY_NAME?.trim() || "",
   cnpj: process.env.LEGAL_CNPJ?.trim() || "",
   address: process.env.LEGAL_ADDRESS?.trim() || "",
-  dpoEmail: process.env.LEGAL_DPO_EMAIL?.trim() || "",
+  dpoName: LEGAL_DPO_NAME,
+  dpoEmail: process.env.LEGAL_DPO_EMAIL?.trim() || LEGAL_CONTACT_EMAIL,
 };
 
 export const AI_CONFIGURED = Boolean(process.env.AI_API_KEY && process.env.AI_BASE_URL && process.env.AI_MODEL);

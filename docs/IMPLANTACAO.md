@@ -34,7 +34,8 @@ Copie `.env.example` e preencha:
 | `DEV_SHOW_RESET_LINK` | mantenha `false` em produção |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | opcionais; sem eles a IA fica “não ativada” |
 | `SUPPORT_EMAIL`, `SUPPORT_WHATSAPP` | exibidos em `/suporte` |
-| `LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`, `LEGAL_DPO_EMAIL` | obrigatórios antes de publicar as páginas legais |
+| `LEGAL_DPO_NAME`, `LEGAL_CONTACT_EMAIL`, `LEGAL_DPO_EMAIL` | opcionais; têm padrão público no código com os dados da responsável (Maria Madalena Barbosa Cabral de Lima / `manageone.servicess@gmail.com`). `LEGAL_DPO_EMAIL` permite informar outro endereço para o DPO |
+| `LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS` | pendentes de preenchimento pelo responsável antes de publicar as páginas legais (razão social, CNPJ/CPF e endereço). Enquanto faltarem, as páginas exibem aviso e marcadores `[PREENCHER]` |
 | `MERCADOPAGO_ENV` | **`test` ou `production`, exatamente**; ausente/inválido = cobrança automática desligada (fail-closed). Nunca inferido do prefixo da credencial |
 | `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` | **secretos, só no servidor**; sem eles nada é cobrado |
 | `MERCADOPAGO_PUBLIC_KEY` | pública; usada pelo MercadoPago.js no navegador para tokenizar o cartão |
@@ -118,7 +119,7 @@ A integração está **completa e desligada por padrão**. Enquanto as flags est
 3. **Webhook** no painel do Mercado Pago: `<APP_URL>/api/webhooks/mercadopago`, tópicos **Order/orders**, **payment/Pagamentos**, **subscription_preapproval** e **subscription_authorized_payment**. Copie a chave secreta do webhook para `MERCADOPAGO_WEBHOOK_SECRET` (sem ela a rota responde 503). Detalhe em `docs/PAGAMENTOS.md` §4.
 4. **CSP**: já implementada em `next.config.ts` (escopo `https://*.mercadopago.com` em `script-src`, `frame-src`, `connect-src`, `img-src`). Nenhuma ação manual; a seção §6.1 de `docs/PAGAMENTOS.md` explica como validar o CardForm.
 5. **Flags, uma de cada vez**, testando em sandbox: `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois `MERCADOPAGO_CARD_RECURRING_ENABLED` (e `MERCADOPAGO_CARD_ONEOFF_ENABLED` só se o cartão avulso for usado). Reverta a flag se o teste falhar; a tela volta a informar indisponibilidade até a flag ser religada.
-6. **Conciliação**: o Hobby da Vercel não permite cron horário — use agendador externo chamando `GET <APP_URL>/api/cron/payments` a cada hora com `Authorization: Bearer <CRON_SECRET>`. Sem o segredo a rota responde 503; a rotina é idempotente e não cobra duas vezes.
+6. **Conciliação**: o `vercel.json` agenda uma chamada diária (`0 6 * * *`) a `GET <APP_URL>/api/cron/payments`. O Hobby da Vercel não permite cron horário; para conciliar de hora em hora, use também um agendador externo com `Authorization: Bearer <CRON_SECRET>`. Sem o segredo a rota responde 503; a rotina é idempotente e não cobra duas vezes.
 
 ### Como saber que está no ar
 
@@ -173,14 +174,14 @@ Sem nenhum dos dois, a tela informa que o envio não está habilitado — não h
 - [ ] Administrador global criado e senha guardada em cofre
 - [ ] SMTP testado **ou** caixa Gmail central conectada em `/admin/email` (recuperação e redefinição)
 - [ ] Mercado Pago configurado (credenciais, webhook, flags) e cobrança Pix/cartão validada em sandbox
-- [ ] `LEGAL_*` preenchido e textos revisados juridicamente
+- [ ] `LEGAL_*` pendentes (razão social, CNPJ/CPF e endereço) preenchidos e textos revisados juridicamente
 - [ ] `SUPPORT_EMAIL`/`SUPPORT_WHATSAPP` reais
 - [ ] IA configurada ou decisão explícita de mantê-la desativada
 - [ ] `APP_URL` conferida em `robots.txt` e `sitemap.xml`
 - [ ] Backup automático e monitoramento ativos
 - [ ] Migrações pendentes (incluindo `20261213190000_mercadopago_fundacao` e as posteriores) aplicadas **antes** do deploy que usa os campos novos
 - [ ] Webhook `<APP_URL>/api/webhooks/mercadopago` cadastrado com os quatro tópicos e a chave secreta copiada
-- [ ] `CRON_SECRET` definido e agendador externo horário chamando `GET /api/cron/payments`
+- [ ] `CRON_SECRET` definido e cron diário do `vercel.json` (ou agendador externo horário) chamando `GET /api/cron/payments`
 - [x] CSP liberando o escopo `*.mercadopago.com` (implementada em `next.config.ts`; validar o CardForm no sandbox)
 - [ ] Flags do Mercado Pago ligadas uma a uma e testadas em sandbox
 - [ ] Teste manual: cadastro → onboarding → assinatura → pagamento Pix/cartão em sandbox → módulos → logout

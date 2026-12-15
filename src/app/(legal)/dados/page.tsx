@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getSession } from "@/lib/auth/session";
 import { LegalLayout, LegalSection } from "@/components/legal/legal-layout";
+import { LEGAL } from "@/lib/config";
 import { DataRequestForm } from "./data-request-form";
 
 export const metadata: Metadata = { title: "Tratamento de dados" };
@@ -10,12 +11,21 @@ export default async function DataPage() {
   const session = await getSession().catch(() => null);
 
   return (
-    <LegalLayout title="Tratamento de dados" updatedAt="14 de dezembro de 2026">
+    <LegalLayout title="Tratamento de dados" updatedAt="15 de dezembro de 2026">
       <p>
         Use este canal para exercer seus direitos previstos na LGPD. Cada solicitação é registrada com um
         protocolo e analisada pela equipe responsável. Prazos legais são respeitados e, quando houver
         obrigação de guarda, a exclusão é substituída por bloqueio justificado.
       </p>
+
+      <LegalSection title="Encarregado de dados (DPO)">
+        <p>
+          {LEGAL.dpoName} —{" "}
+          <a href={`mailto:${LEGAL.dpoEmail}`} className="font-medium text-brand hover:text-brand-strong">
+            {LEGAL.dpoEmail}
+          </a>
+        </p>
+      </LegalSection>
 
       <LegalSection title="Antes de enviar">
         <p>
