@@ -87,6 +87,55 @@ export function shouldCancelImmediately(periodEnd: Date | string | null, now: Da
   return end === null || end <= now.getTime();
 }
 
+/**
+ * Assinatura sem recorrência no provedor (Pix, inclusive o modo legado
+ * `PIX_MANUAL`): não existe preapproval para cancelar, então o cancelamento é
+ * só local e não há cobrança futura a interromper.
+ */
+export function isNonRecurringSubscription(
+  subscription: { providerPreapprovalId: string | null } | null | undefined,
+): boolean {
+  return Boolean(subscription && !subscription.providerPreapprovalId);
+}
+
+export type SubscriptionCancellationSnapshot = {
+  providerPreapprovalId: string | null;
+  status: SubscriptionAccessSnapshot["status"];
+  currentPeriodEnd: Date | string | null;
+  cancelAtPeriodEnd: boolean;
+};
+
+export type NonRecurringCancellationPlan = {
+  /** `true` quando o período já venceu e o status deve ir para CANCELADA. */
+  closeNow: boolean;
+  /** Fim do período pago que continua liberado, ou `null` se encerra agora. */
+  keepAccessUntil: Date | null;
+};
+
+/**
+ * Plano de cancelamento de assinatura sem recorrência.
+ *
+ * - Com preapproval → não se aplica (o cancelamento é o da recorrência).
+ * - Já cancelada (`CANCELADA` ou `cancelAtPeriodEnd`) → `null` (idempotente).
+ * - Período pago ainda vigente → mantém o acesso até `currentPeriodEnd`.
+ * - Período vencido/ausente → encerra imediatamente.
+ */
+export function planNonRecurringCancellation(
+  subscription: SubscriptionCancellationSnapshot | null | undefined,
+  now: Date,
+): NonRecurringCancellationPlan | null {
+  if (!subscription) return null;
+  if (subscription.providerPreapprovalId) return null;
+  if (subscription.status === "CANCELADA" || subscription.cancelAtPeriodEnd) return null;
+
+  const closeNow = shouldCancelImmediately(subscription.currentPeriodEnd, now);
+  const end = toTime(subscription.currentPeriodEnd);
+  return {
+    closeNow,
+    keepAccessUntil: closeNow || end === null ? null : new Date(end),
+  };
+}
+
 /** Próxima cobrança exibida ao cliente: data do provedor, senão fim do período. */
 export function resolveNextChargeAt(
   providerNextChargeAt: Date | string | null | undefined,

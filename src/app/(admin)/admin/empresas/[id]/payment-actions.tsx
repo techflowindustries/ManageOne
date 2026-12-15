@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  adminCancelNonRecurringAction,
   adminCancelRecurringAction,
   adminSyncRecurringAction,
   setSubscriptionStatusAction,
@@ -91,6 +92,44 @@ export function AdminRecurringControls({
           ? `Estado no provedor: ${providerStatus}. `
           : "Nenhum estado do provedor registrado. "}
         Cancelar encerra as cobranças futuras e preserva o acesso até o fim do período pago.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Cancelamento de assinatura sem recorrência (Pix/legado) visto pelo suporte.
+ *
+ * Não chama o provedor: apenas registra o cancelamento, mantém o acesso até o
+ * fim do período pago e preserva o histórico de pagamentos.
+ */
+export function AdminNonRecurringCancellation({
+  companyId,
+  cancelled,
+}: {
+  companyId: string;
+  cancelled: boolean;
+}) {
+  const [state, action, pending] = useActionState(adminCancelNonRecurringAction, {} as AdminState);
+
+  return (
+    <div className="space-y-2">
+      {cancelled ? (
+        <p className="text-[11px] leading-relaxed text-muted">
+          Assinatura cancelada. Nenhuma cobrança nova será gerada e os pagamentos permanecem no histórico.
+        </p>
+      ) : (
+        <form action={action}>
+          <input type="hidden" name="companyId" value={companyId} />
+          <Button type="submit" size="sm" variant="danger" disabled={pending}>
+            {pending ? "Cancelando..." : "Cancelar assinatura"}
+          </Button>
+        </form>
+      )}
+      <Feedback state={state} />
+      <p className="text-[11px] leading-relaxed text-muted">
+        Assinatura sem recorrência (Pix/legado): cancelar não chama o provedor, mantém o acesso até o
+        fim do período pago e não apaga pagamentos.
       </p>
     </div>
   );

@@ -20,6 +20,7 @@ import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
 import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES, PIX_TEST_ORDER_AMOUNT_CENTS } from "@/lib/payments/mercadopago/orders";
 import { canStartPix, canStartRecurring } from "@/lib/payments/billing-rules";
 import {
+  cancelNonRecurringSubscription,
   cancelRecurringSubscription,
   reconcileRecurringSubscription,
   startRecurringSubscription,
@@ -454,6 +455,54 @@ export async function cancelRecurringAction(
   } catch (error) {
     console.error("[billing] falha ao cancelar recorrência", error instanceof Error ? error.message : "erro");
     return { error: describeProviderError(error) };
+  }
+}
+
+/**
+ * Cancela assinatura sem recorrência (Pix, inclusive assinaturas legadas).
+ *
+ * Não há cobrança automática para interromper no provedor: o cancelamento
+ * registra a decisão, preserva o acesso até o fim do período já pago e não
+ * apaga nenhum pagamento. Uma nova cobrança Pix paga depois reabre a
+ * assinatura normalmente.
+ */
+export async function cancelNonRecurringAction(
+  _prev: BillingState,
+  _formData: FormData,
+): Promise<BillingState> {
+  const { session, companyId, isManager } = await currentCompany();
+  if (!isManager) return { error: NOT_MANAGER };
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Não encontramos a assinatura desta empresa." };
+  if (subscription.providerPreapprovalId) {
+    return {
+      error: "Sua assinatura é recorrente no cartão. Use o cancelamento da cobrança automática.",
+    };
+  }
+
+  try {
+    const result = await cancelNonRecurringSubscription({
+      companyId,
+      actorUserId: session.user.id,
+    });
+    if (!result.ok) return { error: result.reason };
+
+    revalidateBilling();
+    if (result.alreadyCancelled) {
+      return { info: "A assinatura já está cancelada. Nenhuma cobrança nova será gerada." };
+    }
+    return {
+      success: result.keepAccessUntil
+        ? `Assinatura cancelada. Nenhuma cobrança nova será gerada e seu acesso continua até ${result.keepAccessUntil.toLocaleDateString(
+            "pt-BR",
+            { timeZone: "America/Sao_Paulo" },
+          )}.`
+        : "Assinatura cancelada. O acesso aos módulos foi encerrado e o histórico de pagamentos foi preservado.",
+    };
+  } catch (error) {
+    console.error("[billing] falha ao cancelar assinatura", error instanceof Error ? error.message : "erro");
+    return { error: "Não foi possível cancelar a assinatura agora. Tente novamente em instantes." };
   }
 }
 

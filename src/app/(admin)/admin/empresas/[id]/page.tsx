@@ -11,7 +11,11 @@ import { formatCurrency, formatDate, formatDateTime, relativeTime } from "@/lib/
 import { roleLabel, subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import { hasActiveAccess } from "@/lib/payments/billing-rules";
 import { SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
-import { AdminRecurringControls, SubscriptionStatusForm } from "./payment-actions";
+import {
+  AdminNonRecurringCancellation,
+  AdminRecurringControls,
+  SubscriptionStatusForm,
+} from "./payment-actions";
 import { PasswordLinkForm } from "./password-link-form";
 
 export const metadata: Metadata = { title: "Empresa" };
@@ -309,6 +313,16 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                     </div>
                   ) : null}
 
+                  {company.subscription.cancelAtPeriodEnd ? (
+                    <p className="rounded-md bg-brand-soft/60 px-2.5 py-2 text-[11px] leading-relaxed text-brand-strong">
+                      Cancelamento solicitado
+                      {company.subscription.cancelledAt
+                        ? ` em ${formatDateTime(company.subscription.cancelledAt)}`
+                        : ""}
+                      . O acesso segue até o fim do período pago.
+                    </p>
+                  ) : null}
+
                   <div className="border-t border-line pt-2.5">
                     <SubscriptionStatusForm companyId={company.id} active={Boolean(subActive)} />
                   </div>
@@ -321,7 +335,17 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                         cancelled={(company.subscription.providerStatus ?? "").toLowerCase() === "cancelled"}
                       />
                     </div>
-                  ) : null}
+                  ) : (
+                    <div className="border-t border-line pt-2.5">
+                      <AdminNonRecurringCancellation
+                        companyId={company.id}
+                        cancelled={
+                          company.subscription.cancelAtPeriodEnd ||
+                          company.subscription.status === "CANCELADA"
+                        }
+                      />
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="text-muted">Nenhuma assinatura registrada para esta empresa.</p>

@@ -136,6 +136,21 @@ describe("activatePayment", () => {
     expect(update.data.currentPeriodEnd.toISOString()).toBe("2027-01-23T12:00:00.000Z");
   });
 
+  it("desfaz o cancelamento agendado quando uma nova cobrança ativa o período", async () => {
+    await activatePayment(activationInput());
+
+    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    expect(update.data).toMatchObject({ cancelledAt: null, cancelAtPeriodEnd: false });
+  });
+
+  it("preserva o cancelamento em cobrança recorrente aprovada antes do cancelamento", async () => {
+    await activatePayment(activationInput({ preserveCancellationAt: true }));
+
+    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    expect(update.data).not.toHaveProperty("cancelledAt");
+    expect(update.data).not.toHaveProperty("cancelAtPeriodEnd");
+  });
+
   it("não retrocede lastPaymentAt ao reprocessar evento antigo", async () => {
     const later = new Date("2026-12-12T12:00:00.000Z");
     mocks.subscriptionFindFirst.mockResolvedValue({

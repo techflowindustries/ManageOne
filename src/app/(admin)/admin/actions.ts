@@ -8,7 +8,11 @@ import { audit } from "@/lib/audit";
 import { destroySession } from "@/lib/auth/manage-session";
 import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { notifyCompany } from "@/lib/services/notifications";
-import { cancelRecurringSubscription, syncPreapproval } from "@/lib/payments/subscriptions";
+import {
+  cancelNonRecurringSubscription,
+  cancelRecurringSubscription,
+  syncPreapproval,
+} from "@/lib/payments/subscriptions";
 import {
   IDENTITY_EVIDENCE_MIN,
   identityVerificationMethodLabel,
@@ -153,6 +157,63 @@ export async function adminCancelRecurringAction(
     );
     return { error: "O provedor não confirmou o cancelamento. Tente novamente em instantes." };
   }
+}
+
+/**
+ * Cancela assinatura sem recorrência (Pix, inclusive assinaturas legadas) em
+ * nome do cliente.
+ *
+ * Não há cobrança futura no provedor para interromper: registra o
+ * cancelamento, preserva o acesso até o fim do período pago e mantém todo o
+ * histórico de pagamentos. Nunca marca CANCELADA com período ainda válido.
+ */
+export async function adminCancelNonRecurringAction(
+  _prev: { error?: string; success?: string },
+  formData: FormData,
+) {
+  const session = await requirePlatformAdmin();
+  const companyId = String(formData.get("companyId") ?? "");
+
+  const subscription = await db.subscription.findUnique({ where: { companyId } });
+  if (!subscription) return { error: "Assinatura não encontrada." };
+  if (subscription.providerPreapprovalId) {
+    return { error: "Esta empresa possui cobrança recorrente; use o cancelamento da recorrência." };
+  }
+
+  const result = await cancelNonRecurringSubscription({
+    companyId,
+    actorUserId: session.user.id,
+    byAdmin: true,
+  });
+  if (!result.ok) return { error: result.reason };
+
+  if (result.alreadyCancelled) {
+    revalidatePath(`/admin/empresas/${companyId}`);
+    return { success: "A assinatura já estava cancelada." };
+  }
+
+  await notifyCompany({
+    companyId,
+    type: "ASSINATURA",
+    title: "Assinatura cancelada",
+    message: result.keepAccessUntil
+      ? `Nenhuma cobrança nova será gerada. Seu acesso continua até ${result.keepAccessUntil.toLocaleDateString(
+          "pt-BR",
+          { timeZone: "America/Sao_Paulo" },
+        )}.`
+      : "Nenhuma cobrança nova será gerada. O período pago terminou e os módulos foram bloqueados.",
+    priority: "MEDIA",
+    link: "/assinatura",
+  });
+
+  revalidatePath("/admin");
+  revalidatePath(`/admin/empresas/${companyId}`);
+  revalidatePath("/assinatura");
+  return {
+    success: result.keepAccessUntil
+      ? "Assinatura cancelada. O acesso segue até o fim do período pago."
+      : "Assinatura cancelada. O acesso foi encerrado.",
+  };
 }
 
 /** Consulta o estado da assinatura recorrente no provedor (sem liberar acesso). */

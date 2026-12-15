@@ -63,6 +63,7 @@ vi.mock("@/lib/payments/activate", () => ({
 
 const {
   applyAuthorizedPayment,
+  cancelNonRecurringSubscription,
   cancelRecurringSubscription,
   reconcileRecurringSubscription,
   startRecurringSubscription,
@@ -327,6 +328,183 @@ describe("cancelRecurringSubscription", () => {
 
     expect(result.ok).toBe(false);
     expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancelNonRecurringSubscription (Pix/legado)", () => {
+  it("cancela a assinatura Pix mantendo o acesso até o fim do período pago", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "PIX_MANUAL",
+        providerPreapprovalId: null,
+        status: "ATIVA",
+        currentPeriodEnd: inDays(15),
+        cancelAtPeriodEnd: false,
+      }),
+    );
+
+    const result = await cancelNonRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      alreadyCancelled: false,
+      status: "ATIVA",
+      cancelAtPeriodEnd: true,
+      keepAccessUntil: inDays(15),
+    });
+    // Não existe preapproval: nada é chamado no provedor.
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledTimes(1);
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
+    expect(update.where).toMatchObject({
+      id: "sub_1",
+      companyId: "company_1",
+      providerPreapprovalId: null,
+      cancelAtPeriodEnd: false,
+      status: { not: "CANCELADA" },
+    });
+    expect(update.data).toMatchObject({
+      cancelAtPeriodEnd: true,
+      nextChargeAt: null,
+      cancelledAt: NOW,
+    });
+    expect(update.data.status).toBeUndefined();
+
+    // Histórico financeiro preservado: nenhuma operação em Payment.
+    expect(mocks.paymentFindUnique).not.toHaveBeenCalled();
+    expect(mocks.paymentCreate).not.toHaveBeenCalled();
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          companyId: "company_1",
+          actorUserId: "user_1",
+          action: "subscription.pix_cancelled",
+          entity: "Subscription",
+          entityId: "sub_1",
+        }),
+      }),
+    );
+  });
+
+  it("encerra na hora quando o período já venceu", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "PIX_MANUAL",
+        providerPreapprovalId: null,
+        status: "VENCIDA",
+        currentPeriodEnd: inDays(-3),
+        cancelAtPeriodEnd: false,
+      }),
+    );
+
+    const result = await cancelNonRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      alreadyCancelled: false,
+      status: "CANCELADA",
+      cancelAtPeriodEnd: false,
+      keepAccessUntil: null,
+    });
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
+    expect(update.data).toMatchObject({
+      status: "CANCELADA",
+      cancelAtPeriodEnd: false,
+      cancelledAt: NOW,
+    });
+  });
+
+  it("é idempotente quando a assinatura já está cancelada", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        providerPreapprovalId: null,
+        status: "ATIVA",
+        currentPeriodEnd: inDays(10),
+        cancelAtPeriodEnd: true,
+        cancelledAt: inDays(-1),
+      }),
+    );
+
+    const result = await cancelNonRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      alreadyCancelled: true,
+      cancelAtPeriodEnd: true,
+      keepAccessUntil: inDays(10),
+    });
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("recusa uma assinatura recorrente no fluxo legado", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+      }),
+    );
+
+    const result = await cancelNonRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      reason: "Esta empresa possui cobrança recorrente; use o cancelamento da recorrência.",
+    });
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+  });
+
+  it("registra auditoria administrativa e não sobrescreve alteração concorrente", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({ providerPreapprovalId: null, currentPeriodEnd: inDays(10) }),
+    );
+
+    await cancelNonRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "admin_1",
+      byAdmin: true,
+    });
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          actorUserId: "admin_1",
+          action: "subscription.pix_cancelled_by_admin",
+        }),
+      }),
+    );
+
+    vi.clearAllMocks();
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({ providerPreapprovalId: null, currentPeriodEnd: inDays(10) }),
+    );
+    mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+
+    const raced = await cancelNonRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+    expect(raced).toEqual({
+      ok: false,
+      reason: "A assinatura foi alterada por outra operação. Atualize a página.",
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });
 

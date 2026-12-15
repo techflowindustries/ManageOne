@@ -5,7 +5,12 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { APP_URL, MERCADOPAGO_WEBHOOK_URL, MP_PREAPPROVAL_NOTIFICATION_URL_ENABLED, PLAN_NAME } from "@/lib/config";
 import { activatePayment, updatePaymentProviderState } from "@/lib/payments/activate";
-import { canStartRecurring, isRecurringActive, shouldCancelImmediately } from "@/lib/payments/billing-rules";
+import {
+  canStartRecurring,
+  isRecurringActive,
+  planNonRecurringCancellation,
+  shouldCancelImmediately,
+} from "@/lib/payments/billing-rules";
 import { decideRecurringActivation, mapPreapprovalStatus } from "@/lib/payments/status";
 import {
   createPreapproval,
@@ -31,6 +36,17 @@ import { getPayment } from "@/lib/payments/mercadopago/payments";
 
 export type RecurringActionResult =
   | { ok: true; preapprovalId: string; status: string; nextChargeAt: Date | null }
+  | { ok: false; reason: string };
+
+export type NonRecurringCancellationResult =
+  | {
+      ok: true;
+      alreadyCancelled: boolean;
+      status: string;
+      cancelAtPeriodEnd: boolean;
+      /** Fim do período pago que continua liberado, ou `null` se encerrou agora. */
+      keepAccessUntil: Date | null;
+    }
   | { ok: false; reason: string };
 
 export type ApplyChargeResult =
@@ -331,6 +347,90 @@ export async function cancelRecurringSubscription(input: {
     preapprovalId: subscription.providerPreapprovalId,
     status: "cancelled",
     nextChargeAt: null,
+  };
+}
+
+/**
+ * Cancela assinatura sem recorrência (Pix, inclusive o modo legado `PIX_MANUAL`).
+ *
+ * Não há preapproval nem cobrança futura no provedor para interromper: o
+ * cancelamento só registra a decisão localmente. Regras:
+ * - mantém o acesso até `currentPeriodEnd` com `cancelAtPeriodEnd: true`;
+ * - encerra na hora (status `CANCELADA`) apenas se o período já venceu;
+ * - nunca toca em `Payment`: o histórico financeiro é preservado;
+ * - é idempotente e usa `updateMany` condicionado para não sobrescrever uma
+ *   alteração concorrente (ex.: pagamento que renovou o período).
+ */
+export async function cancelNonRecurringSubscription(input: {
+  companyId: string;
+  actorUserId: string | null;
+  byAdmin?: boolean;
+}): Promise<NonRecurringCancellationResult> {
+  const subscription = await db.subscription.findUnique({ where: { companyId: input.companyId } });
+  if (!subscription) return { ok: false, reason: "Assinatura não encontrada para esta empresa." };
+  if (subscription.providerPreapprovalId) {
+    return {
+      ok: false,
+      reason: "Esta empresa possui cobrança recorrente; use o cancelamento da recorrência.",
+    };
+  }
+
+  const now = new Date();
+  const plan = planNonRecurringCancellation(subscription, now);
+
+  if (!plan) {
+    const end = subscription.currentPeriodEnd;
+    const keepAccessUntil =
+      subscription.status !== "CANCELADA" && end && end.getTime() > now.getTime() ? end : null;
+    return {
+      ok: true,
+      alreadyCancelled: true,
+      status: subscription.status,
+      cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+      keepAccessUntil,
+    };
+  }
+
+  const updated = await db.subscription.updateMany({
+    where: {
+      id: subscription.id,
+      companyId: input.companyId,
+      providerPreapprovalId: null,
+      cancelAtPeriodEnd: false,
+      status: { not: "CANCELADA" },
+    },
+    data: {
+      cancelAtPeriodEnd: !plan.closeNow,
+      cancelledAt: subscription.cancelledAt ?? now,
+      nextChargeAt: null,
+      ...(plan.closeNow ? { status: "CANCELADA" as const } : {}),
+    },
+  });
+  if (updated.count !== 1) {
+    return { ok: false, reason: "A assinatura foi alterada por outra operação. Atualize a página." };
+  }
+
+  await audit({
+    companyId: input.companyId,
+    actorUserId: input.actorUserId,
+    action: input.byAdmin
+      ? "subscription.pix_cancelled_by_admin"
+      : "subscription.pix_cancelled",
+    entity: "Subscription",
+    entityId: subscription.id,
+    metadata: {
+      billingMode: subscription.billingMode,
+      keepAccessUntil: plan.keepAccessUntil?.toISOString() ?? null,
+      closedImmediately: plan.closeNow,
+    },
+  });
+
+  return {
+    ok: true,
+    alreadyCancelled: false,
+    status: plan.closeNow ? "CANCELADA" : subscription.status,
+    cancelAtPeriodEnd: !plan.closeNow,
+    keepAccessUntil: plan.keepAccessUntil,
   };
 }
 

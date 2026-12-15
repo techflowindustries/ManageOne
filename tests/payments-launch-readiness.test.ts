@@ -29,6 +29,7 @@ describe("lançamento financeiro: somente Mercado Pago", () => {
     expect(exported.sort()).toEqual(
       [
         "approvePreviewSubscriptionRenewalAction",
+        "cancelNonRecurringAction",
         "cancelRecurringAction",
         "createPixOrderAction",
         "failPreviewSubscriptionRenewalAction",
