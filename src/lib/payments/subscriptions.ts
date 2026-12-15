@@ -305,7 +305,7 @@ export async function cancelRecurringSubscription(input: {
       // Registrar o instante da solicitação mesmo quando o acesso continua
       // até o fim do período. Isso permite distinguir cobranças já aprovadas
       // de novas cobranças após o cancelamento.
-      cancelledAt: now,
+      cancelledAt: subscription.cancelledAt ?? now,
       ...(closeNow ? { status: "CANCELADA" as const } : {}),
     },
   });
