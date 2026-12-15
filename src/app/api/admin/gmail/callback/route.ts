@@ -7,6 +7,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const STATE_COOKIE = "manageone_gmail_oauth_state";
+const VERIFIER_COOKIE = "manageone_gmail_oauth_verifier";
 const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"];
 
 type TokenResponse = {
@@ -25,10 +26,12 @@ export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("code");
   const oauthError = request.nextUrl.searchParams.get("error");
   const expectedState = request.cookies.get(STATE_COOKIE)?.value;
+  const verifier = request.cookies.get(VERIFIER_COOKIE)?.value;
 
   const response = (path: string, status = 303) => {
     const result = NextResponse.redirect(new URL(path, request.url), status);
     result.cookies.delete(STATE_COOKIE);
+    result.cookies.delete(VERIFIER_COOKIE);
     return result;
   };
 
@@ -39,7 +42,7 @@ export async function GET(request: NextRequest) {
     return response("/admin/email?gmail=oauth_invalid_state");
   }
   if (oauthError) return response("/admin/email?gmail=oauth_cancelled");
-  if (!code) return response("/admin/email?gmail=oauth_invalid_state");
+  if (!code || !verifier || verifier.length > 256) return response("/admin/email?gmail=oauth_invalid_state");
 
   const clientId = process.env.GMAIL_CLIENT_ID?.trim();
   const clientSecret = process.env.GMAIL_CLIENT_SECRET?.trim();
@@ -58,6 +61,7 @@ export async function GET(request: NextRequest) {
         client_secret: clientSecret,
         redirect_uri: redirectUri,
         grant_type: "authorization_code",
+        code_verifier: verifier,
       }),
       cache: "no-store",
     });
@@ -82,7 +86,8 @@ export async function GET(request: NextRequest) {
     const grantedScopes = (tokens.scope ?? "").split(" ").filter(Boolean);
     if (!GMAIL_SCOPES.every((scope) => grantedScopes.includes(scope))) return response("/admin/email?gmail=scope_missing");
 
-    const encryptedRefreshToken = encryptGmailToken(tokens.refresh_token);
+    // O e-mail da caixa entra como AAD: o token cifrado só abre naquela linha.
+    const encryptedRefreshToken = encryptGmailToken(tokens.refresh_token, email);
     // A plataforma tem UMA caixa central. Conectar outra conta substitui a
     // anterior (em vez de deixar a caixa antiga ativa para leitura e para o
     // envio de links de redefinição de senha).

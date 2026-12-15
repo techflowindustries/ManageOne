@@ -5,6 +5,7 @@ import { requirePlatformAdmin } from "@/lib/auth/session";
 import { getPlatformGmailInbox } from "@/lib/services/gmail-inbox";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { GmailInboxList } from "@/components/admin/gmail-inbox-list";
+import { disconnectGmailAction } from "./actions";
 
 export const metadata: Metadata = { title: "E-mail da plataforma" };
 export const dynamic = "force-dynamic";
@@ -16,6 +17,10 @@ function formatDate(date: Date | null): string {
 
 const gmailNotices: Record<string, { tone: "success" | "error"; text: string }> = {
   connected: { tone: "success", text: "Caixa Gmail conectada à plataforma." },
+  disconnected: {
+    tone: "success",
+    text: "Caixa Gmail desconectada. O token salvo foi removido e a revogação no Google foi solicitada; a recuperação de senha volta a depender do SMTP.",
+  },
   oauth_cancelled: { tone: "error", text: "A autorização no Google foi cancelada." },
   oauth_invalid_state: { tone: "error", text: "A sessão de autorização expirou ou é inválida. Tente conectar novamente." },
   oauth_not_configured: { tone: "error", text: "O OAuth do Gmail não está configurado neste ambiente." },
@@ -65,11 +70,24 @@ export default async function AdminEmailPage({ searchParams }: { searchParams: S
           ) : (
             <>
               <p className="text-sm text-ink">Conectada: <strong>{inbox.email}</strong></p>
-              <p className="text-xs text-muted">Permissão: leitura de mensagens (gmail.readonly). Conectada em: {formatDate(inbox.connectedAt)}.</p>
+              <p className="text-xs text-muted">
+                Permissões: leitura de mensagens da Caixa de entrada (gmail.readonly) e envio de e-mails transacionais de redefinição de senha (gmail.send). Conectada em: {formatDate(inbox.connectedAt)}.
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">Conta vinculada</span>
                 <Link href="/api/admin/gmail/connect" className="text-sm font-medium text-brand underline underline-offset-2">Reconectar Gmail</Link>
+                <form action={disconnectGmailAction}>
+                  <button
+                    type="submit"
+                    className="rounded-md border border-line bg-white px-2.5 py-1 text-sm font-medium text-ink hover:bg-slate-50"
+                  >
+                    Desconectar Gmail
+                  </button>
+                </form>
               </div>
+              <p className="text-xs text-muted">
+                Desconectar revoga o acesso no Google (quando possível) e apaga o token cifrado deste ambiente. Enquanto não houver nova conexão, os links de redefinição de senha dependem do SMTP.
+              </p>
               {inbox.status === "reconnect" ? (
                 <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">A autorização precisa ser renovada. Clique em “Reconectar Gmail”.</p>
               ) : null}

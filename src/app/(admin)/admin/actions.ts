@@ -11,6 +11,12 @@ import { notifyCompany } from "@/lib/services/notifications";
 import { activatePayment } from "@/lib/payments/activate";
 import { cancelRecurringSubscription, syncPreapproval } from "@/lib/payments/subscriptions";
 import { PLAN_PRICE_CENTS } from "@/lib/config";
+import {
+  IDENTITY_EVIDENCE_MIN,
+  identityVerificationMethodLabel,
+  isIdentityVerificationMethod,
+  normalizeIdentityEvidence,
+} from "@/lib/privacy-identity";
 
 /** Validade do link manual enviado pelo suporte (WhatsApp, telefone, etc.). */
 const MANUAL_RESET_TTL_HOURS = 24;
@@ -361,12 +367,77 @@ export async function generatePasswordResetLinkAction(
 }
 
 
+/** Atualiza o andamento de um chamado de suporte vindo de /suporte. */
+export async function updateSupportTicketAction(formData: FormData): Promise<void> {
+  const session = await requirePlatformAdmin();
+  const ticketId = String(formData.get("ticketId") ?? "").trim();
+  const status = String(formData.get("status") ?? "").trim();
+  const resolution = String(formData.get("resolution") ?? "").trim().slice(0, 2000);
+
+  if (!ticketId || !["EM_ANDAMENTO", "RESOLVIDO"].includes(status)) {
+    throw new Error("Atualização de chamado inválida.");
+  }
+  if (status === "RESOLVIDO" && resolution.length < 10) {
+    throw new Error("Registre a resolução do chamado (mínimo 10 caracteres).");
+  }
+
+  const ticket = await db.supportTicket.findUnique({
+    where: { id: ticketId },
+    select: { id: true, companyId: true, subject: true },
+  });
+  if (!ticket) throw new Error("Chamado não encontrado.");
+
+  const updated = await db.supportTicket.updateMany({
+    where: {
+      id: ticketId,
+      status: status === "EM_ANDAMENTO" ? "ABERTO" : { in: ["ABERTO", "EM_ANDAMENTO"] },
+    },
+    data: status === "RESOLVIDO" ? { status: "RESOLVIDO", resolution } : { status: "EM_ANDAMENTO" },
+  });
+  if (updated.count !== 1) {
+    throw new Error("Chamado não encontrado ou já encerrado. Atualize a página.");
+  }
+
+  await audit({
+    actorUserId: session.user.id,
+    action: "support.ticket_updated",
+    entity: "SupportTicket",
+    entityId: ticketId,
+    metadata: { status },
+  });
+
+  if (status === "RESOLVIDO") {
+    // Aviso interno para a empresa; falha aqui não desfaz a resolução já gravada.
+    try {
+      await notifyCompany({
+        companyId: ticket.companyId,
+        type: "SISTEMA",
+        title: "Chamado de suporte resolvido",
+        message: `Seu chamado "${ticket.subject}" foi respondido/encerrado pelo suporte.`,
+        priority: "MEDIA",
+        link: "/suporte",
+      });
+    } catch (error) {
+      console.error("[admin/suporte] falha ao notificar empresa", error instanceof Error ? error.message : "erro");
+    }
+  }
+
+  revalidatePath("/admin/suporte");
+}
+
 /** Confirmação manual de identidade do titular da solicitação LGPD. */
 export async function verifyDataRequestIdentityAction(formData: FormData): Promise<void> {
   const session = await requirePlatformAdmin();
   const requestId = String(formData.get("requestId") ?? "").trim();
   const confirmation = formData.get("identityConfirmed") === "on";
+  const method = String(formData.get("identityMethod") ?? "").trim();
+  const evidence = normalizeIdentityEvidence(formData.get("identityEvidence"));
   if (!requestId || !confirmation) throw new Error("Confirme a verificação de identidade antes de continuar.");
+  if (!isIdentityVerificationMethod(method)) throw new Error("Selecione o método usado para verificar a identidade.");
+  if (evidence.length < IDENTITY_EVIDENCE_MIN) {
+    throw new Error("Descreva a evidência resumida da verificação (mínimo 10 caracteres), sem anexar documentos completos.");
+  }
+  const methodLabel = identityVerificationMethodLabel(method);
 
   await db.$transaction(async (tx) => {
     const result = await tx.dataRequest.updateMany({
@@ -382,13 +453,15 @@ export async function verifyDataRequestIdentityAction(formData: FormData): Promi
       throw new Error("Solicitação não encontrada ou já alterada. Atualize a página.");
     }
 
-    // A mudança de estado e o evento são atômicos: falha de auditoria reverte a decisão.
+    // A mudança de estado e o evento são atômicos: falha de auditoria reverte a
+    // decisão. Método e evidência resumida ficam no metadata, sem nova coluna.
     await tx.auditLog.create({
       data: {
         actorUserId: session.user.id,
         action: "privacy_request.identity_verified",
         entity: "DataRequest",
         entityId: requestId,
+        metadata: { method, methodLabel, evidence },
       },
     });
   });

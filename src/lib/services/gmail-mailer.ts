@@ -60,7 +60,7 @@ export async function sendPlatformGmailPasswordResetEmail({ to, name, link }: { 
     throw new Error("A caixa Gmail ainda não autorizou o envio de mensagens. Reconecte-a para conceder a permissão de envio.");
   }
 
-  const accessToken = await getAccessToken(decryptGmailToken(mailbox.encryptedRefreshToken));
+  const accessToken = await getAccessToken(decryptGmailToken(mailbox.encryptedRefreshToken, mailbox.email));
   const safeName = escapeHtml(name);
   const safeLink = escapeHtml(link);
   const subject = `Redefinição de senha · ${APP_NAME}`;

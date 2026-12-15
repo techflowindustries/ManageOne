@@ -28,7 +28,9 @@ Copie `.env.example` e preencha:
 | `DATABASE_URL` | obrigatória, com SSL se aplicável |
 | `APP_URL` | URL pública com HTTPS, sem barra final |
 | `NODE_ENV` | `production` |
-| `SMTP_HOST/PORT/USER/PASS/FROM` | necessários para recuperação de senha por e-mail |
+| `SMTP_HOST/PORT/USER/PASS/FROM` | fallback de recuperação de senha por e-mail |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REDIRECT_URI`, `GMAIL_TOKEN_ENCRYPTION_KEY` | caixa Gmail central da plataforma (OAuth com `state` + PKCE; token cifrado em AES-256-GCM com AAD do e-mail da caixa), conectada em `/admin/email`. Tem prioridade sobre o SMTP no link de redefinição |
+| `TRUST_PROXY` | `1` somente em instalação própria atrás de proxy reverso confiável (ver seção 3). Na Vercel não é necessário |
 | `DEV_SHOW_RESET_LINK` | mantenha `false` em produção |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | opcionais; sem eles a IA fica “não ativada” |
 | `SUPPORT_EMAIL`, `SUPPORT_WHATSAPP` | exibidos em `/suporte` |
@@ -52,6 +54,8 @@ npm start            # escuta em 127.0.0.1:3000 por padrão
 ```
 
 Coloque um proxy reverso (Nginx, Caddy ou similar) com HTTPS na frente. Como o cookie de sessão usa `secure` quando `NODE_ENV=production`, acessar por HTTP impediria o login — o HTTPS é obrigatório.
+
+Com o proxy confiável à frente, defina `TRUST_PROXY=1` para que o rate limit por IP use `x-real-ip`/`x-forwarded-for` definidos por ele. Sem isso (e fora da Vercel), todos os clientes caem no bucket compartilhado `"local"`. Nunca ligue `TRUST_PROXY` com o servidor exposto diretamente à internet, pois os cabeçalhos passariam a ser controlados pelo cliente.
 
 Exemplo de unidade systemd (ajuste caminhos e usuário):
 
@@ -94,7 +98,7 @@ Se o usuário já existir, o script pede a senha atual dele antes de promover. A
    npx vercel env add MERCADOPAGO_WEBHOOK_SECRET production
    ```
 
-4. Publique. `GET /api/health` passa a mostrar `PIX_AUTOMATICO: true`; `GET /api/pix/webhook` responde `enabled: true`.
+4. Publique. O `/api/health` é público e mínimo (`{"status":"ok"}` ou `{"status":"degraded"}`) e não expõe flags nem variáveis; confirme o comportamento pelo webhook e pela tela `/assinatura`.
 5. Teste em `/assinatura`: gere a cobrança, pague um valor real pequeno ou use o ambiente de teste do provedor e confira a ativação automática.
 
 O webhook só libera acesso quando a assinatura `x-signature` confere, o pagamento está `approved`, a cobrança existe e o valor é exatamente o da assinatura. Replay não soma período.
@@ -109,7 +113,7 @@ No modo manual, o QR estático aparece tanto para assinatura pendente quanto par
 
 ## 5.1. Mercado Pago — Pix (Orders API) e cartão recorrente
 
-A integração está **completa e desligada**. Enquanto as flags estiverem `false` e a migração não for aplicada, o Pix manual continua sendo o único caminho ativo e nenhuma cobrança real é criada. O guia detalhado (fluxos, webhooks, conciliação, CSP, sandbox) está em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+A integração está **completa e desligada por padrão**. Enquanto as flags estiverem `false` — e enquanto a migração não estiver aplicada no ambiente —, o Pix manual continua como contingência e nenhuma cobrança real é criada. O guia detalhado (fluxos, webhooks, conciliação, CSP, sandbox) está em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
 
 ### Ordem segura de ativação
 
@@ -132,9 +136,10 @@ A integração está **completa e desligada**. Enquanto as flags estiverem `fals
 
 ### Como saber que está no ar
 
-- `GET /api/health` mostra `MERCADOPAGO_ENV`, `SANDBOX`, `MERCADOPAGO_READY`, `CARTAO_READY`, `MERCADOPAGO_ISSUE`, `PIX_ORDERS`, `CARTAO`, `CRON` e `GRACE_DAYS`.
-- `GET /api/webhooks/mercadopago` responde `enabled: true`, `environment`, `sandbox` e os tópicos ligados.
-- `POST` sem `x-signature` válida deve responder 401 — teste com `curl` antes de liberar para clientes.
+- `GET /api/health` é público e mínimo: `200 {"status":"ok"}` ou `503 {"status":"degraded"}`, sem expor flags, ambiente ou credenciais.
+- `GET /api/webhooks/mercadopago` → `{"ok":true}`. `POST` sem `MERCADOPAGO_WEBHOOK_SECRET` → `503`; com `x-signature` inválida → `401`; com assinatura válida e todas as flags desligadas → `200 {"ok":true,"ignored":"integracao_desativada"}`.
+- Na tela `/assinatura`, as abas de Pix/cartão aparecem conforme as flags efetivas e o aviso “Ambiente de teste (sandbox)” aparece quando `MERCADOPAGO_ENV=test` e o checkout está ligado.
+- Confira escopos e presença das variáveis com `npx vercel env ls` (nunca copie valores para relatórios).
 
 ### Verificação local
 
@@ -156,7 +161,12 @@ Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais reai
 
 ## 6. E-mail
 
-Configure SMTP para que “esqueci minha senha” funcione. Sem SMTP, a tela informa que o envio não está habilitado (não há simulação). Recomenda-se um provedor transacional com SPF/DKIM configurados no domínio.
+“Esqueci minha senha” funciona por um de dois caminhos (o primeiro disponível vence):
+
+1. **Caixa Gmail central da plataforma:** um administrador global conecta a conta em `/admin/email` (OAuth oficial com `state` + PKCE S256, escopos `gmail.readonly` e `gmail.send`). O refresh token é cifrado com AES-256-GCM usando o e-mail da caixa como AAD; a caixa é usada para ler a Caixa de entrada (metadados e trechos) e para enviar o link de redefinição de senha. Em `/admin/email` é possível reconectar ou desconectar (a desconexão tenta revogar o token no Google e apaga o registro local).
+2. **SMTP:** `SMTP_*`, usado como fallback e para o aviso de novo chamado de suporte (`SUPPORT_EMAIL`).
+
+Sem nenhum dos dois, a tela informa que o envio não está habilitado — não há simulação. Recomenda-se um provedor transacional com SPF/DKIM configurados no domínio.
 
 ## 6.1. SEO e indexação
 
@@ -173,16 +183,16 @@ Configure SMTP para que “esqueci minha senha” funcione. Sem SMTP, a tela inf
 ## 8. Checklist antes de abrir ao público
 
 - [ ] Domínio com HTTPS e `APP_URL` correta
-- [ ] `prisma migrate deploy` aplicado
+- [ ] `npx prisma migrate status` sem pendências e `prisma migrate deploy` aplicado
 - [ ] Administrador global criado e senha guardada em cofre
-- [ ] SMTP testado (recuperação e redefinição)
+- [ ] SMTP testado **ou** caixa Gmail central conectada em `/admin/email` (recuperação e redefinição)
 - [ ] QR Code Pix original publicado e código conferido
 - [ ] `LEGAL_*` preenchido e textos revisados juridicamente
 - [ ] `SUPPORT_EMAIL`/`SUPPORT_WHATSAPP` reais
 - [ ] IA configurada ou decisão explícita de mantê-la desativada
 - [ ] `APP_URL` conferida em `robots.txt` e `sitemap.xml`
 - [ ] Backup automático e monitoramento ativos
-- [ ] Migração `20261213190000_mercadopago_fundacao` aplicada **antes** do deploy que usa os campos novos
+- [ ] Migrações pendentes (incluindo `20261213190000_mercadopago_fundacao` e as posteriores) aplicadas **antes** do deploy que usa os campos novos
 - [ ] Webhook `<APP_URL>/api/webhooks/mercadopago` cadastrado com os quatro tópicos e a chave secreta copiada
 - [ ] `CRON_SECRET` definido e agendador externo horário chamando `GET /api/cron/payments`
 - [x] CSP liberando o escopo `*.mercadopago.com` (implementada em `next.config.ts`; validar o CardForm no sandbox)

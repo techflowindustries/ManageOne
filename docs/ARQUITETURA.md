@@ -138,7 +138,7 @@ ATIVA
 
 ## Pagamentos — Mercado Pago
 
-A integração está **implementada e desligada**: as flags `MERCADOPAGO_*_ENABLED` não existem no ambiente (ausente = `false`), a migração `20261213190000_mercadopago_fundacao` está criada e não aplicada, e o Pix manual segue como caminho ativo. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+A integração está **implementada e desligada por padrão**: as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. O Pix manual segue como contingência ativa. A aplicação das migrações depende do ambiente — confira `npx prisma migrate status` antes de qualquer deploy que use os campos novos. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
 
 | Arquivo | Papel |
 | --- | --- |
@@ -188,6 +188,6 @@ Regras que valem para os dois produtos:
 ## Decisões e limites conhecidos
 
 - PostgreSQL local via `embedded-postgres` para não exigir Docker nem serviço pago; em produção, usar um PostgreSQL gerenciado.
-- E-mail é opcional: sem SMTP não há simulação de envio.
+- E-mail é opcional: sem SMTP **e sem caixa Gmail central conectada** (OAuth em `/admin/email`) não há simulação de envio.
 - Dados legais e canais de suporte vêm de variáveis de ambiente; enquanto vazios, as páginas exibem avisos explícitos.
 - O QR Code Pix original precisa ser fornecido pelo proprietário.

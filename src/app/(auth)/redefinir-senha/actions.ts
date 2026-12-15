@@ -6,7 +6,6 @@ import { hashToken } from "@/lib/auth/tokens";
 import { resetPasswordSchema } from "@/lib/validation/auth";
 import { getClientIp } from "@/lib/auth/session";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
-import { audit } from "@/lib/audit";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/action-state";
 
@@ -59,20 +58,25 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     // Revogar as sessões na MESMA transação: se a exclusão falhar, a senha não
     // muda e o link continua consumível; nunca fica senha nova com sessão antiga.
     await tx.session.deleteMany({ where: { userId: record.userId } });
+    // Consumo do link e auditoria também são atômicos: o evento não pode se
+    // perder se o processo cair depois do commit (ou gravar em duplicidade num
+    // retry, já que só chega aqui quem consumiu o token de fato).
+    await tx.auditLog.create({
+      data: {
+        actorUserId: record.userId,
+        action: "auth.password_reset_completed",
+        entity: "User",
+        entityId: record.userId,
+        metadata: { sessionsRevoked: true, credential: "password_reset_link" },
+        ip,
+      },
+    });
     return true;
   });
 
   if (!completed) {
     return { error: "Este link já foi utilizado ou expirou. Solicite uma nova redefinição." };
   }
-
-  await audit({
-    actorUserId: record.userId,
-    action: "auth.password_reset_completed",
-    entity: "User",
-    entityId: record.userId,
-    ip,
-  });
 
   redirect("/login?redefinida=1");
 }
