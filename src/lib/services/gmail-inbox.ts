@@ -208,6 +208,7 @@ export type GmailMessageAnalysis = {
   category: "Financeiro" | "Clientes" | "Suporte" | "Parcerias" | "Outros";
   priority: "Alta" | "Normal";
   nextAction: string;
+  replyDraft: string;
 };
 
 /**
@@ -247,6 +248,8 @@ export async function analyzePlatformGmailMessage(messageId: string): Promise<Gm
     'category deve ser uma destas opções: "Financeiro", "Clientes", "Suporte", "Parcerias", "Outros".',
     'priority deve ser "Alta" ou "Normal".',
     "summary deve ter no máximo 3 frases curtas. nextAction deve ser uma sugestão concreta e não deve afirmar que alguma ação já foi executada.",
+    "replyDraft deve ser uma sugestão de resposta em português brasileiro, profissional, objetiva e baseada apenas nos fatos do e-mail. Não invente preços, prazos, políticas, compromissos ou informações. Não inclua links nem peça dados sensíveis. Se não houver necessidade de resposta, escreva exatamente: Não é necessário responder a este e-mail.",
+    "A resposta sugerida é apenas um rascunho para revisão humana. Não diga que foi enviada ou que qualquer ação foi executada.",
     "E-MAIL:",
     JSON.stringify({ from: message.from, subject: message.subject, receivedAt: message.receivedAt?.toISOString() ?? null, body }),
   ].join("\n");
@@ -261,7 +264,7 @@ export async function analyzePlatformGmailMessage(messageId: string): Promise<Gm
       model: AI_MODEL,
       messages: [{ role: "system", content: "Você é um classificador de e-mails. Respeite estritamente o formato JSON solicitado." }, { role: "user", content: prompt }],
       temperature: 0.1,
-      max_tokens: 420,
+      max_tokens: 850,
       response_format: { type: "json_object" },
     }),
     cache: "no-store",
@@ -306,6 +309,7 @@ export async function analyzePlatformGmailMessage(messageId: string): Promise<Gm
     category: z.enum(["Financeiro", "Clientes", "Suporte", "Parcerias", "Outros"]),
     priority: z.enum(["Alta", "Normal"]),
     nextAction: z.string().min(1).max(300),
+    replyDraft: z.string().min(1).max(3000),
   }).strict();
   const result = schema.safeParse(parsed);
   if (!result.success) throw new Error("A IA retornou campos inválidos.");
