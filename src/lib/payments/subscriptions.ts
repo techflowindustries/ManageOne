@@ -236,6 +236,7 @@ export async function startRecurringSubscription(input: {
       cardLast4: input.cardLast4?.replace(/\D/g, "").slice(-4) || subscription.cardLast4,
       nextChargeAt,
       cancelAtPeriodEnd: false,
+      cancelledAt: null,
     },
   });
 
