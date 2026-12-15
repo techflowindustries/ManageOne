@@ -7,7 +7,7 @@ import { requireModule } from "@/lib/auth/guards";
 import { isManager } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
 import { productSchema, stockMovementSchema } from "@/lib/validation/operations";
-import { parseCents } from "@/lib/format";
+import { parseMoneyCents } from "@/lib/format";
 import { toFieldErrors } from "@/lib/validation/form";
 import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
 import type { ActionState } from "@/lib/action-state";
@@ -41,8 +41,10 @@ export async function createProductAction(_prev: ActionState, formData: FormData
     if (!category) return { fieldErrors: { categoryId: "Categoria não encontrada." } };
   }
 
-  const costCents = parseCents(data.cost) ?? 0;
-  const priceCents = parseCents(data.price) ?? 0;
+  const costCents = parseMoneyCents(data.cost);
+  if (costCents === null) return { fieldErrors: { cost: "Custo inválido." } };
+  const priceCents = parseMoneyCents(data.price);
+  if (priceCents === null) return { fieldErrors: { price: "Preço inválido." } };
 
   const initialQuantity = Number(formData.get("quantity") ?? 0);
   if (!Number.isInteger(initialQuantity) || initialQuantity < 0) {
@@ -128,20 +130,26 @@ export async function updateProductAction(_prev: ActionState, formData: FormData
     if (!category) return { fieldErrors: { categoryId: "Categoria não encontrada." } };
   }
 
+  const costCents = parseMoneyCents(data.cost);
+  if (costCents === null) return { fieldErrors: { cost: "Custo inválido." } };
+  const priceCents = parseMoneyCents(data.price);
+  if (priceCents === null) return { fieldErrors: { price: "Preço inválido." } };
+
   try {
-    await db.product.update({
-      where: { id },
+    const updated = await db.product.updateMany({
+      where: { id, companyId },
       data: {
         name: data.name,
         code: data.code || null,
         description: data.description || null,
         categoryId: data.categoryId ?? null,
         minStock: data.minStock,
-        costCents: parseCents(data.cost) ?? 0,
-        priceCents: parseCents(data.price) ?? 0,
+        costCents,
+        priceCents,
         supplier: data.supplier || null,
       },
     });
+    if (updated.count !== 1) return { error: "Produto não encontrado nesta empresa." };
   } catch {
     return { error: "Não foi possível salvar. Verifique se o código já pertence a outro produto." };
   }
@@ -252,25 +260,32 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
   const crossedLowStock =
     previousQuantity > product.minStock && newQuantity <= product.minStock && product.minStock > 0;
   if (crossedLowStock) {
-    await notifyCompany({
-      companyId,
-      type: "ESTOQUE",
-      title: "Estoque mínimo atingido",
-      message: `${product.name} está com ${newQuantity} unidade(s); mínimo definido: ${product.minStock}.`,
-      link: `/estoque/${product.id}`,
-      priority: "ALTA",
-    });
-    await upsertReminder({
-      companyId,
-      sourceKey: `stock-low:${product.id}`,
-      type: "ESTOQUE",
-      title: `Repor estoque: ${product.name}`,
-      description: `Saldo ${newQuantity}, mínimo ${product.minStock}. Providencie a compra com ${product.supplier ?? "o fornecedor"}.`,
-      priority: "ALTA",
-      relatedType: "Product",
-      relatedId: product.id,
-      createdById: session.user.id,
-    });
+    // Efeito colateral após o commit (a movimentação já foi gravada): uma falha
+    // aqui não pode virar erro para o usuário e fazê-lo repetir a saída,
+    // duplicando o movimento de estoque.
+    try {
+      await notifyCompany({
+        companyId,
+        type: "ESTOQUE",
+        title: "Estoque mínimo atingido",
+        message: `${product.name} está com ${newQuantity} unidade(s); mínimo definido: ${product.minStock}.`,
+        link: `/estoque/${product.id}`,
+        priority: "ALTA",
+      });
+      await upsertReminder({
+        companyId,
+        sourceKey: `stock-low:${product.id}`,
+        type: "ESTOQUE",
+        title: `Repor estoque: ${product.name}`,
+        description: `Saldo ${newQuantity}, mínimo ${product.minStock}. Providencie a compra com ${product.supplier ?? "o fornecedor"}.`,
+        priority: "ALTA",
+        relatedType: "Product",
+        relatedId: product.id,
+        createdById: session.user.id,
+      });
+    } catch (error) {
+      console.error("[estoque] falha ao gerar alerta de estoque mínimo", error instanceof Error ? error.message : "erro");
+    }
   }
 
   await audit({
@@ -299,14 +314,21 @@ export async function toggleProductAction(formData: FormData): Promise<void> {
   const product = await db.product.findFirst({ where: { id, companyId }, select: { id: true, active: true } });
   if (!product) return;
 
-  await db.product.update({ where: { id }, data: { active: !product.active } });
+  const nextActive = !product.active;
+  // Compare-and-set para não registrar auditoria de um estado que outra
+  // requisição concorrente já mudou.
+  const updated = await db.product.updateMany({
+    where: { id, companyId, active: product.active },
+    data: { active: nextActive },
+  });
+  if (updated.count !== 1) return;
   await audit({
     companyId,
     actorUserId: session.user.id,
     action: "product.toggled",
     entity: "Product",
     entityId: id,
-    metadata: { active: !product.active },
+    metadata: { active: nextActive },
   });
 
   revalidatePath("/estoque");

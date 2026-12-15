@@ -26,6 +26,17 @@ export function parseCents(value: string | null | undefined): number | null {
   return Math.round(parsed * 100);
 }
 
+/**
+ * Converte um valor monetário opcional em centavos recusando negativos.
+ * Campo vazio vale 0; texto que não é número válido retorna null.
+ */
+export function parseMoneyCents(value: string | null | undefined): number | null {
+  if (!value || value.trim() === "") return 0;
+  const cents = parseCents(value);
+  if (cents === null || cents < 0) return null;
+  return cents;
+}
+
 export function parseQuantity(value: string | null | undefined): number | null {
   if (!value) return null;
   const clean = value.replace(/[^\d,.-]/g, "").trim();

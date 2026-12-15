@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { hashPassword, validatePasswordStrength } from "@/lib/auth/password";
 import { memberSchema } from "@/lib/validation/operations";
 import { toFieldErrors } from "@/lib/validation/form";
+import { isUniqueConstraintError } from "@/lib/prisma-errors";
 import type { ActionState } from "@/lib/action-state";
 import type { ModuleKey } from "@prisma/client";
 
@@ -48,14 +49,24 @@ export async function createMemberAction(_prev: ActionState, formData: FormData)
 
   const passwordHash = await hashPassword(data.password);
 
-  const membership = await db.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: { name: data.name, email: data.email, passwordHash, status: "ATIVO" },
+  let membership;
+  try {
+    membership = await db.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: { name: data.name, email: data.email, passwordHash, status: "ATIVO" },
+      });
+      return tx.membership.create({
+        data: { userId: user.id, companyId, role, jobTitle: data.jobTitle || null, moduleAccess: modules },
+      });
     });
-    return tx.membership.create({
-      data: { userId: user.id, companyId, role, jobTitle: data.jobTitle || null, moduleAccess: modules },
-    });
-  });
+  } catch (error) {
+    // Dois convites simultâneos com o mesmo e-mail: a checagem acima passa nas
+    // duas e o índice único decide. Devolve erro de campo em vez de 500.
+    if (isUniqueConstraintError(error)) {
+      return { fieldErrors: { email: "Já existe uma conta com este e-mail." } };
+    }
+    return { error: "Não foi possível criar o acesso. Tente novamente." };
+  }
 
   await audit({
     companyId,
@@ -107,30 +118,55 @@ export async function updateMemberAction(_prev: ActionState, formData: FormData)
   const jobTitle = String(formData.get("jobTitle") ?? "").trim().slice(0, 80);
   const active = formData.get("active") === "on";
 
-  await db.$transaction(async (tx) => {
+  type UpdateResult = { ok: true; deactivatedUserId: string | null } | { ok: false; error: string };
+
+  const updateResult = await db.$transaction(async (tx): Promise<UpdateResult> => {
+    // Relê o vínculo dentro da transação: o papel pode ter mudado desde a
+    // checagem inicial (ex.: alvo virou proprietário ou foi removido).
+    const current = await tx.membership.findFirst({
+      where: { id: membershipId, companyId },
+      select: { id: true, userId: true, role: true },
+    });
+    if (!current) return { ok: false, error: "Vínculo não encontrado nesta empresa." };
+
+    const currentAllowed = canManageMember({
+      actorRole: session.membership.role,
+      actorUserId: session.user.id,
+      targetUserId: current.userId,
+      targetRole: current.role,
+    });
+    if (!currentAllowed.ok) return { ok: false, error: currentAllowed.reason };
+
     // Unassign appointments before deactivating the membership; the database
     // also enforces that every non-null employee belongs to this company.
     if (!active) {
       await tx.appointment.updateMany({
-        where: { companyId, employeeId: target.userId },
+        where: { companyId, employeeId: current.userId },
         data: { employeeId: null },
       });
 
       await tx.workOrder.updateMany({
-        where: { companyId, assigneeId: target.userId },
+        where: { companyId, assigneeId: current.userId },
         data: { assigneeId: null },
       });
     }
 
-    await tx.membership.update({
-      where: { id: membershipId },
+    const updated = await tx.membership.updateMany({
+      where: { id: membershipId, companyId },
       data: { role, moduleAccess: modules, jobTitle: jobTitle || null, active },
     });
+    if (updated.count !== 1) {
+      return { ok: false, error: "O vínculo foi alterado por outra operação. Atualize a página e tente novamente." };
+    }
+
+    if (!active) {
+      // Encerra as sessões da pessoa na MESMA transação da desativação.
+      await tx.session.deleteMany({ where: { userId: current.userId } });
+    }
+    return { ok: true, deactivatedUserId: !active ? current.userId : null };
   });
 
-  if (!active) {
-    await db.session.deleteMany({ where: { userId: target.userId } });
-  }
+  if (!updateResult.ok) return { error: updateResult.error };
 
   await audit({
     companyId,
@@ -177,12 +213,14 @@ export async function resetMemberPasswordAction(_prev: ActionState, formData: Fo
   if (strength) return { fieldErrors: { password: strength } };
 
   const passwordHash = await hashPassword(password);
-  await db.user.update({ where: { id: target.userId }, data: { passwordHash } });
-
-  // Encerra sessões antigas da pessoa; se for o próprio gestor, mantém a sessão atual.
-  if (target.userId !== session.user.id) {
-    await db.session.deleteMany({ where: { userId: target.userId } });
-  }
+  await db.$transaction(async (tx) => {
+    const updated = await tx.user.updateMany({ where: { id: target.userId }, data: { passwordHash } });
+    if (updated.count !== 1) throw new Error("Usuário não encontrado.");
+    // Encerra sessões antigas da pessoa; se for o próprio gestor, mantém a sessão atual.
+    if (target.userId !== session.user.id) {
+      await tx.session.deleteMany({ where: { userId: target.userId } });
+    }
+  });
 
   await audit({
     companyId,

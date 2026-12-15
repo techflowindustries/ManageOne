@@ -36,11 +36,12 @@ export default async function AppointmentDetailPage({
 
   const [customers, services, memberships] = await Promise.all([
     db.customer.findMany({ where: { companyId }, orderBy: { name: "asc" }, take: 500, select: { id: true, name: true } }),
-    db.service.findMany({ where: { companyId }, orderBy: { name: "asc" }, select: { id: true, name: true, durationMin: true, priceCents: true } }),
+    db.service.findMany({ where: { companyId }, orderBy: { name: "asc" }, take: 500, select: { id: true, name: true, durationMin: true, priceCents: true } }),
     db.membership.findMany({
       where: { companyId, active: true },
       select: { userId: true, user: { select: { name: true } } },
       orderBy: { createdAt: "asc" },
+      take: 500,
     }),
   ]);
 
@@ -114,7 +115,12 @@ export default async function AppointmentDetailPage({
           <span className="text-[11.5px] text-muted">Ações registradas na auditoria</span>
         </CardHeader>
         <CardBody>
-          <AppointmentStatusActions id={appointment.id} current={appointment.status} action={updateAppointmentStatusAction} />
+          <AppointmentStatusActions
+            id={appointment.id}
+            current={appointment.status}
+            isManager={canManage(session)}
+            action={updateAppointmentStatusAction}
+          />
           <p className="mt-2 flex items-center gap-1.5 text-[10.5px] text-muted">
             <Clock3 size={11} aria-hidden />
             Concluir atualiza o último atendimento do cliente. Registrar falta mantém o histórico para análise.

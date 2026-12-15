@@ -4,6 +4,7 @@ import {
   initials,
   monthKey,
   parseCents,
+  parseMoneyCents,
   parseQuantity,
   slugNumber,
   toDateKey,
@@ -36,6 +37,26 @@ describe("parseCents", () => {
 
   it("arredonda para o centavo mais próximo", () => {
     expect(parseCents("10,005")).toBe(1001);
+  });
+});
+
+describe("parseMoneyCents", () => {
+  it("trata campo vazio como zero", () => {
+    expect(parseMoneyCents("")).toBe(0);
+    expect(parseMoneyCents(null)).toBe(0);
+    expect(parseMoneyCents(undefined)).toBe(0);
+  });
+
+  it("aceita valores positivos e zero", () => {
+    expect(parseMoneyCents("79,90")).toBe(7990);
+    expect(parseMoneyCents("0")).toBe(0);
+    expect(parseMoneyCents("R$ 1.234,56")).toBe(123456);
+  });
+
+  it("rejeita valores negativos e texto inválido", () => {
+    expect(parseMoneyCents("-10")).toBeNull();
+    expect(parseMoneyCents("-0,01")).toBeNull();
+    expect(parseMoneyCents("abc")).toBeNull();
   });
 });
 

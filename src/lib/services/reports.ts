@@ -98,15 +98,29 @@ export async function getOperationalReport(companyId: string, range: ReportRange
 
 export type ExportType = "agendamentos" | "clientes" | "orcamentos" | "ordens" | "estoque";
 
+/** Teto de linhas por exportação CSV (evita pico de memória/timeout no servidor). */
+export const MAX_EXPORT_ROWS = 20_000;
+
+function capExportRows<T>(rows: T[]): { rows: T[]; truncated: boolean } {
+  if (rows.length > MAX_EXPORT_ROWS) {
+    return { rows: rows.slice(0, MAX_EXPORT_ROWS), truncated: true };
+  }
+  return { rows, truncated: false };
+}
+
 export async function buildCsv(companyId: string, type: ExportType, range: ReportRange): Promise<string> {
   const lines: string[] = [];
+  let truncatedAny = false;
 
   if (type === "agendamentos") {
-    const rows = await db.appointment.findMany({
+    const fetched = await db.appointment.findMany({
       where: { companyId, startsAt: { gte: range.from, lte: range.to } },
       include: { customer: { select: { name: true } }, service: { select: { name: true } }, employee: { select: { name: true } } },
       orderBy: { startsAt: "asc" },
+      take: MAX_EXPORT_ROWS + 1,
     });
+    const { rows, truncated } = capExportRows(fetched);
+    truncatedAny = truncatedAny || truncated;
     lines.push(["Data", "Cliente", "Serviço", "Funcionário", "Status", "Valor (R$)"].map(cell).join(";"));
     for (const row of rows) {
       lines.push(
@@ -123,11 +137,14 @@ export async function buildCsv(companyId: string, type: ExportType, range: Repor
   }
 
   if (type === "clientes") {
-    const rows = await db.customer.findMany({
+    const fetched = await db.customer.findMany({
       where: { companyId },
       orderBy: { name: "asc" },
       include: { _count: { select: { appointments: true, quotes: true, workOrders: true } } },
+      take: MAX_EXPORT_ROWS + 1,
     });
+    const { rows, truncated } = capExportRows(fetched);
+    truncatedAny = truncatedAny || truncated;
     lines.push(
       ["Nome", "Telefone", "E-mail", "Opt-in", "Último contato", "Agendamentos", "Orçamentos", "Ordens", "Cadastrado em"].map(cell).join(";"),
     );
@@ -149,11 +166,14 @@ export async function buildCsv(companyId: string, type: ExportType, range: Repor
   }
 
   if (type === "orcamentos") {
-    const rows = await db.quote.findMany({
+    const fetched = await db.quote.findMany({
       where: { companyId, createdAt: { gte: range.from, lte: range.to } },
       include: { customer: { select: { name: true } }, _count: { select: { items: true } } },
       orderBy: { number: "desc" },
+      take: MAX_EXPORT_ROWS + 1,
     });
+    const { rows, truncated } = capExportRows(fetched);
+    truncatedAny = truncatedAny || truncated;
     lines.push(["Número", "Cliente", "Itens", "Status", "Subtotal (R$)", "Desconto (R$)", "Total (R$)", "Criado em", "Validade"].map(cell).join(";"));
     for (const row of rows) {
       lines.push(
@@ -173,11 +193,14 @@ export async function buildCsv(companyId: string, type: ExportType, range: Repor
   }
 
   if (type === "ordens") {
-    const rows = await db.workOrder.findMany({
+    const fetched = await db.workOrder.findMany({
       where: { companyId, openedAt: { gte: range.from, lte: range.to } },
       include: { customer: { select: { name: true } }, assignee: { select: { name: true } } },
       orderBy: { number: "desc" },
+      take: MAX_EXPORT_ROWS + 1,
     });
+    const { rows, truncated } = capExportRows(fetched);
+    truncatedAny = truncatedAny || truncated;
     lines.push(["Número", "Cliente", "Responsável", "Prioridade", "Status", "Valor (R$)", "Aberta em", "Prazo", "Concluída em"].map(cell).join(";"));
     for (const row of rows) {
       lines.push(
@@ -197,11 +220,14 @@ export async function buildCsv(companyId: string, type: ExportType, range: Repor
   }
 
   if (type === "estoque") {
-    const rows = await db.stockMovement.findMany({
+    const fetched = await db.stockMovement.findMany({
       where: { companyId, createdAt: { gte: range.from, lte: range.to } },
       include: { product: { select: { name: true, code: true } }, user: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
+      take: MAX_EXPORT_ROWS + 1,
     });
+    const { rows, truncated } = capExportRows(fetched);
+    truncatedAny = truncatedAny || truncated;
     lines.push(["Data", "Produto", "Código", "Tipo", "Quantidade", "Saldo anterior", "Novo saldo", "Motivo", "Usuário"].map(cell).join(";"));
     for (const row of rows) {
       lines.push(
@@ -218,6 +244,10 @@ export async function buildCsv(companyId: string, type: ExportType, range: Repor
         ].join(";"),
       );
     }
+  }
+
+  if (truncatedAny) {
+    lines.push(`"Exportação limitada às primeiras ${MAX_EXPORT_ROWS.toLocaleString("pt-BR")} linhas. Reduza o período para exportar o restante."`);
   }
 
   return `\uFEFF${lines.join("\r\n")}`;

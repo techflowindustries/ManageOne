@@ -6,8 +6,9 @@ import { db } from "@/lib/db";
 import { requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { appointmentSchema, appointmentStatusSchema, serviceSchema } from "@/lib/validation/operations";
-import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { parseMoneyCents, zonedDateTimeToUtc } from "@/lib/format";
 import { isManager } from "@/lib/auth/session";
+import { canTransitionAppointmentStatus } from "@/lib/appointment-status";
 import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
 import type { ActionState } from "@/lib/action-state";
 import type { AppointmentStatus } from "@prisma/client";
@@ -58,7 +59,9 @@ export async function createAppointmentAction(_prev: ActionState, formData: Form
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
   if (endsAt <= startsAt) return { fieldErrors: { durationMin: "Duração inválida." } };
 
-  const priceCents = parseCents(data.price) ?? service?.priceCents ?? 0;
+  const rawPrice = data.price?.trim() ?? "";
+  const priceCents = rawPrice === "" ? (service?.priceCents ?? 0) : parseMoneyCents(rawPrice);
+  if (priceCents === null) return { fieldErrors: { price: "Valor inválido." } };
 
   // Serializa agendamentos do mesmo funcionário para impedir dupla reserva
   // quando duas requisições chegam ao mesmo tempo.
@@ -201,6 +204,9 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
 
   const startsAt = zonedDateTimeToUtc(data.date, data.time);
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
+  const rawPrice = data.price?.trim() ?? "";
+  const priceCents = rawPrice === "" ? existing.priceCents : parseMoneyCents(rawPrice);
+  if (priceCents === null) return { fieldErrors: { price: "Valor inválido." } };
 
   const updateResult = await db.$transaction(async (tx) => {
     if (data.employeeId) {
@@ -240,7 +246,7 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
         title: service?.name ?? existing.title,
         startsAt,
         endsAt,
-        priceCents: parseCents(data.price) ?? existing.priceCents,
+        priceCents,
         notes: data.notes || null,
       },
     });
@@ -290,6 +296,12 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
   }
 
   const status = parsed.data.status as AppointmentStatus;
+  const transition = canTransitionAppointmentStatus({
+    from: appointment.status,
+    to: status,
+    isManager: isManager(session.membership.role),
+  });
+  if (!transition.ok) return { error: transition.error ?? "Transição de status não permitida." };
 
   const statusResult = await db.$transaction(async (tx) => {
     if (
@@ -330,8 +342,8 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
     if (updated.count !== 1) return "stale" as const;
 
     if (status === "CONCLUIDO") {
-      await tx.customer.update({
-        where: { id: appointment.customerId },
+      await tx.customer.updateMany({
+        where: { id: appointment.customerId, companyId },
         data: { lastInteractionAt: appointment.startsAt },
       });
     }
@@ -345,14 +357,20 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
   }
 
   if (status === "NAO_COMPARECEU" || status === "CANCELADO") {
-    await notifyCompany({
-      companyId,
-      type: "AGENDAMENTO",
-      title: status === "NAO_COMPARECEU" ? "Falta registrada" : "Agendamento cancelado",
-      message: `${appointment.customer.name} · ${new Date(appointment.startsAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
-      link: `/agenda/${appointment.id}`,
-      priority: status === "NAO_COMPARECEU" ? "ALTA" : "BAIXA",
-    });
+    // Efeito colateral após o commit: uma falha na notificação não pode fazer
+    // o usuário achar que a mudança de status não foi salva.
+    try {
+      await notifyCompany({
+        companyId,
+        type: "AGENDAMENTO",
+        title: status === "NAO_COMPARECEU" ? "Falta registrada" : "Agendamento cancelado",
+        message: `${appointment.customer.name} · ${new Date(appointment.startsAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
+        link: `/agenda/${appointment.id}`,
+        priority: status === "NAO_COMPARECEU" ? "ALTA" : "BAIXA",
+      });
+    } catch (error) {
+      console.error("[agenda] falha ao notificar mudança de status", error instanceof Error ? error.message : "erro");
+    }
   }
 
   await audit({
@@ -383,7 +401,7 @@ export async function createServiceAction(_prev: ActionState, formData: FormData
   });
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
-  const priceCents = parseCents(parsed.data.price);
+  const priceCents = parseMoneyCents(parsed.data.price);
   if (priceCents === null) return { fieldErrors: { price: "Valor inválido." } };
 
   const service = await db.service.create({
@@ -417,14 +435,21 @@ export async function toggleServiceAction(formData: FormData): Promise<void> {
   const service = await db.service.findFirst({ where: { id, companyId: session.membership.companyId } });
   if (!service) return;
 
-  await db.service.update({ where: { id }, data: { active: !service.active } });
+  const nextActive = !service.active;
+  // Compare-and-set: dois cliques simultâneos não podem registrar uma auditoria
+  // de um estado que não foi efetivamente gravado.
+  const updated = await db.service.updateMany({
+    where: { id, companyId: session.membership.companyId, active: service.active },
+    data: { active: nextActive },
+  });
+  if (updated.count !== 1) return;
   await audit({
     companyId: session.membership.companyId,
     actorUserId: session.user.id,
     action: "service.updated",
     entity: "Service",
     entityId: id,
-    metadata: { active: !service.active },
+    metadata: { active: nextActive },
   });
 
   revalidatePath("/agenda/servicos");

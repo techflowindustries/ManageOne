@@ -20,6 +20,7 @@ export default async function ServicesPage() {
   const services = await db.service.findMany({
     where: { companyId: session.membership.companyId },
     orderBy: [{ active: "desc" }, { name: "asc" }],
+    take: 500,
     include: { _count: { select: { appointments: true } } },
   });
 

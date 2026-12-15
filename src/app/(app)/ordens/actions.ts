@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { workOrderSchema, workOrderStatusSchema } from "@/lib/validation/operations";
-import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { parseMoneyCents, zonedDateTimeToUtc } from "@/lib/format";
 import { toFieldErrors } from "@/lib/validation/form";
 import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
 import { isManager } from "@/lib/auth/session";
@@ -46,8 +46,9 @@ export async function createWorkOrderAction(_prev: ActionState, formData: FormDa
     if (!assignee) return { fieldErrors: { assigneeId: "Responsável não encontrado na equipe." } };
   }
 
-  const valueCents = parseCents(data.value) ?? 0;
-  if (valueCents < 0) return { fieldErrors: { value: "Valor inválido." } };
+  const parsedValue = parseMoneyCents(data.value);
+  if (parsedValue === null) return { fieldErrors: { value: "Valor inválido." } };
+  const valueCents = parsedValue;
 
   const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
   // Serializa a numeração por empresa; o índice único continua sendo a
@@ -157,7 +158,8 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
   }
 
   const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
-  const valueCents = parseCents(data.value) ?? 0;
+  const valueCents = parseMoneyCents(data.value);
+  if (valueCents === null) return { fieldErrors: { value: "Valor inválido." } };
 
   const updated = await db.workOrder.updateMany({
     where: { id, companyId, status: existing.status },

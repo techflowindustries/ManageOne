@@ -123,7 +123,7 @@ export async function analyzeCompany(companyId: string): Promise<CompanyAnalysis
       title: `${lowStock} produto${lowStock === 1 ? "" : "s"} abaixo do estoque mínimo`,
       description: "Reponha antes de comprometer o atendimento.",
       count: lowStock,
-      href: "/estoque?filtro=baixo",
+      href: "/estoque?status=baixo",
       linkLabel: "Ver estoque",
       evidence: names ? `Itens: ${names}.` : "Itens com quantidade menor ou igual ao mínimo definido.",
     });
@@ -136,7 +136,7 @@ export async function analyzeCompany(companyId: string): Promise<CompanyAnalysis
       title: `${inactiveCustomers} cliente${inactiveCustomers === 1 ? "" : "s"} sem atendimento recente`,
       description: "Já foram atendidos, mas não retornaram nos últimos 30 dias.",
       count: inactiveCustomers,
-      href: "/clientes?filtro=retorno",
+      href: "/clientes?segmento=retorno",
       linkLabel: "Ver clientes",
       evidence: "Clientes com pelo menos um atendimento e última interação há mais de 30 dias.",
     });
