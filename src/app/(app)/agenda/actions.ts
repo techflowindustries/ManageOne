@@ -202,7 +202,7 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
   const startsAt = zonedDateTimeToUtc(data.date, data.time);
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
 
-  const conflict = await db.$transaction(async (tx) => {
+  const updateResult = await db.$transaction(async (tx) => {
     if (data.employeeId) {
       await tx.$queryRawUnsafe(
         'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
@@ -220,11 +220,19 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
         },
         select: { id: true },
       });
-      if (found) return true;
+      if (found) return "conflict" as const;
     }
 
-    await tx.appointment.update({
-      where: { id },
+    // Compare-and-set: evita que dois formulários antigos sobrescrevam alterações concorrentes.
+    const updated = await tx.appointment.updateMany({
+      where: {
+        id,
+        companyId,
+        employeeId: existing.employeeId,
+        startsAt: existing.startsAt,
+        endsAt: existing.endsAt,
+        status: existing.status,
+      },
       data: {
         customerId: data.customerId,
         serviceId: data.serviceId ?? null,
@@ -236,10 +244,13 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
         notes: data.notes || null,
       },
     });
-    return false;
+    return updated.count === 1 ? "updated" as const : "stale" as const;
   });
-  if (conflict) {
+  if (updateResult === "conflict") {
     return { fieldErrors: { time: "Conflito de horário com outro atendimento do mesmo funcionário." } };
+  }
+  if (updateResult === "stale") {
+    return { error: "Este agendamento foi alterado em outra sessão. Atualize a página antes de salvar novamente." };
   }
 
   await audit({
@@ -280,7 +291,7 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
 
   const status = parsed.data.status as AppointmentStatus;
 
-  const conflict = await db.$transaction(async (tx) => {
+  const statusResult = await db.$transaction(async (tx) => {
     if (
       ["AGENDADO", "CONFIRMADO", "CONCLUIDO"].includes(status) &&
       appointment.employeeId
@@ -301,20 +312,36 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
         },
         select: { id: true },
       });
-      if (found) return true;
+      if (found) return "conflict" as const;
     }
 
-    await tx.appointment.update({ where: { id: appointment.id }, data: { status } });
+    // A transição só é aplicada se o registro ainda corresponder ao estado lido acima.
+    const updated = await tx.appointment.updateMany({
+      where: {
+        id: appointment.id,
+        companyId,
+        status: appointment.status,
+        employeeId: appointment.employeeId,
+        startsAt: appointment.startsAt,
+        endsAt: appointment.endsAt,
+      },
+      data: { status },
+    });
+    if (updated.count !== 1) return "stale" as const;
+
     if (status === "CONCLUIDO") {
       await tx.customer.update({
         where: { id: appointment.customerId },
         data: { lastInteractionAt: appointment.startsAt },
       });
     }
-    return false;
+    return "updated" as const;
   });
-  if (conflict) {
+  if (statusResult === "conflict") {
     return { error: "Não é possível reativar este agendamento: o funcionário já possui outro atendimento nesse horário." };
+  }
+  if (statusResult === "stale") {
+    return { error: "Este agendamento foi alterado em outra sessão. Atualize a página e tente novamente." };
   }
 
   if (status === "NAO_COMPARECEU" || status === "CANCELADO") {
