@@ -12,11 +12,11 @@ export const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL?.trim() || "";
 export const SUPPORT_WHATSAPP = process.env.SUPPORT_WHATSAPP?.trim() || "";
 
 /**
- * Cobrança Pix automática (Mercado Pago).
+ * Cobrança via Mercado Pago (Pix pela Orders API e cartão recorrente).
  *
- * Só fica ligada quando as credenciais existem **e** o ambiente foi declarado.
- * Sem elas, a tela de assinatura continua mostrando o QR estático e a
- * confirmação manual — o produto nunca "finge" uma cobrança automática que não
+ * Só fica ligada quando as credenciais existem, o ambiente foi declarado e a
+ * flag do recurso está ligada. Sem isso, a tela de assinatura informa que o
+ * pagamento está indisponível — o produto nunca "finge" uma cobrança que não
  * pode ser verificada nem arrisca cobrar em produção por engano.
  */
 export const MERCADOPAGO_ACCESS_TOKEN = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim() || "";
@@ -81,12 +81,6 @@ export const MERCADOPAGO_BILLING_READY = mpEnvironment.billingReady;
 export const MERCADOPAGO_CARD_READY = mpEnvironment.cardReady;
 /** `true` somente no sandbox. Usado para avisos de interface/diagnóstico. */
 export const MERCADOPAGO_SANDBOX = MERCADOPAGO_ENV === "test";
-
-/**
- * Pix automático legado (`POST /v1/payments`). Mantém a mesma exigência:
- * credencial presente e ambiente declarado.
- */
-export const PIX_AUTOMATIC_ENABLED = mpEnvironment.billingReady;
 
 export const MERCADOPAGO_API_BASE = (
   process.env.MERCADOPAGO_API_BASE?.trim() || "https://api.mercadopago.com"
@@ -187,10 +181,7 @@ function resolveAppUrl(): string {
 
 export const APP_URL = resolveAppUrl();
 
-/** URL pública que o provedor chama depois do pagamento. */
-export const PIX_WEBHOOK_URL = `${APP_URL}/api/pix/webhook`;
-
-/** URL pública do webhook da nova integração (Orders + Assinaturas). */
+/** URL pública do webhook da integração (Orders + Assinaturas). */
 export const MERCADOPAGO_WEBHOOK_URL = `${APP_URL}${MERCADOPAGO_WEBHOOK_PATH}`;
 
 /** true quando a aplicação está rodando na Vercel (build ou runtime). */

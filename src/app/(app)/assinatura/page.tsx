@@ -8,7 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
-import { PixRenewCard } from "@/components/pix/pix-renew-card";
 import { PixOrderPanel, type BillingPixCharge } from "@/components/billing/pix-order-panel";
 import { CardSubscriptionForm } from "@/components/billing/card-subscription-form";
 import { RecurringControls } from "@/components/billing/recurring-controls";
@@ -50,7 +49,7 @@ const paymentMethodLabel: Record<PaymentMethod, string> = {
 };
 
 const billingModeLabel: Record<BillingMode, string> = {
-  PIX_MANUAL: "Pix mensal",
+  PIX_MANUAL: "Pix",
   CARD_RECURRING: "Cartão recorrente",
 };
 
@@ -132,7 +131,7 @@ export default async function SubscriptionPage() {
       }
     : null;
 
-  /** Painel Pix do fluxo legado (quando as Orders novas estão desligadas). */
+  /** Painel Pix via Orders API do Mercado Pago. */
   const pixPane = MP_PIX_ORDERS_ENABLED ? (
     pixAllowed ? (
       <PixOrderPanel charge={pixCharge} amountCents={pixTestMode ? 5000 : amountCents} enabled testMode={pixTestMode} />
@@ -143,9 +142,9 @@ export default async function SubscriptionPage() {
       </Alert>
     )
   ) : (
-    <Alert tone="warning" title="Pix temporariamente indisponível">
-      O pagamento por Pix será liberado assim que a integração de pagamentos estiver configurada e validada.
-      Nenhum código Pix estático será exibido para evitar direcionar pagamentos a uma conta incorreta.
+    <Alert tone="warning" title="Pagamento por Pix indisponível">
+      O pagamento por Pix via Mercado Pago não está habilitado neste ambiente. Fale com o
+      suporte para verificar as formas de pagamento disponíveis.
     </Alert>
   );
 
@@ -200,7 +199,7 @@ export default async function SubscriptionPage() {
         <Alert tone="info" title="Cobrança automática cancelada">
           Nenhuma cobrança nova será feita no cartão. Seu acesso segue até
           {subscription.currentPeriodEnd ? ` ${formatDate(subscription.currentPeriodEnd)}` : " o fim do período pago"}.
-          Depois disso, renove pelo Pix ou cadastre um cartão novamente.
+          Depois disso, gere uma nova cobrança Pix ou cadastre um cartão novamente.
           {subscription.cancelledAt ? (
             <span className="mt-1 block text-[12px]">
               Cancelamento registrado em {formatDateTime(subscription.cancelledAt)}.
@@ -230,8 +229,8 @@ export default async function SubscriptionPage() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight text-ink">Assinatura</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Plano único, sem fidelidade. Escolha pagar por Pix a cada mês ou deixar a cobrança
-          automática no cartão.
+          Plano único, sem fidelidade. Pague por Pix via Mercado Pago ou cadastre um cartão para
+          cobrança automática.
         </p>
       </header>
 
@@ -249,7 +248,7 @@ export default async function SubscriptionPage() {
             <p className="mt-0.5 text-[12.5px] text-muted">{PLAN_PRICE_LABEL} por mês · sem fidelidade</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="neutral">{billingModeLabel[subscription?.billingMode ?? "PIX_MANUAL"]}</Badge>
+            <Badge tone="neutral">{billingModeLabel[recurringActive ? "CARD_RECURRING" : "PIX_MANUAL"]}</Badge>
             {subscription ? (
               <Badge tone={subscriptionStatusTone[subscription.status]} dot>
                 {subscriptionStatusLabel[subscription.status]}
@@ -296,7 +295,7 @@ export default async function SubscriptionPage() {
               <div>
                 <p className="text-[13.5px] font-semibold text-ink">Assinatura ativa</p>
                 <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
-                  Renovação automática no cartão. Não é necessário gerar cobrança manualmente.
+                  Renovação automática no cartão. Você não precisa gerar novas cobranças.
                 </p>
               </div>
             </CardBody>
@@ -320,10 +319,10 @@ export default async function SubscriptionPage() {
       ) : null}
 
       <BillingTabs
-        defaultId={(subscription?.billingMode ?? "PIX_MANUAL") === "CARD_RECURRING" ? "cartao" : "pix"}
+        defaultId={recurringActive ? "cartao" : "pix"}
         items={[
-          { id: "pix", label: "Pix mensal", hint: "pagamento manual", content: pixPane },
-          { id: "cartao", label: "Cartão recorrente", hint: "cobrança automática", content: cardPane },
+          { id: "pix", label: "Pix", hint: "via Mercado Pago", content: pixPane },
+          { id: "cartao", label: "Cartão de crédito", hint: "cobrança recorrente", content: cardPane },
         ]}
       />
 
@@ -340,7 +339,7 @@ export default async function SubscriptionPage() {
             <Receipt size={16} className="text-muted" aria-hidden />
             <CardTitle>Histórico de pagamentos</CardTitle>
           </div>
-          <span className="text-[11.5px] text-muted">Confirmados pelo provedor ou por um administrador</span>
+          <span className="text-[11.5px] text-muted">Confirmados automaticamente pelo Mercado Pago</span>
         </CardHeader>
         <Table>
           <THead>

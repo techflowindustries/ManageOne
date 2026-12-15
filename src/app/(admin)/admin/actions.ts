@@ -8,9 +8,7 @@ import { audit } from "@/lib/audit";
 import { destroySession } from "@/lib/auth/manage-session";
 import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { notifyCompany } from "@/lib/services/notifications";
-import { activatePayment } from "@/lib/payments/activate";
 import { cancelRecurringSubscription, syncPreapproval } from "@/lib/payments/subscriptions";
-import { PLAN_PRICE_CENTS } from "@/lib/config";
 import {
   IDENTITY_EVIDENCE_MIN,
   identityVerificationMethodLabel,
@@ -24,111 +22,6 @@ const MANUAL_RESET_TTL_HOURS = 24;
 export async function adminLogoutAction(): Promise<void> {
   await destroySession();
   redirect("/login");
-}
-
-export async function confirmPaymentAction(_prev: { error?: string; success?: string }, formData: FormData) {
-  const session = await requirePlatformAdmin();
-  const companyId = String(formData.get("companyId") ?? "");
-  const paymentId = String(formData.get("paymentId") ?? "");
-  const reference = String(formData.get("reference") ?? "").trim().slice(0, 120);
-  const notes = String(formData.get("notes") ?? "").trim().slice(0, 500);
-
-  const company = await db.company.findUnique({
-    where: { id: companyId },
-    select: { id: true, name: true, subscription: true },
-  });
-  if (!company) return { error: "Empresa não encontrada." };
-  if (!company.subscription) return { error: "Empresa sem registro de assinatura." };
-
-  let payment = paymentId
-    ? await db.payment.findFirst({ where: { id: paymentId, companyId } })
-    : null;
-
-  if (paymentId && !payment) return { error: "Pagamento não encontrado nesta empresa." };
-  if (payment && payment.status === "CONFIRMADO") return { error: "Este pagamento já foi confirmado." };
-
-  const now = new Date();
-  const subscription = company.subscription;
-  const amount = payment?.amountCents ?? subscription.amountCents ?? PLAN_PRICE_CENTS;
-
-  if (!payment) {
-    payment = await db.payment.create({
-      data: {
-        companyId,
-        subscriptionId: subscription.id,
-        amountCents: amount,
-        method: "PIX",
-        status: "PENDENTE",
-        reference: reference || null,
-        notes: notes || null,
-      },
-    });
-  }
-
-  const result = await activatePayment({
-    companyId,
-    subscriptionId: subscription.id,
-    paymentId: payment.id,
-    amountCents: amount,
-    paidAt: now,
-    confirmedById: session.user.id,
-    source: "admin",
-    reference: reference || payment.reference,
-    notes: notes || payment.notes,
-  });
-
-  if (!result.activated) return { error: "Este pagamento já foi confirmado." };
-
-  revalidatePath("/admin");
-  revalidatePath(`/admin/empresas/${companyId}`);
-  revalidatePath("/assinatura");
-  revalidatePath("/painel");
-  return { success: "Pagamento confirmado e assinatura ativada." };
-}
-
-export async function rejectPaymentAction(_prev: { error?: string; success?: string }, formData: FormData) {
-  const session = await requirePlatformAdmin();
-  const companyId = String(formData.get("companyId") ?? "");
-  const paymentId = String(formData.get("paymentId") ?? "");
-  const reason = String(formData.get("reason") ?? "").trim().slice(0, 500);
-
-  if (!companyId || !paymentId) return { error: "Pagamento não encontrado nesta empresa." };
-  if (!reason) return { error: "Informe o motivo da recusa." };
-
-  // A leitura inicial fornece contexto; a condição no UPDATE impede que uma
-  // confirmação concorrente seja sobrescrita por uma recusa atrasada.
-  const payment = await db.payment.findFirst({ where: { id: paymentId, companyId } });
-  if (!payment) return { error: "Pagamento não encontrado nesta empresa." };
-  if (payment.status !== "PENDENTE") return { error: "Somente pagamentos pendentes podem ser recusados." };
-
-  const updated = await db.payment.updateMany({
-    where: { id: paymentId, companyId, status: "PENDENTE" },
-    data: { status: "RECUSADO", notes: reason, confirmedById: session.user.id, confirmedAt: new Date() },
-  });
-  if (updated.count !== 1) return { error: "O pagamento deixou de estar pendente durante a operação. Atualize a página." };
-
-  await notifyCompany({
-    companyId,
-    type: "ASSINATURA",
-    title: "Pagamento não identificado",
-    message: `Não conseguimos confirmar o pagamento informado. Motivo: ${reason}`,
-    priority: "ALTA",
-    link: "/assinatura",
-  });
-
-  await audit({
-    companyId,
-    actorUserId: session.user.id,
-    action: "payment.rejected_by_admin",
-    entity: "Payment",
-    entityId: payment.id,
-    metadata: { reason },
-  });
-
-  revalidatePath("/admin");
-  revalidatePath(`/admin/empresas/${companyId}`);
-  revalidatePath("/assinatura");
-  return { success: "Pagamento recusado." };
 }
 
 export async function setSubscriptionStatusAction(_prev: { error?: string; success?: string }, formData: FormData) {

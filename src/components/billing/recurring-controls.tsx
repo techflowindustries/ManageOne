@@ -1,12 +1,11 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { Ban, Loader2, RefreshCw, Repeat } from "lucide-react";
+import { Ban, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BillingFeedback } from "@/components/billing/billing-feedback";
 import {
   cancelRecurringAction,
-  switchToPixAction,
   syncRecurringStatusAction,
   type BillingState,
 } from "@/app/(app)/assinatura/billing-actions";
@@ -31,10 +30,6 @@ export function RecurringControls({
     cancelRecurringAction,
     {} as BillingState,
   );
-  const [switchState, switchAction, switching] = useActionState(
-    switchToPixAction,
-    {} as BillingState,
-  );
   const [syncState, syncAction, syncing] = useActionState(
     syncRecurringStatusAction,
     {} as BillingState,
@@ -56,19 +51,6 @@ export function RecurringControls({
             {syncing ? "Consultando..." : "Atualizar status"}
           </Button>
         </form>
-
-        {hasRecurring && !cancelled ? (
-          <form action={switchAction}>
-            <Button type="submit" variant="outline" size="sm" disabled={switching}>
-              {switching ? (
-                <Loader2 size={13} className="animate-spin" aria-hidden />
-              ) : (
-                <Repeat size={13} aria-hidden />
-              )}
-              {switching ? "Alterando..." : "Trocar para Pix mensal"}
-            </Button>
-          </form>
-        ) : null}
 
         {hasRecurring && !cancelled ? (
           confirming ? (
@@ -106,12 +88,11 @@ export function RecurringControls({
           Ao cancelar, o Mercado Pago para de cobrar o cartão. Nenhum valor é cobrado agora e seu
           acesso continua
           {hasAccessUntil ? ` até ${hasAccessUntil}` : " até o fim do período já pago"}. Depois
-          disso, a renovação volta a ser manual pelo Pix.
+          disso, para continuar com acesso, gere uma nova cobrança Pix ou cadastre outro cartão.
         </p>
       ) : null}
 
       <BillingFeedback state={cancelState} />
-      <BillingFeedback state={switchState} />
       <BillingFeedback state={syncState} />
     </div>
   );

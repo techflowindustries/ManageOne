@@ -43,9 +43,9 @@ import { activatePayment } from "@/lib/payments/activate";
 export type BillingState = { error?: string; success?: string; info?: string };
 
 const PIX_NOT_CONFIGURED =
-  "A cobrança Pix automática não está habilitada neste ambiente. Use o Pix copia e cola ou fale com o suporte.";
+  "O pagamento por Pix não está habilitado neste ambiente. Fale com o suporte.";
 const CARD_NOT_CONFIGURED =
-  "A assinatura no cartão não está habilitada neste ambiente. Use o Pix mensal ou fale com o suporte.";
+  "A assinatura no cartão não está habilitada neste ambiente. Fale com o suporte.";
 const NOT_MANAGER = "Apenas o proprietário ou um administrador pode alterar a cobrança.";
 const CONFIG_INVALID =
   "A cobrança automática está indisponível por uma inconsistência na configuração do ambiente. Fale com o suporte.";
@@ -453,51 +453,6 @@ export async function cancelRecurringAction(
     };
   } catch (error) {
     console.error("[billing] falha ao cancelar recorrência", error instanceof Error ? error.message : "erro");
-    return { error: describeProviderError(error) };
-  }
-}
-
-/** Troca do cartão para Pix: cancela a recorrência e volta ao pagamento manual. */
-export async function switchToPixAction(
-  _prev: BillingState,
-  _formData: FormData,
-): Promise<BillingState> {
-  const { session, companyId, isManager } = await currentCompany();
-  if (!isManager) return { error: NOT_MANAGER };
-
-  const subscription = await db.subscription.findUnique({ where: { companyId } });
-  if (!subscription) return { error: "Assinatura não encontrada." };
-
-  try {
-    if (subscription.providerPreapprovalId) {
-      const cancelled = await cancelRecurringSubscription({
-        companyId,
-        actorUserId: session.user.id,
-      });
-      if (!cancelled.ok) return { error: cancelled.reason };
-    }
-
-    await db.subscription.update({
-      where: { id: subscription.id },
-      data: { billingMode: "PIX_MANUAL", nextChargeAt: null },
-    });
-
-    await audit({
-      companyId,
-      actorUserId: session.user.id,
-      action: "subscription.switched_to_pix",
-      entity: "Subscription",
-      entityId: subscription.id,
-      metadata: { previousMode: subscription.billingMode },
-    });
-
-    revalidateBilling();
-    return {
-      success:
-        "Modo alterado para Pix mensal. Nenhuma cobrança futura será feita no cartão; o acesso segue até o fim do período pago.",
-    };
-  } catch (error) {
-    console.error("[billing] falha ao trocar para Pix", error instanceof Error ? error.message : "erro");
     return { error: describeProviderError(error) };
   }
 }

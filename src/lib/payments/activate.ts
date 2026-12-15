@@ -139,7 +139,7 @@ export async function activatePayment(input: ActivationInput): Promise<Activatio
         suspendedAt: null,
         ...(input.preserveCancellationAt ? {} : { cancelledAt: null }),
         // Uma cobrança recebida reabre a assinatura, mas não altera o modo de
-        // cobrança escolhido pelo cliente (Pix manual ou cartão recorrente).
+        // cobrança escolhido pelo cliente (Pix ou cartão recorrente).
       },
     });
 

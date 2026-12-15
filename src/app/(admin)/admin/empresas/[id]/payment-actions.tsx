@@ -3,12 +3,9 @@
 import { useActionState } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Textarea } from "@/components/ui/card";
 import {
   adminCancelRecurringAction,
   adminSyncRecurringAction,
-  confirmPaymentAction,
-  rejectPaymentAction,
   setSubscriptionStatusAction,
 } from "../../actions";
 
@@ -30,54 +27,6 @@ function Feedback({ state }: { state: AdminState }) {
     );
   }
   return null;
-}
-
-export function ConfirmPaymentForm({ companyId, paymentId }: { companyId: string; paymentId?: string }) {
-  const [state, formAction, pending] = useActionState(confirmPaymentAction, {} as AdminState);
-
-  return (
-    <form action={formAction} className="space-y-2.5">
-      <input type="hidden" name="companyId" value={companyId} />
-      {paymentId ? <input type="hidden" name="paymentId" value={paymentId} /> : null}
-      <Feedback state={state} />
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Field label="Referência / E2E do Pix" htmlFor={`ref-${paymentId ?? "novo"}`} hint="Opcional, mas ajuda na conciliação.">
-          <Input id={`ref-${paymentId ?? "novo"}`} name="reference" maxLength={120} placeholder="E123456..." />
-        </Field>
-        <Field label="Observação interna" htmlFor={`notes-${paymentId ?? "novo"}`}>
-          <Input id={`notes-${paymentId ?? "novo"}`} name="notes" maxLength={500} placeholder="Conferido no extrato" />
-        </Field>
-      </div>
-      <Button type="submit" size="sm" disabled={pending}>
-        {pending ? "Confirmando..." : paymentId ? "Confirmar este Pix" : "Registrar Pix recebido e ativar"}
-      </Button>
-      <p className="text-[11px] text-muted">
-        A confirmação renova a assinatura por um mês a partir do vencimento atual (ou de hoje, se vencida).
-      </p>
-    </form>
-  );
-}
-
-export function RejectPaymentForm({ companyId, paymentId }: { companyId: string; paymentId: string }) {
-  const [state, formAction, pending] = useActionState(rejectPaymentAction, {} as AdminState);
-
-  return (
-    <form action={formAction} className="mt-2 space-y-2 rounded-md border border-line bg-surface/60 p-2.5">
-      <input type="hidden" name="companyId" value={companyId} />
-      <input type="hidden" name="paymentId" value={paymentId} />
-      <Feedback state={state} />
-      <Textarea
-        name="reason"
-        placeholder="Motivo da recusa (obrigatório)"
-        className="min-h-14 text-[12px]"
-        maxLength={500}
-        required
-      />
-      <Button type="submit" size="sm" variant="danger" disabled={pending}>
-        {pending ? "Recusando..." : "Recusar pagamento"}
-      </Button>
-    </form>
-  );
 }
 
 export function SubscriptionStatusForm({ companyId, active }: { companyId: string; active: boolean }) {

@@ -16,8 +16,8 @@ const faqs = [
     a: "Verifique o e-mail usado no cadastro e use 'Esqueci minha senha' na tela de login. Se a conta estiver suspensa, o acesso é bloqueado até a regularização.",
   },
   {
-    q: "Meu pagamento Pix não liberou o acesso",
-    a: "Dependendo da configuração da plataforma, a confirmação é automática pelo Mercado Pago ou manual por um administrador. Se o acesso não liberar em alguns minutos, abra um chamado com a data, o valor e o identificador do Pix.",
+    q: "Meu pagamento Pix ou cartão não liberou o acesso",
+    a: "A confirmação é automática pelo Mercado Pago. Se o acesso não liberar em alguns minutos após o pagamento, abra um chamado com a data, o valor e o identificador da transação (Pix ou cartão) para conferirmos.",
   },
   {
     q: "Como adiciono um funcionário?",

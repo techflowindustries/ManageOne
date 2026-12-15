@@ -11,7 +11,7 @@ import { formatCurrency, formatDate, formatDateTime, relativeTime } from "@/lib/
 import { roleLabel, subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import { hasActiveAccess } from "@/lib/payments/billing-rules";
 import { SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
-import { AdminRecurringControls, ConfirmPaymentForm, RejectPaymentForm, SubscriptionStatusForm } from "./payment-actions";
+import { AdminRecurringControls, SubscriptionStatusForm } from "./payment-actions";
 import { PasswordLinkForm } from "./password-link-form";
 
 export const metadata: Metadata = { title: "Empresa" };
@@ -119,8 +119,8 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                   </p>
                   <p className="mt-0.5 text-[11.5px] text-[#7a4807]/80">
                     {pendingPayment.providerOrderId
-                      ? "A liberação é automática quando o provedor confirmar. Confirme manualmente só depois de conferir o extrato."
-                      : "Confira o extrato antes de confirmar. A confirmação é manual e renova a assinatura."}
+                      ? "A liberação é automática quando o Mercado Pago confirmar o pagamento."
+                      : "Registro anterior ao modelo Mercado Pago. A confirmação manual foi desativada."}
                   </p>
                   {pendingPayment.providerOrderId ? (
                     <p className="mt-1 truncate text-[11px] text-[#7a4807]/70">
@@ -128,23 +128,12 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                       {pendingPayment.providerStatus ? ` · ${pendingPayment.providerStatus}` : ""}
                     </p>
                   ) : null}
-                  <div className="mt-2">
-                    <ConfirmPaymentForm companyId={company.id} paymentId={pendingPayment.id} />
-                  </div>
-                  <RejectPaymentForm companyId={company.id} paymentId={pendingPayment.id} />
                 </div>
-              ) : (
-                <div className="rounded-lg border border-line p-3">
-                  <p className="text-[12.5px] font-semibold text-ink">Registrar Pix recebido</p>
-                  <p className="mt-0.5 text-[11.5px] text-muted">
-                    Use quando o valor já estiver disponível na conta. O sistema cria o pagamento confirmado e renova a
-                    assinatura por um mês.
-                  </p>
-                  <div className="mt-2">
-                    <ConfirmPaymentForm companyId={company.id} />
-                  </div>
-                </div>
-              )}
+              ) : company.payments.length === 0 ? (
+                <p className="text-[11.5px] text-muted">
+                  Nenhum pagamento registrado. A confirmação é automática pelo Mercado Pago.
+                </p>
+              ) : null}
 
               {company.payments.length > 0 ? (
                 <div className="divide-y divide-line rounded-lg border border-line">
@@ -276,7 +265,7 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
                   <div className="flex justify-between gap-2">
                     <span className="text-muted">Modo de cobrança</span>
                     <span className="text-ink">
-                      {company.subscription.billingMode === "CARD_RECURRING" ? "Cartão recorrente" : "Pix mensal"}
+                      {company.subscription.billingMode === "CARD_RECURRING" ? "Cartão recorrente" : "Pix"}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">

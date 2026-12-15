@@ -85,35 +85,21 @@ ADMIN_NAME="Seu Nome" ADMIN_EMAIL="admin@seudominio.com" ADMIN_PASSWORD="senha-f
 
 Se o usuário já existir, o script pede a senha atual dele antes de promover. A interface nunca concede esse papel.
 
-## 5. Pix
+## 5. Pagamentos (Mercado Pago)
 
-**Automático (recomendado)** — Mercado Pago:
+O ManageOne não possui cobrança nem confirmação manual: a tela de assinatura oferece apenas **Pix pela Orders API** e **cartão de crédito recorrente**. As duas opções dependem das credenciais e das flags do Mercado Pago; sem elas, a tela informa que o pagamento está indisponível.
 
-1. Crie uma aplicação em `https://www.mercadopago.com.br/developers` (Produção) e copie o **Access Token**.
-2. Em "Webhooks", cadastre a URL `<APP_URL>/api/pix/webhook` com o evento **Pagamentos** e copie a **chave secreta**.
-3. Configure na Vercel (nunca no chat, nunca no Git):
-
-   ```powershell
-   npx vercel env add MERCADOPAGO_ACCESS_TOKEN production
-   npx vercel env add MERCADOPAGO_WEBHOOK_SECRET production
-   ```
-
+1. Crie uma aplicação em `https://www.mercadopago.com.br/developers` e copie **Access Token** e **Public Key**.
+2. Em "Webhooks", cadastre a URL `<APP_URL>/api/webhooks/mercadopago` com os tópicos `orders`, `payment`, `subscription_preapproval` e `subscription_authorized_payment` e copie a **chave secreta**.
+3. Configure na Vercel (nunca no chat, nunca no Git): `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_WEBHOOK_SECRET`, `MERCADOPAGO_ENV` (`production`) e `CRON_SECRET`, além das flags de recurso (`MERCADOPAGO_PIX_ORDERS_ENABLED`, `MERCADOPAGO_CARD_RECURRING_ENABLED`).
 4. Publique. O `/api/health` é público e mínimo (`{"status":"ok"}` ou `{"status":"degraded"}`) e não expõe flags nem variáveis; confirme o comportamento pelo webhook e pela tela `/assinatura`.
-5. Teste em `/assinatura`: gere a cobrança, pague um valor real pequeno ou use o ambiente de teste do provedor e confira a ativação automática.
+5. Teste em `/assinatura` (sandbox primeiro): gere a cobrança, pague um valor real pequeno ou use o ambiente de teste do provedor e confira a ativação automática.
 
 O webhook só libera acesso quando a assinatura `x-signature` confere, o pagamento está `approved`, a cobrança existe e o valor é exatamente o da assinatura. Replay não soma período.
 
-**Manual (fallback)** — sem as variáveis acima:
-
-1. A imagem do QR Code do recebedor está em `public/pix/pix-manageone.png` (512 × 512, PNG, com margem branca). O conteúdo do QR foi conferido com leitor de código de barras: decodifica exatamente o `PIX_CODE` de R$ 49,90.
-2. O código em `src/lib/config.ts` (`PIX_CODE`) deve ser copiado exatamente e usado somente para R$ 49,90. O valor vai no campo 54 do próprio código — se o preço mudar, gere um novo código com o emissor do recebedor; nunca edite os dígitos à mão (o CRC final quebraria).
-3. A confirmação de cada pagamento é manual em `/admin/empresas/[id]`; confira o extrato antes de confirmar.
-
-No modo manual, o QR estático aparece tanto para assinatura pendente quanto para renovação. Se o arquivo for removido, a tela volta a mostrar apenas o código copia-e-cola com um aviso — nenhum QR alternativo é gerado. Veja `public/pix/LEIA-ME.txt`.
-
 ## 5.1. Mercado Pago — Pix (Orders API) e cartão recorrente
 
-A integração está **completa e desligada por padrão**. Enquanto as flags estiverem `false` — e enquanto a migração não estiver aplicada no ambiente —, o Pix manual continua como contingência e nenhuma cobrança real é criada. O guia detalhado (fluxos, webhooks, conciliação, CSP, sandbox) está em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+A integração está **completa e desligada por padrão**. Enquanto as flags estiverem `false` — e enquanto a migração não estiver aplicada no ambiente —, a tela informa que o pagamento está indisponível e nenhuma cobrança real é criada. O guia detalhado (fluxos, webhooks, conciliação, CSP, sandbox) está em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
 
 ### Ordem segura de ativação
 
@@ -131,7 +117,7 @@ A integração está **completa e desligada por padrão**. Enquanto as flags est
 
 3. **Webhook** no painel do Mercado Pago: `<APP_URL>/api/webhooks/mercadopago`, tópicos **Order/orders**, **payment/Pagamentos**, **subscription_preapproval** e **subscription_authorized_payment**. Copie a chave secreta do webhook para `MERCADOPAGO_WEBHOOK_SECRET` (sem ela a rota responde 503). Detalhe em `docs/PAGAMENTOS.md` §4.
 4. **CSP**: já implementada em `next.config.ts` (escopo `https://*.mercadopago.com` em `script-src`, `frame-src`, `connect-src`, `img-src`). Nenhuma ação manual; a seção §6.1 de `docs/PAGAMENTOS.md` explica como validar o CardForm.
-5. **Flags, uma de cada vez**, testando em sandbox: `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois `MERCADOPAGO_CARD_RECURRING_ENABLED` (e `MERCADOPAGO_CARD_ONEOFF_ENABLED` só se o cartão avulso for usado). Reverta a flag se o teste falhar; o Pix manual permanece como contingência.
+5. **Flags, uma de cada vez**, testando em sandbox: `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois `MERCADOPAGO_CARD_RECURRING_ENABLED` (e `MERCADOPAGO_CARD_ONEOFF_ENABLED` só se o cartão avulso for usado). Reverta a flag se o teste falhar; a tela volta a informar indisponibilidade até a flag ser religada.
 6. **Conciliação**: o Hobby da Vercel não permite cron horário — use agendador externo chamando `GET <APP_URL>/api/cron/payments` a cada hora com `Authorization: Bearer <CRON_SECRET>`. Sem o segredo a rota responde 503; a rotina é idempotente e não cobra duas vezes.
 
 ### Como saber que está no ar
@@ -186,7 +172,7 @@ Sem nenhum dos dois, a tela informa que o envio não está habilitado — não h
 - [ ] `npx prisma migrate status` sem pendências e `prisma migrate deploy` aplicado
 - [ ] Administrador global criado e senha guardada em cofre
 - [ ] SMTP testado **ou** caixa Gmail central conectada em `/admin/email` (recuperação e redefinição)
-- [ ] QR Code Pix original publicado e código conferido
+- [ ] Mercado Pago configurado (credenciais, webhook, flags) e cobrança Pix/cartão validada em sandbox
 - [ ] `LEGAL_*` preenchido e textos revisados juridicamente
 - [ ] `SUPPORT_EMAIL`/`SUPPORT_WHATSAPP` reais
 - [ ] IA configurada ou decisão explícita de mantê-la desativada
@@ -197,5 +183,5 @@ Sem nenhum dos dois, a tela informa que o envio não está habilitado — não h
 - [ ] `CRON_SECRET` definido e agendador externo horário chamando `GET /api/cron/payments`
 - [x] CSP liberando o escopo `*.mercadopago.com` (implementada em `next.config.ts`; validar o CardForm no sandbox)
 - [ ] Flags do Mercado Pago ligadas uma a uma e testadas em sandbox
-- [ ] Teste manual: cadastro → onboarding → assinatura → confirmação manual → módulos → logout
+- [ ] Teste manual: cadastro → onboarding → assinatura → pagamento Pix/cartão em sandbox → módulos → logout
 - [ ] Teste manual no sandbox: Pix via Orders (webhook + “verificar agora”) e cartão recorrente (criação, cobrança, cancelamento)
