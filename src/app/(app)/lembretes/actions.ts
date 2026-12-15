@@ -57,15 +57,16 @@ async function setStatus(formData: FormData, status: ReminderStatus): Promise<vo
 
   const reminder = await db.reminder.findFirst({
     where: { id, companyId },
-    select: { id: true, createdById: true, assignedToId: true },
+    select: { id: true, status: true, createdById: true, assignedToId: true },
   });
   if (!reminder) return;
   if (!isManager(session.membership.role) && reminder.createdById !== session.user.id && reminder.assignedToId !== session.user.id) return;
 
-  await db.reminder.update({
-    where: { id },
+  const changed = await db.reminder.updateMany({
+    where: { id, companyId, status: reminder.status },
     data: { status, completedAt: status === "CONCLUIDO" ? new Date() : null },
   });
+  if (changed.count !== 1) return;
 
   await audit({
     companyId,
@@ -99,7 +100,7 @@ export async function snoozeReminderAction(formData: FormData): Promise<void> {
 
   const reminder = await db.reminder.findFirst({
     where: { id, companyId },
-    select: { id: true, dueAt: true, createdById: true, assignedToId: true },
+    select: { id: true, dueAt: true, status: true, createdById: true, assignedToId: true },
   });
   if (!reminder) return;
   if (!isManager(session.membership.role) && reminder.createdById !== session.user.id && reminder.assignedToId !== session.user.id) return;
@@ -107,7 +108,11 @@ export async function snoozeReminderAction(formData: FormData): Promise<void> {
   const base = reminder.dueAt && reminder.dueAt.getTime() > Date.now() ? reminder.dueAt : new Date();
   const next = new Date(base.getTime() + 86_400_000);
 
-  await db.reminder.update({ where: { id }, data: { dueAt: next, status: "PENDENTE", completedAt: null } });
+  const changed = await db.reminder.updateMany({
+    where: { id, companyId, status: reminder.status, dueAt: reminder.dueAt },
+    data: { dueAt: next, status: "PENDENTE", completedAt: null },
+  });
+  if (changed.count !== 1) return;
 
   await audit({
     companyId,
