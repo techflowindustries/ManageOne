@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const STATE_COOKIE = "manageone_gmail_oauth_state";
-const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"];
 
 type TokenResponse = {
   access_token?: string;
@@ -76,7 +76,7 @@ export async function GET(request: NextRequest) {
     if (!email || !email.includes("@")) return response("/admin?gmail=profile_invalid");
 
     const grantedScopes = (tokens.scope ?? "").split(" ").filter(Boolean);
-    if (!grantedScopes.includes(GMAIL_SCOPE)) return response("/admin?gmail=scope_missing");
+    if (!GMAIL_SCOPES.every((scope) => grantedScopes.includes(scope))) return response("/admin?gmail=scope_missing");
 
     const encryptedRefreshToken = encryptGmailToken(tokens.refresh_token);
     await db.gmailMailbox.upsert({
