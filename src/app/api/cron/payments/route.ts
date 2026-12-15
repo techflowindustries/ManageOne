@@ -5,6 +5,10 @@ import { audit } from "@/lib/audit";
 import { CRON_SECRET } from "@/lib/config";
 import { processWebhook } from "@/lib/payments/webhook-processor";
 import { reconcileRecurringSubscription } from "@/lib/payments/subscriptions";
+import {
+  buildPixReconciliationCursorWhere,
+  nextPixReconciliationCursor,
+} from "@/lib/payments/reconciliation-cursor";
 
 /**
  * Conciliação agendada.
@@ -24,6 +28,7 @@ export const runtime = "nodejs";
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 const PIX_EXPIRY_GRACE_MS = 2 * 60 * 60 * 1000;
+const PIX_RECONCILIATION_BATCH_SIZE = 50;
 
 function json(payload: Record<string, unknown>, status = 200) {
   return NextResponse.json(payload, { status, headers: NO_STORE });
@@ -79,21 +84,34 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Persistent keyset cursor: each run advances through the full queue in
+  // bounded batches instead of repeatedly selecting the same first 50 rows.
+  const reconciliationCursor = await db.paymentReconciliationCursor.upsert({
+    where: { id: "pix" },
+    create: { id: "pix" },
+    update: {},
+  });
+
   const pendingOrders = await db.payment.findMany({
     where: {
-      provider: "mercadopago",
-      providerOrderId: { not: null },
-      OR: [
-        { status: "PENDENTE" },
-        // Uma cobrança marcada RECUSADO localmente ainda pode ter sido paga
-        // no provedor (Pix pago no limite da expiração ou webhook perdido).
-        // Reconsulta por até 7 dias — sem isso o pagamento nunca é reconhecido.
-        { status: "RECUSADO", createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } },
+      AND: [
+        {
+          provider: "mercadopago",
+          providerOrderId: { not: null },
+          OR: [
+            { status: "PENDENTE" },
+            // Uma cobrança marcada RECUSADO localmente ainda pode ter sido paga
+            // no provedor (Pix pago no limite da expiração ou webhook perdido).
+            // Reconsulta por até 7 dias — sem isso o pagamento nunca é reconhecido.
+            { status: "RECUSADO", createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } },
+          ],
+        },
+        buildPixReconciliationCursorWhere(reconciliationCursor),
       ],
     },
-    orderBy: { createdAt: "asc" },
-    take: 50,
-    select: { id: true, companyId: true, providerOrderId: true, pixExpiresAt: true, status: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: PIX_RECONCILIATION_BATCH_SIZE,
+    select: { id: true, companyId: true, providerOrderId: true, pixExpiresAt: true, status: true, createdAt: true },
   });
 
   for (const payment of pendingOrders) {
@@ -127,6 +145,18 @@ export async function GET(request: NextRequest) {
       );
     }
   }
+
+  // Compare-and-set prevents overlapping cron invocations from overwriting
+  // a cursor that another invocation has already advanced.
+  const nextCursor = nextPixReconciliationCursor(pendingOrders, PIX_RECONCILIATION_BATCH_SIZE);
+  await db.paymentReconciliationCursor.updateMany({
+    where: {
+      id: "pix",
+      lastCreatedAt: reconciliationCursor.lastCreatedAt,
+      lastPaymentId: reconciliationCursor.lastPaymentId,
+    },
+    data: nextCursor,
+  });
 
   await audit({
     companyId: null,

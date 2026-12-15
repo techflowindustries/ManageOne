@@ -653,6 +653,15 @@ model Payment {
   @@index([companyId, createdAt])
   @@index([status])
   @@index([paidAt])
+  @@index([provider, status, createdAt, id])
+}
+
+/// Singleton cursor for fair, bounded Pix reconciliation batches.
+model PaymentReconciliationCursor {
+  id             String   @id @default("pix")
+  lastCreatedAt  DateTime?
+  lastPaymentId  String?
+  updatedAt      DateTime @updatedAt
 }
 
 /**
