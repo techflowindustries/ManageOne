@@ -28,16 +28,38 @@ function decodeGmailBody(data: string): string {
   return Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
 }
 
-function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([\da-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)));
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+const MAX_CODE_POINT = 0x10ffff;
+
+function decodeCodePoint(digits: string, radix: 10 | 16, fallback: string): string {
+  const codePoint = Number.parseInt(digits, radix);
+  if (!Number.isFinite(codePoint) || codePoint < 0 || codePoint > MAX_CODE_POINT) return fallback;
+  return String.fromCodePoint(codePoint);
+}
+
+/**
+ * Decodifica entidades HTML em uma única passada sobre o texto original.
+ * Substituições sequenciais (`&amp;` antes de `&lt;`) decodificariam
+ * `&amp;lt;` duas vezes; aqui cada entidade é resolvida só uma vez.
+ */
+export function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(#[xX][\da-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, entity: string) => {
+    if (entity.startsWith("#x") || entity.startsWith("#X")) {
+      return decodeCodePoint(entity.slice(2), 16, match);
+    }
+    if (entity.startsWith("#")) {
+      return decodeCodePoint(entity.slice(1), 10, match);
+    }
+    return NAMED_HTML_ENTITIES[entity.toLowerCase()] ?? match;
+  });
 }
 
 function htmlToText(html: string): string {
