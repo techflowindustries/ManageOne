@@ -12,6 +12,7 @@ import { getClientIp, getUserAgent } from "@/lib/auth/session";
 import { safeNextPath } from "@/lib/permissions";
 import { APP_URL } from "@/lib/config";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
+import { sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/action-state";
 
@@ -276,11 +277,26 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
 
   const link = `${APP_URL}/redefinir-senha?token=${encodeURIComponent(token)}`;
 
-  if (isSmtpConfigured()) {
-    await sendPasswordResetEmail({ to: user.email, name: user.name, link }).catch((error) => {
-      console.error("[forgot-password] falha ao enviar e-mail", error);
-    });
+  try {
+    // Preferir a caixa Gmail central do Manage One; SMTP permanece como fallback.
+    await sendPlatformGmailPasswordResetEmail({ to: user.email, name: user.name, link });
     return { success: genericSuccess };
+  } catch (gmailError) {
+    if (isSmtpConfigured()) {
+      try {
+        await sendPasswordResetEmail({ to: user.email, name: user.name, link });
+        return { success: genericSuccess };
+      } catch (smtpError) {
+        console.error("[forgot-password] falha nos provedores de e-mail", {
+          gmail: gmailError instanceof Error ? gmailError.message : "erro",
+          smtp: smtpError instanceof Error ? smtpError.message : "erro",
+        });
+      }
+    } else {
+      console.error("[forgot-password] envio indisponível", gmailError instanceof Error ? gmailError.message : "erro");
+    }
+    await db.passwordResetToken.deleteMany({ where: { userId: user.id, tokenHash: hashToken(token), usedAt: null } });
+    return { success: "Não foi possível enviar o e-mail de recuperação agora. Tente novamente mais tarde ou fale com o suporte." };
   }
 
   if (process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true") {
