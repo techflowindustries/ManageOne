@@ -662,6 +662,14 @@ model Payment {
  * Mercado Pago reenvie por 15 minutos seguidos. Uma tentativa que falhou fica
  * com `processedAt` nulo e pode ser repetida.
  */
+model PaymentReconciliationCursor {
+  /// Singleton cursor for fair, bounded Pix reconciliation batches.
+  id             String   @id @default("pix")
+  lastCreatedAt  DateTime?
+  lastPaymentId  String?
+  updatedAt      DateTime @updatedAt
+}
+
 model WebhookEvent {
   id          String    @id @default(cuid())
   provider    String
