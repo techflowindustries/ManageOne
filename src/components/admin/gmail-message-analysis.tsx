@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Sparkles, Loader2 } from "lucide-react";
 
-type Analysis = {
+export type GmailMessageAnalysisResult = {
   summary: string;
   category: "Financeiro" | "Clientes" | "Suporte" | "Parcerias" | "Outros";
   priority: "Alta" | "Normal";
@@ -12,8 +12,14 @@ type Analysis = {
   requiresReply: boolean;
 };
 
-export function GmailMessageAnalysis({ messageId }: { messageId: string }) {
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+export function GmailMessageAnalysis({
+  messageId,
+  onAnalysis,
+}: {
+  messageId: string;
+  onAnalysis?: (analysis: GmailMessageAnalysisResult) => void;
+}) {
+  const [analysis, setAnalysis] = useState<GmailMessageAnalysisResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -29,7 +35,9 @@ export function GmailMessageAnalysis({ messageId }: { messageId: string }) {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Não foi possível analisar.");
-      setAnalysis(payload.analysis as Analysis);
+      const result = payload.analysis as GmailMessageAnalysisResult;
+      setAnalysis(result);
+      onAnalysis?.(result);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Falha ao analisar o e-mail.");
     } finally {
