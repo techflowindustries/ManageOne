@@ -8,9 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
-import { PixPaymentPanel } from "@/components/pix/pix-payment-panel";
 import { PixRenewCard } from "@/components/pix/pix-renew-card";
-import { PixAutoPanel, type PendingPixCharge } from "@/components/pix/pix-auto-panel";
 import { PixOrderPanel, type BillingPixCharge } from "@/components/billing/pix-order-panel";
 import { CardSubscriptionForm } from "@/components/billing/card-subscription-form";
 import { RecurringControls } from "@/components/billing/recurring-controls";
@@ -24,7 +22,6 @@ import {
   MERCADOPAGO_CHECKOUT_ENABLED,
   MP_CARD_RECURRING_ENABLED,
   MP_PIX_ORDERS_ENABLED,
-  PIX_AUTOMATIC_ENABLED,
   PIX_PROVIDER,
   PLAN_NAME,
   PLAN_PRICE_CENTS,
@@ -136,15 +133,6 @@ export default async function SubscriptionPage() {
     : null;
 
   /** Painel Pix do fluxo legado (quando as Orders novas estão desligadas). */
-  const legacyPixCharge: PendingPixCharge | null = pendingPix?.pixCode
-    ? {
-        pixCode: pendingPix.pixCode,
-        pixQrBase64: pendingPix.pixQrBase64,
-        expiresAt: pendingPix.pixExpiresAt?.toISOString() ?? null,
-        amountCents: pendingPix.amountCents,
-      }
-    : null;
-
   const pixPane = MP_PIX_ORDERS_ENABLED ? (
     pixAllowed ? (
       <PixOrderPanel charge={pixCharge} amountCents={pixTestMode ? 5000 : amountCents} enabled testMode={pixTestMode} />
@@ -154,10 +142,11 @@ export default async function SubscriptionPage() {
         mesma mensalidade seja cobrada duas vezes. O acesso continua até o fim do período já pago.
       </Alert>
     )
-  ) : PIX_AUTOMATIC_ENABLED ? (
-    <PixAutoPanel charge={legacyPixCharge} amountCents={amountCents} />
   ) : (
-    <PixPaymentPanel awaitingConfirmation={subscription?.status === "AGUARDANDO_PAGAMENTO"} amountCents={amountCents} />
+    <Alert tone="warning" title="Pix temporariamente indisponível">
+      O pagamento por Pix será liberado assim que a integração de pagamentos estiver configurada e validada.
+      Nenhum código Pix estático será exibido para evitar direcionar pagamentos a uma conta incorreta.
+    </Alert>
   );
 
   const cardPane = PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED ? (
