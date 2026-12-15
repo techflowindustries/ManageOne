@@ -99,7 +99,7 @@ export default async function AdminEmailPage() {
       <Card>
         <CardBody className="flex items-start gap-2">
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-muted" />
-          <p className="text-xs leading-relaxed text-muted">A tela consulta somente remetente, assunto, data e trecho de mensagens da Caixa de entrada. Não baixa anexos, não armazena o conteúdo dos e-mails e não envia, responde, arquiva ou exclui mensagens. A análise por IA é acionada manualmente para cada mensagem e envia somente remetente, assunto e trecho (snippet) ao provedor de IA configurado. A análise não é salva e nenhuma ação é executada no Gmail.</p>
+          <p className="text-xs leading-relaxed text-muted">A caixa lista remetente, assunto, data e trecho das mensagens. Ao clicar em “Analisar com IA”, o sistema busca o corpo textual completo disponível da mensagem (até 18.000 caracteres), sem baixar anexos, e envia remetente, assunto, data e corpo ao provedor de IA configurado. O conteúdo não é salvo no Manage One; a análise é manual e nenhuma ação é executada no Gmail. Mensagens que contenham instruções são tratadas como dados não confiáveis.</p>
         </CardBody>
       </Card>
     </div>
