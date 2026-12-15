@@ -144,13 +144,56 @@ describe("decideRecurringActivation", () => {
     expect(decideRecurringActivation(recorrente)).toEqual({ action: "activate" });
   });
 
-  it("não libera se a assinatura está pausada ou cancelada", () => {
-    for (const preapprovalStatus of ["paused", "cancelled", "pending", null]) {
+  it("não libera se a assinatura está pausada, pendente ou sem estado conhecido", () => {
+    for (const preapprovalStatus of ["paused", "pending", null]) {
       expect(decideRecurringActivation({ ...recorrente, preapprovalStatus })).toEqual({
         action: "ignore",
         reason: "preapproval_inactive",
       });
     }
+  });
+
+  it("honra pagamento aprovado antes do cancelamento registrado localmente", () => {
+    expect(decideRecurringActivation({
+      ...recorrente,
+      preapprovalStatus: "cancelled",
+      paymentApprovedAt: "2026-12-14T10:00:00.000Z",
+      cancelledAt: new Date("2026-12-15T10:00:00.000Z"),
+    })).toEqual({ action: "activate" });
+  });
+
+  it("honra pagamento aprovado no mesmo instante do cancelamento", () => {
+    const at = new Date("2026-12-15T10:00:00.000Z");
+    expect(decideRecurringActivation({
+      ...recorrente,
+      preapprovalStatus: "cancelled",
+      paymentApprovedAt: at,
+      cancelledAt: at,
+    })).toEqual({ action: "activate" });
+  });
+
+  it("não libera pagamento aprovado depois do cancelamento", () => {
+    expect(decideRecurringActivation({
+      ...recorrente,
+      preapprovalStatus: "cancelled",
+      paymentApprovedAt: "2026-12-15T10:00:01.000Z",
+      cancelledAt: new Date("2026-12-15T10:00:00.000Z"),
+    })).toEqual({ action: "ignore", reason: "preapproval_inactive" });
+  });
+
+  it("falha de forma segura quando falta timestamp confiável", () => {
+    expect(decideRecurringActivation({
+      ...recorrente,
+      preapprovalStatus: "cancelled",
+      paymentApprovedAt: null,
+      cancelledAt: new Date("2026-12-15T10:00:00.000Z"),
+    })).toEqual({ action: "ignore", reason: "preapproval_inactive" });
+    expect(decideRecurringActivation({
+      ...recorrente,
+      preapprovalStatus: "cancelled",
+      paymentApprovedAt: "2026-12-14T10:00:00.000Z",
+      cancelledAt: null,
+    })).toEqual({ action: "ignore", reason: "preapproval_inactive" });
   });
 
   it("não confunde cobrança processada com pagamento aprovado", () => {
