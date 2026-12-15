@@ -204,7 +204,28 @@ export async function analyzePlatformGmailMessage(messageId: string): Promise<Gm
   });
 
   if (!response.ok) {
-    console.error("[gmail/analysis] provedor de IA respondeu", response.status);
+    const errorBody = await response.text().catch(() => "");
+    let providerCode = "";
+    let providerType = "";
+    let providerMessage = "";
+    try {
+      const parsedError = JSON.parse(errorBody) as {
+        error?: { code?: string | number; type?: string; message?: string };
+        message?: string;
+      };
+      providerCode = String(parsedError.error?.code ?? "");
+      providerType = String(parsedError.error?.type ?? "");
+      providerMessage = String(parsedError.error?.message ?? parsedError.message ?? "");
+    } catch {
+      providerMessage = errorBody.slice(0, 300);
+    }
+    // Registra apenas diagnóstico do provedor; nunca registra prompt, e-mail ou credenciais.
+    console.error("[gmail/analysis] erro do provedor", {
+      status: response.status,
+      code: providerCode.slice(0, 80),
+      type: providerType.slice(0, 80),
+      message: providerMessage.replace(/Bearer\\s+\\S+/gi, "[redacted]").slice(0, 300),
+    });
     throw new Error("O provedor de IA não conseguiu analisar esta mensagem.");
   }
 
