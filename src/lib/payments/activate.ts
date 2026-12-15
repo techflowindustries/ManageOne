@@ -137,7 +137,13 @@ export async function activatePayment(input: ActivationInput): Promise<Activatio
             ? subscription.lastPaymentAt
             : input.paidAt,
         suspendedAt: null,
-        ...(input.preserveCancellationAt ? {} : { cancelledAt: null }),
+        // Uma cobrança nova paga reabre a assinatura e desfaz um cancelamento
+        // agendado (inclusive o de assinatura Pix/legada). A exceção é a
+        // cobrança recorrente aprovada antes do cancelamento, que preserva o
+        // registro para conciliação.
+        ...(input.preserveCancellationAt
+          ? {}
+          : { cancelledAt: null, cancelAtPeriodEnd: false }),
         // Uma cobrança recebida reabre a assinatura, mas não altera o modo de
         // cobrança escolhido pelo cliente (Pix ou cartão recorrente).
       },

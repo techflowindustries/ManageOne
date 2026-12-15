@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   startRecurringSubscription: vi.fn(),
   reconcileRecurringSubscription: vi.fn(),
   cancelRecurringSubscription: vi.fn(),
+  cancelNonRecurringSubscription: vi.fn(),
   syncPreapproval: vi.fn(),
   processWebhook: vi.fn(),
   activatePayment: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock("@/lib/payments/mercadopago/orders", () => ({
   PIX_TEST_ORDER_AMOUNT_CENTS: 5000,
 }));
 vi.mock("@/lib/payments/subscriptions", () => ({
+  cancelNonRecurringSubscription: mocks.cancelNonRecurringSubscription,
   cancelRecurringSubscription: mocks.cancelRecurringSubscription,
   reconcileRecurringSubscription: mocks.reconcileRecurringSubscription,
   startRecurringSubscription: mocks.startRecurringSubscription,
@@ -74,9 +76,12 @@ vi.mock("@/lib/payments/subscriptions", () => ({
 vi.mock("@/lib/payments/webhook-processor", () => ({ processWebhook: mocks.processWebhook }));
 vi.mock("@/lib/payments/activate", () => ({ activatePayment: mocks.activatePayment }));
 
-const { createPixOrderAction, refreshPixOrderAction, subscribeWithCardAction } = await import(
-  "@/app/(app)/assinatura/billing-actions"
-);
+const {
+  cancelNonRecurringAction,
+  createPixOrderAction,
+  refreshPixOrderAction,
+  subscribeWithCardAction,
+} = await import("@/app/(app)/assinatura/billing-actions");
 
 function baseSubscription(overrides: Record<string, unknown> = {}) {
   return {
@@ -318,5 +323,80 @@ describe("checkout cartão recorrente (Assinaturas)", () => {
     expect(result.error).toMatch(/não está habilitada/i);
     expect(mocks.consumeRateLimit).not.toHaveBeenCalled();
     expect(mocks.startRecurringSubscription).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancelamento de assinatura sem recorrência (Pix/legado)", () => {
+  it("cancela usando a empresa da sessão e informa até quando o acesso continua", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      baseSubscription({ status: "ATIVA", currentPeriodEnd: new Date("2027-01-12T12:00:00.000Z") }),
+    );
+    mocks.cancelNonRecurringSubscription.mockResolvedValue({
+      ok: true,
+      alreadyCancelled: false,
+      status: "ATIVA",
+      cancelAtPeriodEnd: true,
+      keepAccessUntil: new Date("2027-01-12T12:00:00.000Z"),
+    });
+
+    const form = new FormData();
+    form.set("companyId", "empresa_atacada");
+    const result = await cancelNonRecurringAction({}, form);
+
+    expect(mocks.cancelNonRecurringSubscription).toHaveBeenCalledWith({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+    expect(result.success).toMatch(/Assinatura cancelada/);
+    expect(result.success).toMatch(/12\/01\/2027/);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/assinatura");
+  });
+
+  it("bloqueia funcionário e não chama o serviço", async () => {
+    mocks.requireMembership.mockResolvedValue({
+      sessionId: "session_1",
+      user: { id: "user_2", email: "func@example.com", name: "Func" },
+      membership: { companyId: "company_1", role: "FUNCIONARIO" },
+      subscription: null,
+    });
+
+    const result = await cancelNonRecurringAction({}, new FormData());
+
+    expect(result.error).toMatch(/Apenas o proprietário/i);
+    expect(mocks.cancelNonRecurringSubscription).not.toHaveBeenCalled();
+  });
+
+  it("não usa o fluxo legado para assinatura recorrente no cartão", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      baseSubscription({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+      }),
+    );
+
+    const result = await cancelNonRecurringAction({}, new FormData());
+
+    expect(result.error).toMatch(/recorrente no cartão/i);
+    expect(mocks.cancelNonRecurringSubscription).not.toHaveBeenCalled();
+  });
+
+  it("repassa a mensagem do serviço e trata cancelamento já registrado", async () => {
+    mocks.cancelNonRecurringSubscription.mockResolvedValueOnce({
+      ok: false,
+      reason: "A assinatura foi alterada por outra operação. Atualize a página.",
+    });
+    const failed = await cancelNonRecurringAction({}, new FormData());
+    expect(failed.error).toMatch(/alterada por outra operação/);
+
+    mocks.cancelNonRecurringSubscription.mockResolvedValueOnce({
+      ok: true,
+      alreadyCancelled: true,
+      status: "ATIVA",
+      cancelAtPeriodEnd: true,
+      keepAccessUntil: new Date("2027-01-12T12:00:00.000Z"),
+    });
+    const already = await cancelNonRecurringAction({}, new FormData());
+    expect(already.info).toMatch(/já está cancelada/i);
   });
 });

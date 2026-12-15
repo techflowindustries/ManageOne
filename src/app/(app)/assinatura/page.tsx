@@ -11,6 +11,7 @@ import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/tab
 import { PixOrderPanel, type BillingPixCharge } from "@/components/billing/pix-order-panel";
 import { CardSubscriptionForm } from "@/components/billing/card-subscription-form";
 import { RecurringControls } from "@/components/billing/recurring-controls";
+import { LegacyCancellationControls } from "@/components/billing/legacy-cancellation";
 import { PreviewSubscriptionSimulator } from "@/components/billing/preview-subscription-simulator";
 import { BillingTabs } from "@/components/billing/billing-tabs";
 import {
@@ -30,7 +31,13 @@ import {
 } from "@/lib/config";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
-import { canStartPix, hasActiveAccess, isRecurringActive, resolveNextChargeAt } from "@/lib/payments/billing-rules";
+import {
+  canStartPix,
+  hasActiveAccess,
+  isNonRecurringSubscription,
+  isRecurringActive,
+  resolveNextChargeAt,
+} from "@/lib/payments/billing-rules";
 import type { BillingMode, PaymentMethod, PaymentStatus } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Assinatura" };
@@ -118,6 +125,10 @@ export default async function SubscriptionPage() {
   const recurringActive = isRecurringActive(subscription);
   const isSimulatedRecurring = Boolean(subscription?.providerPreapprovalId?.startsWith("preview_sim_"));
   const recurringCancelled = (subscription?.providerStatus ?? "").toLowerCase() === "cancelled";
+  const nonRecurring = isNonRecurringSubscription(subscription);
+  const periodRemaining = Boolean(
+    subscription?.currentPeriodEnd && subscription.currentPeriodEnd.getTime() > now.getTime(),
+  );
   const pixAllowed = canStartPix(subscription);
   const nextCharge = resolveNextChargeAt(subscription?.nextChargeAt ?? null, subscription?.currentPeriodEnd ?? null);
 
@@ -326,6 +337,19 @@ export default async function SubscriptionPage() {
         ]}
       />
 
+      {nonRecurring && subscription ? (
+        <LegacyCancellationControls
+          accessUntil={
+            periodRemaining && subscription.currentPeriodEnd
+              ? formatDate(subscription.currentPeriodEnd)
+              : null
+          }
+          cancelledAtLabel={subscription.cancelledAt ? formatDateTime(subscription.cancelledAt) : null}
+          cancelAtPeriodEnd={subscription.cancelAtPeriodEnd}
+          closed={subscription.status === "CANCELADA"}
+        />
+      ) : null}
+
       {!active ? (
         <Alert tone="warning" title="Acesso operacional suspenso">
           O período pago terminou. Regularize a mensalidade para liberar os módulos novamente — os
@@ -404,7 +428,17 @@ export default async function SubscriptionPage() {
           <CreditCard size={13} aria-hidden /> Cancelamento
         </p>
         <p className="mt-1">
-          Para encerrar a assinatura, cancele a cobrança automática acima ou abra um chamado no{" "}
+          Para encerrar a assinatura,{" "}
+          {recurringActive ? (
+            "cancele a cobrança automática acima"
+          ) : nonRecurring ? (
+            <>
+              use o botão <span className="font-medium text-ink">Cancelar assinatura</span> acima
+            </>
+          ) : (
+            "abra um chamado"
+          )}{" "}
+          ou fale com o{" "}
           <Link href="/suporte" className="font-medium text-brand hover:text-brand-strong">
             suporte
           </Link>
