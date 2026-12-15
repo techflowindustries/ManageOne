@@ -9,6 +9,7 @@ type Analysis = {
   priority: "Alta" | "Normal";
   nextAction: string;
   replyDraft: string;
+  requiresReply: boolean;
 };
 
 export function GmailMessageAnalysis({ messageId }: { messageId: string }) {
@@ -47,6 +48,7 @@ export function GmailMessageAnalysis({ messageId }: { messageId: string }) {
         <div className="space-y-2 rounded-lg border border-line bg-slate-50 p-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-ink">Análise da IA</span>
+            <span className={analysis.requiresReply ? "rounded-full bg-amber-50 px-2 py-1 font-medium text-amber-800" : "rounded-full bg-emerald-50 px-2 py-1 font-medium text-emerald-800"}>{analysis.requiresReply ? "Precisa de resposta" : "Não precisa de resposta"}</span>
             <span className="rounded-full bg-white px-2 py-1 text-slate-700">{analysis.category}</span>
             <span className={analysis.priority === "Alta" ? "rounded-full bg-rose-50 px-2 py-1 font-medium text-rose-700" : "rounded-full bg-white px-2 py-1 text-slate-600"}>{analysis.priority === "Alta" ? "Prioridade alta" : "Prioridade normal"}</span>
           </div>
