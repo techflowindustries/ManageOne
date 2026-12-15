@@ -252,8 +252,8 @@ export async function updateQuoteStatusAction(_prev: ActionState, formData: Form
     return { error: "Somente proprietário ou administrador pode aprovar ou recusar orçamentos." };
   }
 
-  await db.quote.update({
-    where: { id: quote.id },
+  const updated = await db.quote.updateMany({
+    where: { id: quote.id, companyId, status: quote.status },
     data: {
       status: next,
       ...(next === "ENVIADO" ? { sentAt: new Date() } : {}),
@@ -261,6 +261,9 @@ export async function updateQuoteStatusAction(_prev: ActionState, formData: Form
       ...(next === "RASCUNHO" ? { decidedAt: null, sentAt: null } : {}),
     },
   });
+  if (updated.count !== 1) {
+    return { error: "O orçamento foi alterado por outra operação. Atualize a página e tente novamente." };
+  }
 
   if (next === "APROVADO") {
     await db.customer.update({ where: { id: quote.customerId }, data: { lastInteractionAt: new Date() } });
