@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 export type PixReconciliationPosition = {
   createdAt: Date;
   id: string;
@@ -14,7 +16,7 @@ export type PixReconciliationCursor = {
  */
 export function buildPixReconciliationCursorWhere(
   cursor: PixReconciliationCursor,
-): Record<string, unknown> {
+): Prisma.PaymentWhereInput {
   if (!cursor.lastCreatedAt || !cursor.lastPaymentId) return {};
 
   return {
