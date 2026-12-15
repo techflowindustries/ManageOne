@@ -179,6 +179,9 @@ export async function createStockMovementAction(_prev: ActionState, formData: Fo
   if (!product) return { error: "Produto não encontrado nesta empresa." };
 
   const type = data.type as StockMovementType;
+  if (type === "AJUSTE" && !isManager(session.membership.role)) {
+    return { fieldErrors: { type: "Somente proprietário ou administrador pode fazer ajustes manuais de saldo." } };
+  }
   if ((type === "ENTRADA" || type === "SAIDA") && data.quantity <= 0) {
     return { fieldErrors: { quantity: "Informe uma quantidade maior que zero." } };
   }
