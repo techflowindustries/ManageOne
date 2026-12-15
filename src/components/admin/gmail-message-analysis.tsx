@@ -8,6 +8,7 @@ type Analysis = {
   category: "Financeiro" | "Clientes" | "Suporte" | "Parcerias" | "Outros";
   priority: "Alta" | "Normal";
   nextAction: string;
+  replyDraft: string;
 };
 
 export function GmailMessageAnalysis({ messageId }: { messageId: string }) {
@@ -51,6 +52,20 @@ export function GmailMessageAnalysis({ messageId }: { messageId: string }) {
           </div>
           <p className="text-sm leading-relaxed text-ink">{analysis.summary}</p>
           <p className="text-xs leading-relaxed text-muted"><strong>Próxima ação sugerida:</strong> {analysis.nextAction}</p>
+          <div className="space-y-2 rounded-md border border-line bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-xs text-ink">Resposta sugerida (rascunho)</strong>
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard.writeText(analysis.replyDraft)}
+                className="text-xs font-medium text-brand underline underline-offset-2"
+              >
+                Copiar resposta
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{analysis.replyDraft}</p>
+            <p className="text-[11px] text-muted">Revise as informações antes de usar. Esta resposta não foi enviada.</p>
+          </div>
           <button type="button" onClick={analyze} disabled={loading} className="text-xs font-medium text-brand underline underline-offset-2 disabled:opacity-60">{loading ? "Atualizando..." : "Refazer análise"}</button>
         </div>
       )}
