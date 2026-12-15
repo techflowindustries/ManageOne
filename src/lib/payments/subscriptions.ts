@@ -153,6 +153,7 @@ export async function startRecurringSubscription(input: {
         cardBrand: adopted.paymentMethodId ?? subscription.cardBrand,
         nextChargeAt,
         cancelAtPeriodEnd: false,
+        cancelledAt: null,
       },
     });
 
