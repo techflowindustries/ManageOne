@@ -148,6 +148,7 @@ export default async function ProductDetailPage({ params, searchParams }: { para
               currentQuantity={product.quantity}
               minStock={product.minStock}
               allowNegativeStock={settings?.allowNegativeStock ?? false}
+              manager={manager}
             />
           </CardBody>
         </Card>
