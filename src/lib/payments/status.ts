@@ -166,17 +166,38 @@ export type RecurringActivationInput = CommonChecks & {
   preapprovalStatus: string | null | undefined;
   /** Status do pagamento subjacente (`/v1/payments/{id}`), não da cobrança. */
   paymentStatus: string | null | undefined;
+  /** Data de aprovação devolvida pelo recurso autenticado de pagamento. */
+  paymentApprovedAt?: string | Date | null;
+  /** Data local do cancelamento iniciado pelo Manage One; nula se não comprovada. */
+  cancelledAt?: Date | null;
 };
 
 /**
  * Decide a ativação de uma cobrança recorrente.
  *
- * `authorized_payment.status = processed` não basta: exige a assinatura
- * `authorized` e o pagamento subjacente `approved`.
+ * `authorized_payment.status = processed` não basta: exige o pagamento
+ * subjacente `approved`. Se a assinatura foi cancelada pelo Manage One,
+ * só honraremos uma aprovação com timestamp comprovadamente anterior (ou
+ * simultâneo) ao cancelamento. Sem timestamp confiável, falha de forma segura.
  */
 export function decideRecurringActivation(input: RecurringActivationInput): ActivationDecision {
-  if (mapPreapprovalStatus(input.preapprovalStatus) !== "active") {
-    return { action: "ignore", reason: "preapproval_inactive" };
+  const preapprovalState = mapPreapprovalStatus(input.preapprovalStatus);
+  if (preapprovalState !== "active") {
+    const approvedAt = input.paymentApprovedAt instanceof Date
+      ? input.paymentApprovedAt
+      : input.paymentApprovedAt
+        ? new Date(input.paymentApprovedAt)
+        : null;
+    const validApprovedAt = approvedAt && !Number.isNaN(approvedAt.getTime());
+    const paidBeforeCancellation =
+      preapprovalState === "cancelled" &&
+      input.cancelledAt instanceof Date &&
+      !Number.isNaN(input.cancelledAt.getTime()) &&
+      validApprovedAt &&
+      approvedAt.getTime() <= input.cancelledAt.getTime();
+    if (!paidBeforeCancellation) {
+      return { action: "ignore", reason: "preapproval_inactive" };
+    }
   }
   if ((input.paymentStatus ?? "").trim().toLowerCase() !== "approved") {
     return { action: "ignore", reason: "not_paid" };
