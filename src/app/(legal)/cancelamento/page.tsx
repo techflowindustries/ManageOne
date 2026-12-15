@@ -1,16 +1,20 @@
 import type { Metadata } from "next";
 import { LegalLayout, LegalSection } from "@/components/legal/legal-layout";
-import { PLAN_PRICE_LABEL } from "@/lib/config";
+import { LEGAL_CONTACT_EMAIL, PLAN_PRICE_LABEL } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Política de cancelamento" };
 
 export default function CancellationPage() {
   return (
-    <LegalLayout title="Política de cancelamento" updatedAt="12 de dezembro de 2026">
+    <LegalLayout title="Política de cancelamento" updatedAt="15 de dezembro de 2026">
       <LegalSection title="1. Como cancelar">
         <p>
           O cancelamento pode ser solicitado pelo proprietário da conta na área de Assinatura, pelo
-          suporte ou pelo e-mail informado na página de contato. Não há fidelidade mínima.
+          suporte ou pelo e-mail{" "}
+          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`} className="font-medium text-brand hover:text-brand-strong">
+            {LEGAL_CONTACT_EMAIL}
+          </a>
+          . Não há fidelidade mínima.
         </p>
       </LegalSection>
 
@@ -24,16 +28,21 @@ export default function CancellationPage() {
 
       <LegalSection title="3. Reativação">
         <p>
-          A reativação pode ser feita a qualquer momento pelo pagamento de novo período via Pix. Após a
-          confirmação do recebimento, o acesso é restabelecido com o histórico preservado.
+          A reativação pode ser feita a qualquer momento na área de Assinatura, gerando uma nova cobrança
+          Pix ou cadastrando novamente um cartão de crédito para cobrança recorrente, conforme a forma
+          escolhida. Após a confirmação do pagamento pelo Mercado Pago, o acesso é restabelecido com o
+          histórico preservado.
         </p>
       </LegalSection>
 
       <LegalSection title="4. Pagamentos já realizados">
         <p>
           O plano custa {PLAN_PRICE_LABEL} por mês e é cobrado por período. Não há reembolso proporcional
-          de período já iniciado, salvo previsão legal obrigatória. O cancelamento interrompe as próximas
-          renovações.
+          de período já iniciado, salvo previsão legal obrigatória. Os pagamentos são processados pelo
+          Mercado Pago, por Pix ou por cartão de crédito recorrente, e não há cobrança nem confirmação
+          manual. O cancelamento interrompe as próximas renovações: no cartão recorrente, a cobrança
+          automática é encerrada junto ao Mercado Pago; no Pix, cada mensalidade é gerada por uma nova
+          cobrança e não há renovação automática.
         </p>
       </LegalSection>
 

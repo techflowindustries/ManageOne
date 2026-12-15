@@ -18,10 +18,9 @@ export function LegalLayout({
   children: React.ReactNode;
 }) {
   const pending = [
-    ["Nome ou razão social", LEGAL.companyName],
+    ["Razão social ou nome do fornecedor (se pessoa jurídica)", LEGAL.companyName],
     ["CNPJ ou CPF", LEGAL.cnpj],
     ["Endereço", LEGAL.address],
-    ["E-mail do encarregado de dados (DPO)", LEGAL.dpoEmail],
   ].filter(([, value]) => !value);
 
   return (

@@ -1,23 +1,39 @@
 import type { Metadata } from "next";
 import { LegalLayout, LegalSection } from "@/components/legal/legal-layout";
-import { LEGAL, PLAN_PRICE_LABEL } from "@/lib/config";
+import { LEGAL, LEGAL_CONTACT_EMAIL, LEGAL_DPO_NAME, PLAN_PRICE_LABEL } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Termos de uso" };
 
 export default function TermsPage() {
   return (
-    <LegalLayout title="Termos de uso" updatedAt="12 de dezembro de 2026">
+    <LegalLayout title="Termos de uso" updatedAt="15 de dezembro de 2026">
       <p>
-        Estes Termos regulam o uso da plataforma ManageOne, um sistema de gestão para pequenos negócios
-        que reúne clientes, agendamentos, orçamentos, estoque e ordens de serviço, com recursos de
-        inteligência artificial.
+        Estes Termos regulam o uso da plataforma ManageOne (nome comercial &ldquo;Manage One&rdquo;),
+        um sistema de gestão para pequenos negócios que reúne clientes, agendamentos, orçamentos,
+        estoque e ordens de serviço, com recursos de inteligência artificial.
       </p>
 
       <LegalSection title="1. Quem fornece o serviço">
         <p>
-          O ManageOne é operado por {LEGAL.companyName || "[PREENCHER: nome ou razão social]"},
-          inscrita no CNPJ/CPF {LEGAL.cnpj || "[PREENCHER: CNPJ ou CPF]"}, com endereço em{" "}
-          {LEGAL.address || "[PREENCHER: endereço]"}.
+          O ManageOne é operado por {LEGAL_DPO_NAME}, responsável legal pela plataforma.
+        </p>
+        <p>
+          {LEGAL.companyName
+            ? <>Razão social: {LEGAL.companyName}. </>
+            : <>Razão social: [PREENCHER: razão social, se pessoa jurídica]. </>}
+          {LEGAL.cnpj
+            ? <>CNPJ/CPF: {LEGAL.cnpj}. </>
+            : <>CNPJ/CPF: [PREENCHER: CNPJ ou CPF]. </>}
+          {LEGAL.address
+            ? <>Endereço: {LEGAL.address}.</>
+            : <>Endereço: [PREENCHER: endereço].</>}
+        </p>
+        <p>
+          Contato:{" "}
+          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`} className="font-medium text-brand hover:text-brand-strong">
+            {LEGAL_CONTACT_EMAIL}
+          </a>
+          .
         </p>
       </LegalSection>
 
@@ -72,7 +88,11 @@ export default function TermsPage() {
         <p>
           Buscamos manter a plataforma disponível de forma contínua, mas podem ocorrer interrupções
           programadas ou por falhas técnicas. O suporte é prestado pelos canais informados na página de
-          suporte.
+          suporte e pelo e-mail{" "}
+          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`} className="font-medium text-brand hover:text-brand-strong">
+            {LEGAL_CONTACT_EMAIL}
+          </a>
+          .
         </p>
       </LegalSection>
 

@@ -231,11 +231,12 @@ mesma hora duas vezes, ou o webhook e o cron ao mesmo tempo, não soma período
 nem gera cobrança duplicada. Se precisar de garantia extra contra concorrência,
 rode o agendador a cada hora e evite disparar manualmente em paralelo.
 
-### Agendador externo (hora em hora)
+### Agendador
 
-O plano Hobby da Vercel **não** permite cron horário (`vercel.json` sem
-`crons`). Configure um agendador externo (cron-job.org, GitHub Actions, Uptime
-Robot, cron do servidor) chamando a rota a cada hora:
+O `vercel.json` já declara uma chamada diária à rota (`0 6 * * *`) — o plano
+Hobby da Vercel permite cron apenas uma vez ao dia. Para conciliar com mais
+frequência, configure também um agendador externo (cron-job.org, GitHub
+Actions, Uptime Robot, cron do servidor) chamando a rota a cada hora:
 
 ```bash
 # a cada hora, autenticado por Bearer
@@ -342,8 +343,9 @@ código antes da migração quebra as telas.
    `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois
    `MERCADOPAGO_CARD_RECURRING_ENABLED`. Reverta a flag se o teste falhar; a tela
    volta a informar indisponibilidade até a flag ser religada.
-6. **Conciliação**: cadastre o cron horário e confirme um `200` com resumo
-   (seção 5).
+6. **Conciliação**: o cron diário do `vercel.json` (`0 6 * * *`) já chama a
+   rota; opcionalmente cadastre um agendador externo horário (seção 5). Confirme
+   um `200` com resumo.
 
 ### Sandbox
 
