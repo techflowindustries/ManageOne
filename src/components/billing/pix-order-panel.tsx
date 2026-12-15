@@ -69,8 +69,8 @@ export function PixOrderPanel({
   if (!enabled) {
     return (
       <Alert tone="info" title="Pix automático indisponível">
-        A cobrança Pix automática não está habilitada neste ambiente. Use o QR Code fixo ou fale com o
-        suporte para renovar.
+        A cobrança Pix automática não está habilitada neste ambiente. Não utilize códigos Pix antigos.
+        Fale com o suporte para receber orientações sobre a renovação.
       </Alert>
     );
   }
