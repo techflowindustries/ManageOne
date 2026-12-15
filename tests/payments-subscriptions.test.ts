@@ -547,7 +547,55 @@ describe("applyAuthorizedPayment", () => {
         providerStatus: "approved",
         source: "webhook",
         reviveRejected: true,
+        preserveCancellationAt: true,
       }),
+    );
+  });
+
+  it("preserva o horário de cancelamento ao honrar pagamento aprovado antes dele", async () => {
+    const cancelledSubscription = {
+      ...subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "cancelled",
+        cancelledAt: new Date("2026-12-13T12:00:00.000Z"),
+      }),
+    } as never;
+    mocks.getAuthorizedPayment.mockResolvedValue({
+      id: "ap_old",
+      preapprovalId: "pre_1",
+      paymentId: "998",
+      status: "processed",
+    });
+    mocks.getPayment.mockResolvedValue({
+      id: "998",
+      status: "approved",
+      statusDetail: "accredited",
+      externalReference: "company_1",
+      amountCents: 4990,
+      currencyId: "BRL",
+      paymentMethodId: "visa",
+      dateApproved: "2026-12-13T11:00:00.000Z",
+      installments: 1,
+    });
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: "pay_old",
+      companyId: "company_1",
+      subscriptionId: "sub_1",
+      amountCents: 4990,
+      status: "PENDENTE",
+    });
+    mocks.activatePayment.mockResolvedValue({ activated: true, periodEnd: inDays(30) });
+
+    const result = await applyAuthorizedPayment({
+      subscription: cancelledSubscription,
+      authorizedPaymentId: "ap_old",
+      preapprovalStatus: "cancelled",
+    });
+
+    expect(result).toEqual({ applied: true, activated: true, reason: "ativado" });
+    expect(mocks.activatePayment).toHaveBeenCalledWith(
+      expect.objectContaining({ preserveCancellationAt: true }),
     );
   });
 
