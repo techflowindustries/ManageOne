@@ -20,6 +20,7 @@ export default async function CategoriesPage() {
     where: { companyId: session.membership.companyId },
     include: { _count: { select: { products: true } } },
     orderBy: { name: "asc" },
+    take: 500,
   });
 
   return (

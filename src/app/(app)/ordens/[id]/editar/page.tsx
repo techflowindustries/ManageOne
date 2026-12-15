@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { requireModule } from "@/lib/auth/guards";
+import { requireModule, canManage } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardBody } from "@/components/ui/card";
@@ -24,10 +24,20 @@ export default async function EditWorkOrderPage({ params }: { params: Params }) 
       where: { companyId, active: true },
       select: { userId: true, user: { select: { name: true } } },
       orderBy: { createdAt: "asc" },
+      take: 500,
     }),
   ]);
 
   if (!order) notFound();
+  // Mesma regra da updateWorkOrderAction: funcionário só edita o que criou ou
+  // que está atribuído a ele.
+  if (
+    !canManage(session) &&
+    order.createdById !== session.user.id &&
+    order.assigneeId !== session.user.id
+  ) {
+    redirect(`/ordens/${order.id}`);
+  }
   if (order.status === "CONCLUIDA" || order.status === "CANCELADA") {
     redirect(`/ordens/${order.id}`);
   }

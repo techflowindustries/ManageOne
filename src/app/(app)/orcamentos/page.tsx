@@ -13,6 +13,7 @@ import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/tab
 import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { quoteStatusLabel, quoteStatusTone } from "@/lib/labels";
+import { parsePage, sanitizeSearch } from "@/lib/pagination";
 import type { Prisma, QuoteStatus } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Orçamento" };
@@ -26,9 +27,9 @@ export default async function QuotesPage({ searchParams }: { searchParams: Searc
   const session = await requireModule("ORCAMENTOS");
   const params = await searchParams;
   const companyId = session.membership.companyId;
-  const q = params.q?.trim() ?? "";
+  const q = sanitizeSearch(params.q);
   const status = params.status && (STATUSES as string[]).includes(params.status) ? (params.status as QuoteStatus) : undefined;
-  const page = Math.max(1, Number(params.page ?? 1) || 1);
+  const page = parsePage(params.page);
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);
   const now = new Date();
   const weekAhead = new Date(now.getTime() + 7 * 86_400_000);

@@ -13,6 +13,7 @@ import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/tab
 import { Pagination } from "@/components/ui/pagination";
 import { formatDate, relativeTime } from "@/lib/format";
 import { monthKey } from "@/lib/format";
+import { parsePage, sanitizeSearch } from "@/lib/pagination";
 import { registerContactAction } from "./actions";
 import type { Prisma } from "@prisma/client";
 
@@ -27,9 +28,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
   const session = await requireModule("CLIENTES");
   const params = await searchParams;
   const companyId = session.membership.companyId;
-  const q = params.q?.trim() ?? "";
+  const q = sanitizeSearch(params.q);
   const segment = params.segmento === "retorno" || params.segmento === "em-dia" ? params.segmento : "todos";
-  const page = Math.max(1, Number(params.page ?? 1) || 1);
+  const page = parsePage(params.page);
 
   const cutoff = new Date(Date.now() - RETURN_AFTER_DAYS * 86_400_000);
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);

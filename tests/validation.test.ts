@@ -99,6 +99,16 @@ describe("schemas operacionais", () => {
     ).toBe(true);
   });
 
+  it("orçamento recusa mais de 200 itens", () => {
+    const items = Array.from({ length: 201 }, (_, index) => ({
+      description: `Item ${index}`,
+      quantity: "1",
+      unitPrice: "10,00",
+    }));
+    expect(quoteSchema.safeParse({ customerId: "c1", items }).success).toBe(false);
+    expect(quoteSchema.safeParse({ customerId: "c1", items: items.slice(0, 200) }).success).toBe(true);
+  });
+
   it("movimentação exige motivo", () => {
     const base = { productId: "p1", type: "ENTRADA", quantity: "2" };
     expect(stockMovementSchema.safeParse(base).success).toBe(false);

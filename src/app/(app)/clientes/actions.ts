@@ -74,8 +74,8 @@ export async function updateCustomerAction(_prev: ActionState, formData: FormDat
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
   const data = parsed.data;
-  await db.customer.update({
-    where: { id },
+  const updated = await db.customer.updateMany({
+    where: { id, companyId },
     data: {
       name: data.name,
       phone: data.phone || null,
@@ -84,6 +84,7 @@ export async function updateCustomerAction(_prev: ActionState, formData: FormDat
       marketingOptIn: formData.get("marketingOptIn") === "on",
     },
   });
+  if (updated.count !== 1) return { error: "Cliente não encontrado nesta empresa." };
 
   await audit({
     companyId,
@@ -106,7 +107,11 @@ export async function registerContactAction(formData: FormData): Promise<void> {
   const customer = await db.customer.findFirst({ where: { id, companyId }, select: { id: true } });
   if (!customer) return;
 
-  await db.customer.update({ where: { id }, data: { lastInteractionAt: new Date() } });
+  const updated = await db.customer.updateMany({
+    where: { id, companyId },
+    data: { lastInteractionAt: new Date() },
+  });
+  if (updated.count !== 1) return;
 
   await audit({
     companyId,
@@ -132,7 +137,14 @@ export async function toggleMarketingAction(formData: FormData): Promise<void> {
   });
   if (!customer) return;
 
-  await db.customer.update({ where: { id }, data: { marketingOptIn: !customer.marketingOptIn } });
+  const nextValue = !customer.marketingOptIn;
+  // Compare-and-set: se outra sessão já mudou o consentimento, não sobrescreve
+  // nem registra auditoria em duplicidade.
+  const updated = await db.customer.updateMany({
+    where: { id, companyId, marketingOptIn: customer.marketingOptIn },
+    data: { marketingOptIn: nextValue },
+  });
+  if (updated.count !== 1) return;
 
   await audit({
     companyId,
@@ -140,7 +152,7 @@ export async function toggleMarketingAction(formData: FormData): Promise<void> {
     action: "customer.marketing_changed",
     entity: "Customer",
     entityId: id,
-    metadata: { marketingOptIn: !customer.marketingOptIn },
+    metadata: { marketingOptIn: nextValue },
   });
 
   revalidatePath("/clientes");

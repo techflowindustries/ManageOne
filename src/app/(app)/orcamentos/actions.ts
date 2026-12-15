@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { quoteSchema, quoteStatusSchema } from "@/lib/validation/operations";
-import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { parseCents, parseMoneyCents, zonedDateTimeToUtc } from "@/lib/format";
 import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
 import { isManager } from "@/lib/auth/session";
 import { toFieldErrors } from "@/lib/validation/form";
@@ -15,8 +15,14 @@ import type { QuoteStatus } from "@prisma/client";
 
 type RawItem = { description?: unknown; quantity?: unknown; unitPrice?: unknown };
 
+const MAX_ITEMS_PAYLOAD = 200_000;
+const MAX_INT = 2_147_483_647;
+
 function parseItems(formData: FormData): { items?: unknown[]; error?: string } {
   const raw = String(formData.get("items") ?? "");
+  if (raw.length > MAX_ITEMS_PAYLOAD) {
+    return { error: "Os itens do orçamento excedem o limite permitido." };
+  }
   try {
     const parsed = JSON.parse(raw) as RawItem[];
     if (!Array.isArray(parsed)) return { error: "Itens inválidos." };
@@ -83,11 +89,14 @@ export async function createQuoteAction(_prev: ActionState, formData: FormData):
   const items = validateItems(parsed.data.items);
   if (!items) return { fieldErrors: { items: "Verifique descrição, quantidade e valor de cada item." } };
 
-  const discountCents = parseCents(parsed.data.discount) ?? 0;
-  if (discountCents < 0) return { fieldErrors: { discount: "Desconto inválido." } };
+  const discountCents = parseMoneyCents(parsed.data.discount);
+  if (discountCents === null) return { fieldErrors: { discount: "Desconto inválido." } };
 
   const totals = computeTotals(items, discountCents);
   if (discountCents > totals.subtotalCents) return { fieldErrors: { discount: "Desconto maior que o subtotal." } };
+  if (totals.subtotalCents > MAX_INT || totals.totalCents > MAX_INT) {
+    return { fieldErrors: { items: "O valor total do orçamento excede o limite permitido." } };
+  }
 
   const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
   let quote;
@@ -171,38 +180,49 @@ export async function updateQuoteAction(_prev: ActionState, formData: FormData):
   const items = validateItems(parsed.data.items);
   if (!items) return { fieldErrors: { items: "Verifique descrição, quantidade e valor de cada item." } };
 
-  const discountCents = parseCents(parsed.data.discount) ?? 0;
+  const discountCents = parseMoneyCents(parsed.data.discount);
+  if (discountCents === null) return { fieldErrors: { discount: "Desconto inválido." } };
   const totals = computeTotals(items, discountCents);
   if (discountCents > totals.subtotalCents) return { fieldErrors: { discount: "Desconto maior que o subtotal." } };
+  if (totals.subtotalCents > MAX_INT || totals.totalCents > MAX_INT) {
+    return { fieldErrors: { items: "O valor total do orçamento excede o limite permitido." } };
+  }
 
   const validUntil = parsed.data.validUntil ? zonedDateTimeToUtc(parsed.data.validUntil, "23:59") : null;
 
-  const updated = await db.$transaction(async (tx) => {
-    const result = await tx.quote.updateMany({
-      where: { id, companyId, status: existing.status },
-      data: {
-        customerId: customer.id,
-        validUntil,
-        notes: parsed.data.notes || null,
-        subtotalCents: totals.subtotalCents,
-        discountCents: totals.discountCents,
-        totalCents: totals.totalCents,
-      },
-    });
-    if (result.count !== 1) return false;
+  let updated: boolean;
+  try {
+    updated = await db.$transaction(async (tx) => {
+      const result = await tx.quote.updateMany({
+        where: { id, companyId, status: existing.status },
+        data: {
+          customerId: customer.id,
+          validUntil,
+          notes: parsed.data.notes || null,
+          subtotalCents: totals.subtotalCents,
+          discountCents: totals.discountCents,
+          totalCents: totals.totalCents,
+        },
+      });
+      if (result.count !== 1) return false;
 
-    await tx.quoteItem.deleteMany({ where: { quoteId: id } });
-    await tx.quoteItem.createMany({
-      data: items.map((item) => ({
-        quoteId: id,
-        description: item.description,
-        quantity: item.quantity,
-        unitPriceCents: item.unitPriceCents,
-        totalCents: Math.round(item.quantity * item.unitPriceCents),
-      })),
+      await tx.quoteItem.deleteMany({ where: { quoteId: id } });
+      await tx.quoteItem.createMany({
+        data: items.map((item) => ({
+          quoteId: id,
+          description: item.description,
+          quantity: item.quantity,
+          unitPriceCents: item.unitPriceCents,
+          totalCents: Math.round(item.quantity * item.unitPriceCents),
+        })),
+      });
+      return true;
     });
-    return true;
-  });
+  } catch {
+    // Mesmo tratamento do create: overflow de Int ou falha de concorrência
+    // viram mensagem amigável em vez de erro 500.
+    return { error: "Não foi possível salvar o orçamento. Tente novamente." };
+  }
   if (!updated) {
     return { error: "O orçamento foi alterado por outra operação. Atualize a página e tente novamente." };
   }
@@ -273,7 +293,10 @@ export async function updateQuoteStatusAction(_prev: ActionState, formData: Form
   }
 
   if (next === "APROVADO") {
-    await db.customer.update({ where: { id: quote.customerId }, data: { lastInteractionAt: new Date() } });
+    await db.customer.updateMany({
+      where: { id: quote.customerId, companyId },
+      data: { lastInteractionAt: new Date() },
+    });
     await notifyCompany({
       companyId,
       type: "ORCAMENTO",

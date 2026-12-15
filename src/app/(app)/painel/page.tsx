@@ -16,7 +16,7 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
-import { requireActiveSubscription } from "@/lib/auth/session";
+import { requireActiveSubscription, canAccessModule } from "@/lib/auth/session";
 import { getDashboardData } from "@/lib/services/dashboard";
 import { analyzeCompany } from "@/lib/services/insights";
 import { db } from "@/lib/db";
@@ -68,6 +68,10 @@ export default async function DashboardPage() {
       : null;
 
   const canCreate = manager?.role !== "FUNCIONARIO";
+  // Atalhos e CTAs só aparecem para módulos liberados ao perfil/empresa.
+  const canAccessAgenda = canAccessModule(session.membership, "AGENDA");
+  const canAccessQuotes = canAccessModule(session.membership, "ORCAMENTOS");
+  const canAccessOrders = canAccessModule(session.membership, "ORDENS");
   const statusRows = [
     { label: "Confirmados", value: data.appointmentsLast30.byStatus.CONFIRMADO ?? 0, tone: "brand" as const },
     { label: "Concluídos", value: data.appointmentsLast30.byStatus.CONCLUIDO ?? 0, tone: "success" as const },
@@ -91,20 +95,21 @@ export default async function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canCreate ? (
-            <>
-              <ButtonLink href="/agenda/novo" size="sm">
-                <CalendarDays size={14} aria-hidden /> Novo agendamento
-              </ButtonLink>
-              <ButtonLink href="/orcamentos/novo" size="sm" variant="outline">
-                <FileText size={14} aria-hidden /> Novo orçamento
-              </ButtonLink>
-            </>
-          ) : (
+          {canCreate && canAccessAgenda ? (
+            <ButtonLink href="/agenda/novo" size="sm">
+              <CalendarDays size={14} aria-hidden /> Novo agendamento
+            </ButtonLink>
+          ) : null}
+          {canCreate && canAccessQuotes ? (
+            <ButtonLink href="/orcamentos/novo" size="sm" variant="outline">
+              <FileText size={14} aria-hidden /> Novo orçamento
+            </ButtonLink>
+          ) : null}
+          {!(canCreate && (canAccessAgenda || canAccessQuotes)) && canAccessAgenda ? (
             <ButtonLink href="/agenda" size="sm" variant="outline">
               Ver agenda
             </ButtonLink>
-          )}
+          ) : null}
         </div>
       </header>
 
@@ -164,7 +169,7 @@ export default async function DashboardPage() {
           icon={Boxes}
           tone={data.lowStockCount > 0 ? "danger" : "success"}
           footer={
-            <Link href="/estoque?filtro=baixo" className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-strong">
+            <Link href="/estoque?status=baixo" className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-strong">
               Ver estoque <ArrowRight size={11} aria-hidden />
             </Link>
           }
@@ -193,7 +198,7 @@ export default async function DashboardPage() {
               title="Agenda livre hoje"
               description="Crie um agendamento para organizar o dia e reduzir faltas com confirmação."
               action={
-                canCreate ? (
+                canCreate && canAccessAgenda ? (
                   <ButtonLink href="/agenda/novo" size="sm">
                     Novo agendamento
                   </ButtonLink>
@@ -343,13 +348,20 @@ export default async function DashboardPage() {
                 {data.overdueOrdersCount > 0 ? ` · ${data.overdueOrdersCount} atrasada(s)` : ""}
               </p>
             </div>
-            <Link href="/ordens" className="text-[12px] font-medium text-brand hover:text-brand-strong">
-              Ver todas
-            </Link>
+            {canAccessOrders ? (
+              <Link href="/ordens" className="text-[12px] font-medium text-brand hover:text-brand-strong">
+                Ver todas
+              </Link>
+            ) : null}
           </CardHeader>
 
           {data.openOrders.length === 0 ? (
-            <EmptyState icon={ClipboardList} title="Nenhuma ordem em aberto" description="Ordens abertas, em andamento ou aguardando aparecem aqui." action={<ButtonLink href="/ordens/nova" size="sm" variant="outline">Nova ordem</ButtonLink>} />
+            <EmptyState
+              icon={ClipboardList}
+              title="Nenhuma ordem em aberto"
+              description="Ordens abertas, em andamento ou aguardando aparecem aqui."
+              action={canAccessOrders ? <ButtonLink href="/ordens/nova" size="sm" variant="outline">Nova ordem</ButtonLink> : null}
+            />
           ) : (
             <ul className="divide-y divide-line">
               {data.openOrders.map((order) => {
@@ -388,7 +400,7 @@ export default async function DashboardPage() {
               <CardTitle>Clientes para retorno</CardTitle>
               <p className="mt-0.5 text-[12px] text-muted">Sem atendimento nos últimos 30 dias</p>
             </div>
-            <Link href="/clientes?filtro=retorno" className="text-[12px] font-medium text-brand hover:text-brand-strong">
+            <Link href="/clientes?segmento=retorno" className="text-[12px] font-medium text-brand hover:text-brand-strong">
               Ver clientes
             </Link>
           </CardHeader>

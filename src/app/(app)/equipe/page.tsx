@@ -24,6 +24,7 @@ export default async function TeamPage() {
     where: { companyId },
     include: { user: { select: { id: true, name: true, email: true, status: true } } },
     orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+    take: 500,
   })) as MembershipWithUser[];
 
   const activeCount = memberships.filter((member) => member.active).length;

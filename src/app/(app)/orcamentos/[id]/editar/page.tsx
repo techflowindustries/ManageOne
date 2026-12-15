@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { requireModule } from "@/lib/auth/guards";
+import { requireModule, canManage } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardBody } from "@/components/ui/card";
@@ -23,6 +23,10 @@ export default async function EditQuotePage({ params }: { params: Params }) {
   ]);
 
   if (!quote) notFound();
+  // Mesma regra da updateQuoteAction: funcionário só edita o que ele criou.
+  if (!canManage(session) && quote.createdById !== session.user.id) {
+    redirect(`/orcamentos/${quote.id}`);
+  }
   if (quote.status === "APROVADO" || quote.status === "RECUSADO") {
     redirect(`/orcamentos/${quote.id}?erro=Orcamento+nao+pode+ser+editado`);
   }
