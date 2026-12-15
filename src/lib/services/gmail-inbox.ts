@@ -121,7 +121,7 @@ export async function getPlatformGmailInbox(): Promise<PlatformGmailInbox> {
         if (!item.id) return null;
         const from = headerValue(item.payload?.headers, "From") || "Remetente desconhecido";
         const subject = headerValue(item.payload?.headers, "Subject") || "(Sem assunto)";
-        const snippet = (item.snippet ?? "").replace(/\\s+/g, " ").slice(0, 280);
+        const snippet = (item.snippet ?? "").replace(/\s+/g, " ").slice(0, 280);
         const classification = classifyMessage(subject, snippet, from);
         const timestamp = item.internalDate ? Number(item.internalDate) : Number.NaN;
         return {
