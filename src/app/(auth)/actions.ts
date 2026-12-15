@@ -295,19 +295,13 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
     } else {
       console.error("[forgot-password] envio indisponível", gmailError instanceof Error ? gmailError.message : "erro");
     }
+    if (process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true") {
+      return {
+        success: "O envio de e-mail não está disponível neste ambiente. Use o link abaixo apenas para testar a redefinição.",
+        devResetLink: link,
+      };
+    }
     await db.passwordResetToken.deleteMany({ where: { userId: user.id, tokenHash: hashToken(token), usedAt: null } });
     return { success: "Não foi possível enviar o e-mail de recuperação agora. Tente novamente mais tarde ou fale com o suporte." };
   }
-
-  if (process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true") {
-    return {
-      success:
-        "SMTP não está configurado neste ambiente. Use o link abaixo para concluir a redefinição (visível apenas em desenvolvimento).",
-      devResetLink: link,
-    };
-  }
-
-  return {
-    success: "A recuperação por e-mail ainda não está habilitada. Se precisar redefinir sua senha, fale com o suporte.",
-  };
 }
