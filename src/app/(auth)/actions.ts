@@ -237,15 +237,6 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
     return { fieldErrors: { email: "Informe um e-mail válido." } };
   }
 
-  // A indisponibilidade do SMTP é verificada antes de consultar a conta,
-  // evitando que a resposta revele se o e-mail está cadastrado.
-  if (!isSmtpConfigured() && process.env.NODE_ENV === "production") {
-    console.error("[forgot-password] SMTP não configurado: recuperação indisponível.");
-    return {
-      success: "A recuperação por e-mail ainda não está habilitada. Se precisar redefinir sua senha, fale com o suporte.",
-    };
-  }
-
   // Limite adicional por conta, além do limite por IP. A chave contém hash
   // para não armazenar o e-mail em texto puro na tabela RateLimit.
   const accountLimit = await consumeRateLimit(`forgot-account:${hashToken(email)}`, 3, 3600);
