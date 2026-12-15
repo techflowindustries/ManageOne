@@ -70,6 +70,8 @@ jobs:
             END IF;
           END $check$;
           SQL
+      - name: PostgreSQL concurrent payment activation regression
+        run: bash scripts/test-payment-concurrency.sh
       - name: TypeScript check
         run: npm run typecheck
       - name: Unit tests
