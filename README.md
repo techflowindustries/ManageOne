@@ -178,6 +178,7 @@ Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de
 - [Testes](docs/TESTES.md)
 - [Pagamentos — Mercado Pago](docs/PAGAMENTOS.md)
 - [Preview isolada (sandbox)](docs/PREVIEW.md)
+- [Checklist de lançamento e pendências humanas](docs/LANCAMENTO.md)
 
 ## Antes de publicar
 
