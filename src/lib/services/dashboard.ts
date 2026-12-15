@@ -36,6 +36,10 @@ export async function getDashboardData(companyId: string) {
     customersToReturn,
     monthRevenue,
     previousRevenue,
+    quoteRevenue,
+    orderRevenue,
+    quoteRevenuePrev,
+    orderRevenuePrev,
     statusGroups,
     recentActivity,
     revenueSeries,
@@ -101,6 +105,22 @@ export async function getDashboardData(companyId: string) {
       where: { companyId, status: "CONCLUIDO", startsAt: { gte: previous.start, lt: previous.end } },
       _sum: { priceCents: true },
     }),
+    db.quote.aggregate({
+      where: { companyId, status: "APROVADO", decidedAt: { gte: month.start, lt: month.end } },
+      _sum: { totalCents: true },
+    }),
+    db.workOrder.aggregate({
+      where: { companyId, status: "CONCLUIDA", completedAt: { gte: month.start, lt: month.end } },
+      _sum: { valueCents: true },
+    }),
+    db.quote.aggregate({
+      where: { companyId, status: "APROVADO", decidedAt: { gte: previous.start, lt: previous.end } },
+      _sum: { totalCents: true },
+    }),
+    db.workOrder.aggregate({
+      where: { companyId, status: "CONCLUIDA", completedAt: { gte: previous.start, lt: previous.end } },
+      _sum: { valueCents: true },
+    }),
     db.appointment.groupBy({
       by: ["status"],
       where: { companyId, startsAt: { gte: thirtyDaysAgo } },
@@ -120,28 +140,6 @@ export async function getDashboardData(companyId: string) {
       db.appointment.count({ where: { companyId } }),
     ]),
     db.aiUsage.findUnique({ where: { companyId_period: { companyId, period: monthKey() } } }),
-  ]);
-
-  const [quoteRevenue, orderRevenue] = await Promise.all([
-    db.quote.aggregate({
-      where: { companyId, status: "APROVADO", decidedAt: { gte: month.start, lt: month.end } },
-      _sum: { totalCents: true },
-    }),
-    db.workOrder.aggregate({
-      where: { companyId, status: "CONCLUIDA", completedAt: { gte: month.start, lt: month.end } },
-      _sum: { valueCents: true },
-    }),
-  ]);
-
-  const [quoteRevenuePrev, orderRevenuePrev] = await Promise.all([
-    db.quote.aggregate({
-      where: { companyId, status: "APROVADO", decidedAt: { gte: previous.start, lt: previous.end } },
-      _sum: { totalCents: true },
-    }),
-    db.workOrder.aggregate({
-      where: { companyId, status: "CONCLUIDA", completedAt: { gte: previous.start, lt: previous.end } },
-      _sum: { valueCents: true },
-    }),
   ]);
 
   const todayByStatus = Object.fromEntries(todayStats.map((row) => [row.status, row._count._all])) as Record<string, number>;
