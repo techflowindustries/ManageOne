@@ -159,8 +159,8 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
   const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
   const valueCents = parseCents(data.value) ?? 0;
 
-  await db.workOrder.update({
-    where: { id },
+  const updated = await db.workOrder.updateMany({
+    where: { id, companyId, status: existing.status },
     data: {
       customerId: customer.id,
       description: data.description,
@@ -171,6 +171,9 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
       notes: data.notes || null,
     },
   });
+  if (updated.count !== 1) {
+    return { error: "A ordem foi alterada por outra operação. Atualize a página e tente novamente." };
+  }
 
   await audit({
     companyId,
