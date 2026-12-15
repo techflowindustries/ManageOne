@@ -273,7 +273,7 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   const publicOrigin =
     process.env.VERCEL_ENV === "preview" &&
     previewHost &&
-    /^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.vercel\\.app$/i.test(previewHost)
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/i.test(previewHost)
       ? `https://${previewHost}`
       : APP_URL;
   const link = `${publicOrigin}/redefinir-senha?token=${encodeURIComponent(token)}`;
