@@ -213,15 +213,47 @@ describe("buildWebhookDedupeKey", () => {
     expect(first).toBe("mercadopago:order:event:notif-1");
   });
 
-  it("sem eventId, cai para tópico + recurso + ação + ts", () => {
+  it("sem eventId, usa a data original do evento e ignora o ts variável da assinatura", () => {
+    const first = buildWebhookDedupeKey({
+      topic: "payment",
+      resourceId: "123",
+      action: "payment.updated",
+      eventCreatedAt: "2026-12-15T10:00:00Z",
+    });
+    const retry = buildWebhookDedupeKey({
+      topic: "payment",
+      resourceId: "123",
+      action: "payment.updated",
+      eventCreatedAt: "2026-12-15T10:00:00Z",
+    });
+    expect(first).toBe(retry);
+    expect(first).toBe("mercadopago:payment:resource:123:payment.updated:created:2026-12-15T10:00:00Z");
+  });
+
+  it("sem ID nem data do evento, usa fallback sem relógio da tentativa", () => {
     expect(
       buildWebhookDedupeKey({
         topic: "payment",
         resourceId: "123",
         action: "payment.updated",
-        ts: "1700000000",
       }),
-    ).toBe("mercadopago:payment:resource:123:payment.updated:1700000000");
+    ).toBe("mercadopago:payment:resource:123:payment.updated");
+  });
+
+  it("eventos distintos do mesmo recurso permanecem distintos pela data original", () => {
+    const first = buildWebhookDedupeKey({
+      topic: "payment",
+      resourceId: "123",
+      action: "payment.updated",
+      eventCreatedAt: "2026-12-15T10:00:00Z",
+    });
+    const later = buildWebhookDedupeKey({
+      topic: "payment",
+      resourceId: "123",
+      action: "payment.updated",
+      eventCreatedAt: "2026-12-15T10:05:00Z",
+    });
+    expect(first).not.toBe(later);
   });
 
   it("nunca inclui dados pessoais na chave", () => {
