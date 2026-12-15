@@ -6,7 +6,6 @@ import { hashToken } from "@/lib/auth/tokens";
 import { resetPasswordSchema } from "@/lib/validation/auth";
 import { getClientIp } from "@/lib/auth/session";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
-import { destroyAllUserSessions } from "@/lib/auth/manage-session";
 import { audit } from "@/lib/audit";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/action-state";
@@ -57,6 +56,9 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     await tx.passwordResetToken.deleteMany({
       where: { userId: record.userId, id: { not: record.id } },
     });
+    // Revogar as sessões na MESMA transação: se a exclusão falhar, a senha não
+    // muda e o link continua consumível; nunca fica senha nova com sessão antiga.
+    await tx.session.deleteMany({ where: { userId: record.userId } });
     return true;
   });
 
@@ -64,7 +66,6 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     return { error: "Este link já foi utilizado ou expirou. Solicite uma nova redefinição." };
   }
 
-  await destroyAllUserSessions(record.userId);
   await audit({
     actorUserId: record.userId,
     action: "auth.password_reset_completed",

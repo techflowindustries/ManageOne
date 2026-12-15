@@ -20,8 +20,11 @@ type SearchParams = Promise<{ q?: string; status?: string }>;
 export default async function AdminHomePage({ searchParams }: { searchParams: SearchParams }) {
   await requirePlatformAdmin();
   const params = await searchParams;
-  const q = params.q?.trim() ?? "";
+  const q = params.q?.trim().slice(0, 100) ?? "";
   const status = params.status ?? "";
+  const SUBSCRIPTION_STATUSES: SubscriptionStatus[] = ["AGUARDANDO_PAGAMENTO", "ATIVA", "VENCIDA", "SUSPENSA", "CANCELADA"];
+  // Valor fora do enum faria o Prisma lançar erro (500); só aceita os válidos.
+  const validStatus = (SUBSCRIPTION_STATUSES as string[]).includes(status) ? (status as SubscriptionStatus) : null;
 
   const baseWhere: Prisma.CompanyWhereInput = q
     ? {
@@ -37,8 +40,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
     ...baseWhere,
     ...(status === "sem"
       ? { subscription: null }
-      : status
-        ? { subscription: { status: status as SubscriptionStatus } }
+      : validStatus
+        ? { subscription: { status: validStatus } }
         : {}),
   };
 

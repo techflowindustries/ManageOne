@@ -14,8 +14,24 @@ function formatDate(date: Date | null): string {
   return date.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }
 
-export default async function AdminEmailPage() {
+const gmailNotices: Record<string, { tone: "success" | "error"; text: string }> = {
+  connected: { tone: "success", text: "Caixa Gmail conectada à plataforma." },
+  oauth_cancelled: { tone: "error", text: "A autorização no Google foi cancelada." },
+  oauth_invalid_state: { tone: "error", text: "A sessão de autorização expirou ou é inválida. Tente conectar novamente." },
+  oauth_not_configured: { tone: "error", text: "O OAuth do Gmail não está configurado neste ambiente." },
+  oauth_exchange_failed: { tone: "error", text: "O Google recusou a troca do código de autorização. Tente novamente." },
+  profile_failed: { tone: "error", text: "Não foi possível validar o perfil da conta Google." },
+  profile_invalid: { tone: "error", text: "A conta Google não retornou um e-mail válido." },
+  scope_missing: { tone: "error", text: "As permissões de leitura e envio do Gmail não foram concedidas. Reconecte e aceite todos os escopos." },
+  oauth_failed: { tone: "error", text: "Não foi possível concluir a conexão com o Gmail. Tente novamente." },
+};
+
+type SearchParams = Promise<{ gmail?: string }>;
+
+export default async function AdminEmailPage({ searchParams }: { searchParams: SearchParams }) {
   await requirePlatformAdmin();
+  const params = await searchParams;
+  const notice = params.gmail ? gmailNotices[params.gmail] : undefined;
   const inbox = await getPlatformGmailInbox();
 
   return (
@@ -31,6 +47,12 @@ export default async function AdminEmailPage() {
           </Link>
         ) : null}
       </div>
+
+      {notice ? (
+        <p className={notice.tone === "success" ? "rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800" : "rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"}>
+          {notice.text}
+        </p>
+      ) : null}
 
       <Card>
         <CardHeader><CardTitle className="flex items-center gap-2"><Mail size={16} /> Conexão Gmail</CardTitle></CardHeader>

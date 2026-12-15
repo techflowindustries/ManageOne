@@ -33,9 +33,29 @@ async function getAccessToken(refreshToken: string): Promise<string> {
   return payload.access_token;
 }
 
+/**
+ * Diz se existe uma caixa central conectada com permissão de envio, sem
+ * descriptografar token nem chamar o Google. Usado para decidir o caminho de
+ * recuperação de senha antes de consultar o usuário.
+ */
+export async function isPlatformGmailSenderAvailable(): Promise<boolean> {
+  try {
+    const mailbox = await db.gmailMailbox.findFirst({
+      orderBy: { connectedAt: "desc" },
+      select: { scopes: true },
+    });
+    return Boolean(mailbox?.scopes.includes(SEND_SCOPE));
+  } catch {
+    return false;
+  }
+}
+
 /** Envia e-mail transacional usando a caixa central autorizada da plataforma. */
 export async function sendPlatformGmailPasswordResetEmail({ to, name, link }: { to: string; name: string; link: string }): Promise<void> {
-  const mailbox = await db.gmailMailbox.findFirst({ select: { email: true, encryptedRefreshToken: true, scopes: true } });
+  const mailbox = await db.gmailMailbox.findFirst({
+    orderBy: { connectedAt: "desc" },
+    select: { email: true, encryptedRefreshToken: true, scopes: true },
+  });
   if (!mailbox || !mailbox.scopes.includes(SEND_SCOPE)) {
     throw new Error("A caixa Gmail ainda não autorizou o envio de mensagens. Reconecte-a para conceder a permissão de envio.");
   }

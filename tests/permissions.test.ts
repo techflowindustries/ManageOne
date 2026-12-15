@@ -69,6 +69,19 @@ describe("safeNextPath", () => {
     expect(safeNextPath("painel", "/")).toBe("/");
     expect(safeNextPath(null, "/")).toBe("/");
   });
+
+  it("bloqueia caracteres de controle e espaços que navegadores normalizam para //", () => {
+    expect(safeNextPath("/\t/evil.example", "/")).toBe("/");
+    expect(safeNextPath("/\n/evil.example", "/")).toBe("/");
+    expect(safeNextPath("/\r/evil.example", "/")).toBe("/");
+    expect(safeNextPath("/ /evil.example", "/")).toBe("/");
+    expect(safeNextPath("/\u0000evil.example", "/")).toBe("/");
+  });
+
+  it("bloqueia tentativa de sair da origem via parser de URL", () => {
+    expect(safeNextPath("/@evil.example", "/")).toBe("/@evil.example");
+    expect(safeNextPath("/.//evil.example", "/")).toBe("/.//evil.example");
+  });
 });
 
 describe("gestão de equipe", () => {
