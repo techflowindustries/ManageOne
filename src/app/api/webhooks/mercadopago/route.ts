@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
     resourceId: dataId,
     eventId: asString(body?.id),
     action: asString(body?.action),
-    ts: request.headers.get("x-signature")?.match(/ts=(\d+)/)?.[1] ?? null,
+    eventCreatedAt: asString(body?.date_created),
   });
 
   let registration;
