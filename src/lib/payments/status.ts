@@ -188,12 +188,13 @@ export function decideRecurringActivation(input: RecurringActivationInput): Acti
       : input.paymentApprovedAt
         ? new Date(input.paymentApprovedAt)
         : null;
-    const validApprovedAt = approvedAt && !Number.isNaN(approvedAt.getTime());
+    const validApprovedAt = approvedAt !== null && !Number.isNaN(approvedAt.getTime());
     const paidBeforeCancellation =
       preapprovalState === "cancelled" &&
       input.cancelledAt instanceof Date &&
       !Number.isNaN(input.cancelledAt.getTime()) &&
       validApprovedAt &&
+      approvedAt !== null &&
       approvedAt.getTime() <= input.cancelledAt.getTime();
     if (!paidBeforeCancellation) {
       return { action: "ignore", reason: "preapproval_inactive" };
