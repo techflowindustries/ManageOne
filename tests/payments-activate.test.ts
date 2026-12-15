@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   subscriptionFindFirst: vi.fn(),
+  subscriptionLock: vi.fn(),
   subscriptionUpdate: vi.fn(),
   paymentUpdateMany: vi.fn(),
   paymentFindFirst: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/db", () => {
   const tx = {
+    $queryRaw: mocks.subscriptionLock,
     subscription: {
       findFirst: mocks.subscriptionFindFirst,
       update: mocks.subscriptionUpdate,
@@ -55,6 +57,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   mocks.transaction.mockImplementation(async (callback: (client: unknown) => unknown) =>
     callback({
+      $queryRaw: mocks.subscriptionLock,
       subscription: {
         findFirst: mocks.subscriptionFindFirst,
         update: mocks.subscriptionUpdate,
@@ -62,6 +65,7 @@ beforeEach(() => {
       payment: { updateMany: mocks.paymentUpdateMany },
     }),
   );
+  mocks.subscriptionLock.mockResolvedValue([{ id: "sub_1" }]);
   mocks.subscriptionFindFirst.mockResolvedValue({
     id: "sub_1",
     startedAt: null,

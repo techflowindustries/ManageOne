@@ -72,6 +72,19 @@ export async function activatePayment(input: ActivationInput): Promise<Activatio
   const now = new Date();
 
   const result = await db.$transaction(async (tx) => {
+    // Serializa ativações de cobranças distintas da mesma assinatura. Sem este
+    // lock, duas transações podem ler o mesmo currentPeriodEnd e ambas gravar
+    // o mesmo próximo vencimento, confirmando dois pagamentos mas concedendo
+    // apenas um mês. FOR UPDATE faz a segunda transação reler o período após
+    // a primeira confirmar (READ COMMITTED do PostgreSQL).
+    await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "Subscription"
+      WHERE "id" = ${input.subscriptionId}
+        AND "companyId" = ${input.companyId}
+      FOR UPDATE
+    `;
+
     const subscription = await tx.subscription.findFirst({
       where: { id: input.subscriptionId, companyId: input.companyId },
       select: { id: true, startedAt: true, currentPeriodEnd: true, lastPaymentAt: true },
