@@ -14,7 +14,6 @@ import { APP_URL } from "@/lib/config";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
 import { sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
 import { redirect } from "next/navigation";
-import { headers } from "next/headers";
 import type { ActionState } from "@/lib/action-state";
 
 export type { ActionState };
@@ -267,15 +266,15 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   });
   await audit({ actorUserId: user.id, action: "auth.password_reset_requested", entity: "User", entityId: user.id, ip });
 
-  const requestHeaders = await headers();
-  const forwardedHost = requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const requestHost = forwardedHost || requestHeaders.get("host")?.trim();
-  const requestProtocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-  // Em Preview, manter o link no mesmo deployment e banco de teste; em Production,
-  // usar a URL pública configurada para a aplicação.
+  // Em Preview, usar o hostname atribuído pela própria Vercel ao deployment.
+  // Não confiar em Host/X-Forwarded-Host enviados pelo cliente: isso poderia
+  // gerar links de redefinição apontando para um domínio controlado por terceiros.
+  const previewHost = process.env.VERCEL_URL?.trim();
   const publicOrigin =
-    process.env.VERCEL_ENV === "preview" && requestHost && /^[a-z0-9.-]+\\.vercel\\.app$/i.test(requestHost)
-      ? `${requestProtocol}://${requestHost}`
+    process.env.VERCEL_ENV === "preview" &&
+    previewHost &&
+    /^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.vercel\\.app$/i.test(previewHost)
+      ? `https://${previewHost}`
       : APP_URL;
   const link = `${publicOrigin}/redefinir-senha?token=${encodeURIComponent(token)}`;
 
