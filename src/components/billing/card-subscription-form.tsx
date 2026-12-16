@@ -108,7 +108,7 @@ export function CardSubscriptionForm({
     // Coleta os identificadores de dispositivo do Mercado Pago em paralelo ao
     // SDK. São lidos no envio e repassados ao servidor nos headers da criação
     // da assinatura (recomendação oficial para aprovação/antifraude).
-    void waitForDeviceIdentifiers(5000);
+    void waitForDeviceIdentifiers(8000);
 
     loadSdk()
       .then(() => {
