@@ -1,14 +1,19 @@
 # Pendências operacionais — ManageOne
 
-Estado de referência: **16/12/2026** (horário de São Paulo), branch
-`sandbox/mercadopago` em `f91a9cf` (PR #23 mergeada), `main` em `ff36a21`.
-Atualização de 16/12/2026: a PR #24 foi validada em Preview isolada
-(49/49 asserções), com correção da tela `/assinatura` no commit `74ffb30`;
-ver §7. Na missão 2 também foram concluídas as auditorias de segurança do
-GitHub, Neon (somente leitura), performance, IA, cron/conciliação,
-monitoramento e organização do repositório, além do checklist automatizado
-de lançamento; as PRs #25 a #30 estão abertas para revisão (não mergeadas).
-O consolidado está em
+Estado de referência: **16/12/2026** (horário de São Paulo). A `main` está
+no commit `732b4c7` (PR #22 mergeada) e a versão foi publicada em Production
+com deployment READY, sem migration nem escrita no banco. A PR #39
+(`fix/mp-full-audit-20261216`) permanece aberta e não mergeada; seu relatório
+registra 543 testes aprovados, TypeScript, ESLint, Prisma validate/generate e
+build aprovados. A PR #39 recebeu uma correção adicional de concorrência no
+espelho de preapproval e um teste de regressão nesta branch; os checks da CI
+dessa atualização ainda precisam terminar. O cron Production ainda aguarda
+evidência da primeira execução agendada (consulta de logs sem escrita; foi
+programada uma verificação para 17/12/2026 às 03:15, horário de São Paulo).
+As flags de pagamentos Pix Orders e cartão recorrente em Production foram
+consultadas e permanecem `false`; portanto não há conciliação/cobrança ativa
+por essas rotas. A validação de pagamento real continua bloqueada. O
+consolidado anterior está em
 [`docs/RELATORIO-PROGRESSO-MISSAO2.md`](RELATORIO-PROGRESSO-MISSAO2.md).
 Este documento reúne **apenas o que depende de pessoa, credencial, decisão
 humana ou serviço externo** — não é uma lista de tarefas de código.
@@ -40,7 +45,7 @@ humana ou serviço externo** — não é uma lista de tarefas de código.
 | OP-07 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-08 | Revisão jurídica de termos, privacidade, cancelamento e LGPD | `PENDENTE DE DECISÃO HUMANA` | Responsável / jurídico |
 | OP-09 | Plano da Vercel (Hobby não permite uso comercial; cron 1x/dia) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
-| OP-10 | Revisão/merge das PRs #22 (release `main`) e #24 a #29 (fix, docs, scripts, testes e checklist) | `PENDENTE DE DECISÃO HUMANA` | Revisão humana |
+| OP-10 | Revisão/merge das PRs abertas, incluindo #39 (auditoria Mercado Pago) | `PENDENTE DE DECISÃO HUMANA` | Revisão humana |
 | OP-11 | PRs Dependabot #14 e #15 (superseded pela PR #22) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-12 | Limpeza das branches remotas antigas (`delete_branch_on_merge` já ativado) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-13 | Backup de longo prazo, teste de restauração e higiene de índices do Neon | `PENDENTE DE DECISÃO HUMANA` | Responsável |
