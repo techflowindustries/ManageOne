@@ -6,8 +6,10 @@ com deployment READY, sem migration nem escrita no banco. A PR #39
 (`fix/mp-full-audit-20261216`) permanece aberta e não mergeada; seu relatório
 registra 543 testes aprovados, TypeScript, ESLint, Prisma validate/generate e
 build aprovados. A PR #39 recebeu uma correção adicional de concorrência no
-espelho de preapproval e um teste de regressão nesta branch; os checks da CI
-dessa atualização ainda precisam terminar. O cron Production ainda aguarda
+espelho de preapproval e testes de regressão; a CI #222 terminou verde em
+16/12/2026, com 42 arquivos e 545 testes aprovados, além de Prisma, migrations
+descartáveis, constraints multi-tenant, TypeScript, ESLint e auditoria de
+dependências sem vulnerabilidades. O cron Production ainda aguarda
 evidência da primeira execução agendada (consulta de logs sem escrita; foi
 programada uma verificação para 17/12/2026 às 03:15, horário de São Paulo).
 As flags de pagamentos Pix Orders e cartão recorrente em Production foram
@@ -250,13 +252,16 @@ READY. A PR #39 é a única PR aberta diretamente contra `main` nesta revisão.
 | #26 scripts de backup/restore | ABERTA contra `sandbox/mercadopago` | Revisão humana; não executar em Production sem plano |
 | #27 testes de cron/conciliação | ABERTA contra `sandbox/mercadopago` | Revisão humana |
 | #28 testes da IA | ABERTA contra `sandbox/mercadopago` | Revisão humana |
-| #39 auditoria Mercado Pago | ABERTA contra `main`; 12 commits, 12 arquivos; CI da última atualização em execução | Revisar diff e aguardar CI verde; **não mergear automaticamente** |
+| #39 auditoria Mercado Pago | ABERTA contra `main`; 13 commits, 12 arquivos; CI #222 verde (42 arquivos/545 testes) | Revisão final humana; **não mergear automaticamente** |
 | #23, #25, #29, #30 e #31 | **MERGEADAS** em `sandbox/mercadopago` | Nenhuma ação de merge pendente para essas PRs |
 
-A PR #39 teve uma execução CI anterior com 543 testes aprovados e uma
-asserção desatualizada reprovada; a expectativa foi corrigida no commit
-`17dbf98`. A nova execução precisa concluir sem falhas. Não há reviews
-formais nem threads de revisão registradas na PR #39 nesta consulta.
+A PR #39 teve uma execução CI intermediária com uma asserção antiga reprovada;
+a fixture e a expectativa foram corrigidas no commit `17dbf98`. A execução
+CI #222 posterior concluiu com sucesso: 42 arquivos / 545 testes aprovados,
+Prisma e migrations em PostgreSQL descartável, constraints multi-tenant,
+regressão de ativação concorrente, TypeScript, ESLint e auditoria de
+vulnerabilidades (0 encontradas). Não há reviews formais nem threads de revisão
+registradas na PR #39 nesta consulta.
 
 - Não fazer merge da PR #39 até a CI ficar verde e a revisão final ser aprovada.
 - A PR #24/#26/#27/#28 tem como base `sandbox/mercadopago`; não presumir que
