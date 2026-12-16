@@ -4,7 +4,7 @@ Estado de referência: **16/12/2026** (horário de São Paulo). A `main` está
 no commit `732b4c7` (PR #22 mergeada) e a versão foi publicada em Production
 com deployment READY, sem migration nem escrita no banco. A PR #39
 (`fix/mp-full-audit-20261216`) permanece aberta e não mergeada; seu relatório
-registra 543 testes aprovados, TypeScript, ESLint, Prisma validate/generate e
+registra 545 testes aprovados na CI #222, TypeScript, ESLint, Prisma validate/generate e
 build aprovados. A PR #39 recebeu uma correção adicional de concorrência no
 espelho de preapproval e testes de regressão; a CI #222 terminou verde em
 16/12/2026, com 42 arquivos e 545 testes aprovados, além de Prisma, migrations
@@ -252,10 +252,10 @@ READY. A PR #39 é a única PR aberta diretamente contra `main` nesta revisão.
 | PR | Estado atual | Ação |
 | --- | --- | --- |
 | #22 release para `main` | **MERGEADA**; commit `732b4c7` | Nenhuma; release já publicada |
-| #24 correção de login/carência | ABERTA contra `sandbox/mercadopago` | Revisão humana antes de merge |
-| #26 scripts de backup/restore | ABERTA contra `sandbox/mercadopago` | Revisão humana; não executar em Production sem plano |
-| #27 testes de cron/conciliação | ABERTA contra `sandbox/mercadopago` | Revisão humana |
-| #28 testes da IA | ABERTA contra `sandbox/mercadopago` | Revisão humana |
+| #24 correção de login/carência | ABERTA contra `sandbox/mercadopago`; 19 commits atrás de `main`; Preview validado (49/49) | Rebase sobre `main`, CI e revisão antes de merge |
+| #26 scripts de backup/restore | ABERTA contra `sandbox/mercadopago`; 19 commits atrás de `main` | Corrigir proteção contra `dropdb` de banco preexistente; rebase e CI; não executar sem plano |
+| #27 testes de cron/conciliação | ABERTA contra `sandbox/mercadopago`; 19 commits atrás; arquivo de teste separado/duplicado em relação à suíte atual | Rebase e consolidar cobertura no teste atual do cron |
+| #28 testes da IA | ABERTA contra `sandbox/mercadopago`; 19 commits atrás de `main` | Rebase, CI e revisar mocks/isolamento antes de merge |
 | #39 auditoria Mercado Pago | ABERTA contra `main`; 12 arquivos; CI #222 verde (42 arquivos/545 testes) | Revisão final humana; **não mergear automaticamente** |
 | #23, #25, #29, #30 e #31 | **MERGEADAS** em `sandbox/mercadopago` | Nenhuma ação de merge pendente para essas PRs |
 
@@ -268,8 +268,20 @@ vulnerabilidades (0 encontradas). Não há reviews formais nem threads de revis�
 registradas na PR #39 nesta consulta.
 
 - Não fazer merge da PR #39 até a CI ficar verde e a revisão final ser aprovada.
-- A PR #24/#26/#27/#28 tem como base `sandbox/mercadopago`; não presumir que
-  seus commits estejam na `main` apenas por estarem abertos.
+- As PRs #24/#26/#27/#28 têm como base `sandbox/mercadopago` e estavam 19
+  commits atrás da `main` na comparação de 16/12/2026. Não mergear como estão:
+  rebasear/recriar sobre `main` e executar CI novamente.
+- Revisão estática da PR #26 encontrou risco no `restore-test.sh`: o script
+  executa `dropdb --if-exists "$TEST_DB"` antes de criar o banco temporário.
+  Como `TEST_DB` é configurável, um valor incorreto pode apagar um banco
+  preexistente, inclusive o banco de aplicação. Remover a exclusão prévia,
+  usar nome temporário exclusivo e abortar se o alvo coincidir com o banco
+  principal antes de qualquer execução.
+- A PR #27 adiciona `tests/cron-payments-route.test.ts`, enquanto a `main` já
+  contém `tests/payments-cron-route.test.ts`; consolidar os cenários no teste
+  atual para evitar suíte duplicada/desatualizada.
+- A PR #28 adiciona cobertura valiosa para o serviço de IA, mas seu arquivo
+  ainda não está na `main`; rebasear e revalidar antes de integrar.
 - A publicação Production atual continua sendo o commit `732b4c7`; esta
   revisão não fez merge nem deploy.
 
