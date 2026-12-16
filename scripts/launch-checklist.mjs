@@ -555,7 +555,9 @@ async function checkWebhook() {
       "webhook.config",
       "Webhook Mercado Pago",
       ok ? "VALIDADO" : "FALHA",
-      `GET=${getResponse.status}; POST sem assinatura=${postResponse.status} (esperado não-2xx)`,
+      ok
+        ? "GET disponível; POST sem assinatura rejeitado (esperado)"
+        : "resposta diferente do esperado (GET deve ser 200 {ok:true} e POST sem assinatura deve ser rejeitado)",
       true,
     );
   } catch (error) {
@@ -597,17 +599,21 @@ async function checkCron() {
     return;
   }
   try {
-    const noAuth = await safeFetch(`${baseUrl}/api/cron/payments`);
-    const wrongAuth = await safeFetch(`${baseUrl}/api/cron/payments`, {
+    const anonymousResponse = await safeFetch(`${baseUrl}/api/cron/payments`);
+    const probeResponse = await safeFetch(`${baseUrl}/api/cron/payments`, {
       headers: { authorization: "Bearer credencial-invalida-de-checklist" },
     });
-    const ok = noAuth.status === 401 && wrongAuth.status === 401;
+    const anonymousRejected = anonymousResponse.status === 401;
+    const probeRejected = probeResponse.status === 401;
+    const ok = anonymousRejected && probeRejected;
     add(
       "cron",
       "cron.config",
       "Cron de conciliação",
       ok ? "VALIDADO" : "FALHA",
-      `sem credencial=${noAuth.status}; Bearer inválido=${wrongAuth.status} (esperado 401)`,
+      ok
+        ? "sem credencial e com Bearer inválido rejeitados (401, esperado)"
+        : "resposta diferente do esperado (esperado 401 sem credencial e com Bearer inválido)",
       true,
     );
   } catch (error) {
@@ -633,7 +639,14 @@ async function checkHealth() {
     const response = await safeFetch(`${baseUrl}/api/health`);
     const body = await response.json().catch(() => ({}));
     const ok = response.status === 200 && body?.status === "ok";
-    add("health", "health.check", "Health check /api/health", ok ? "VALIDADO" : "FALHA", `HTTP ${response.status}; status=${String(body?.status ?? "desconhecido")}`, true);
+    add(
+      "health",
+      "health.check",
+      "Health check /api/health",
+      ok ? "VALIDADO" : "FALHA",
+      ok ? "HTTP 200 com status ok" : "resposta diferente do esperado (esperado HTTP 200 com status ok)",
+      true,
+    );
   } catch (error) {
     add("health", "health.check", "Health check /api/health", "FALHA", `falha HTTP (${safeError(error)})`, true);
   }
