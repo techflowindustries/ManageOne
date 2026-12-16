@@ -29,6 +29,12 @@ DAY_OF_WEEK="$(date +%u)"   # 7 = domingo
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
+# Mostra só host/banco: usuário e senha da connection string nunca vão para o log.
+redact_db_url() {
+  local u="${1#*://}"
+  printf '%s' "${u##*@}"
+}
+
 # O cron não carrega o .env: sem isto, DATABASE_URL/BACKUP_PASSPHRASE viriam
 # vazios e o backup sairia em texto claro (e sem envio para fora da VM).
 read_env() {
@@ -36,8 +42,10 @@ read_env() {
   [[ -f "$ENV_FILE" ]] || return 0
   # tr -d '\r' primeiro: um .env salvo no Windows terminaria com \r e as
   # aspas não seriam removidas, quebrando DATABASE_URL e a senha do backup.
+  # "|| true": chave opcional ausente (ex.: RCLONE_REMOTE) não pode abortar o
+  # script por causa de `set -euo pipefail`.
   grep -E "^${key}=" "$ENV_FILE" | head -n1 | cut -d= -f2- | tr -d '\r' \
-    | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+    | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true
 }
 
 [[ -n "${DATABASE_URL:-}" ]] || DATABASE_URL="$(read_env DATABASE_URL)"
@@ -60,7 +68,7 @@ RAW="$BACKUP_DIR/daily/manageone-$STAMP.dump"
 TMP="$(mktemp "$BACKUP_DIR/.manageone-$STAMP.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
 
-log "Iniciando backup de $DB_URL"
+log "Iniciando backup de $(redact_db_url "$DB_URL")"
 pg_dump --dbname="$DB_URL" --format=custom --no-owner --no-privileges --file="$TMP"
 
 # Integridade: falha aqui significa arquivo corrompido, não backup.
@@ -89,10 +97,24 @@ fi
 # Retenção: mantém os N arquivos mais recentes de cada pasta.
 prune() {
   local dir="$1" keep="$2"
-  # shellcheck disable=SC2012
-  ls -1t "$dir"/manageone-*.dump "$dir"/manageone-*.dump.enc 2>/dev/null \
-    | tail -n +"$((keep + 1))" \
-    | while read -r old; do rm -f "$old"; log "Removido por retenção: $old"; done
+  local files=() f sorted i=0 old
+  # nullglob + filtro por arquivo existente: com arquivos criptografados
+  # (*.dump.enc) o glob de *.dump não casa, e um `ls` com padrão literal
+  # abortaria o script por causa de `set -euo pipefail` antes do envio externo.
+  shopt -s nullglob
+  for f in "$dir"/manageone-*.dump "$dir"/manageone-*.dump.enc; do
+    [[ -f "$f" ]] && files+=("$f")
+  done
+  shopt -u nullglob
+  ((${#files[@]} > 0)) || return 0
+  sorted="$(ls -1t -- "${files[@]}")"
+  while IFS= read -r old; do
+    i=$((i + 1))
+    if ((i > keep)); then
+      rm -f -- "$old"
+      log "Removido por retenção: $old"
+    fi
+  done <<< "$sorted"
 }
 prune "$BACKUP_DIR/daily" "$DAILY_KEEP"
 prune "$BACKUP_DIR/weekly" "$WEEKLY_KEEP"
