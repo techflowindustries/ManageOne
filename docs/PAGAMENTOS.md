@@ -12,7 +12,9 @@ recorrente pela **API de Assinaturas**, webhooks e conciliação.
 > A aplicação das migrações depende do ambiente: antes de qualquer deploy que
 > use os campos novos, rode `npx prisma migrate status` no banco alvo e aplique
 > o que estiver pendente. Nada aqui autoriza deploy ou cobrança real: siga a
-> seção [Ativação segura](#ativação-segura).
+> seção [Ativação segura](#ativação-segura). Pendências humanas e bloqueios
+> atuais: [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md)
+> (OP-06, OP-17).
 
 ## 1. Dois modos por empresa
 
@@ -28,9 +30,16 @@ Regras aplicadas em `src/lib/payments/billing-rules.ts`:
 - `canStartPix`: só gera Pix quando **não** existe recorrência autorizada. Evita
   cobrar a mesma mensalidade duas vezes.
 - `canStartRecurring`: só cadastra cartão quando não há outra recorrência ativa.
-- `hasActiveAccess`: assinatura `ATIVA` + período não vencido, com tolerância
-  opcional de `SUBSCRIPTION_GRACE_DAYS` (0–30). `0` mantém o comportamento
-  histórico: bloqueia exatamente no vencimento.
+- `hasActiveAccess`: bloqueia `CANCELADA`/`SUSPENSA` e exige período não
+  vencido, com tolerância opcional de `SUBSCRIPTION_GRACE_DAYS` (0–30). `0`
+  mantém o comportamento histórico: bloqueia exatamente no vencimento.
+- `hasModuleAccess` (introduzida na PR #24, aberta): regra única usada pelo
+  login, por `requireActiveSubscription`, pelo shell, pela tela `/assinatura` e
+  pela tela admin da empresa — exige `status === "ATIVA"` **e**
+  `hasActiveAccess(subscription, now, graceDays)`. Evita que o login mande o
+  cliente para `/assinatura` durante a carência enquanto os módulos já estão
+  liberados, e que a tela `/assinatura` mostre acesso ativo para assinatura
+  `VENCIDA` ainda dentro da tolerância.
 - `isRecurringActive`: exige `billingMode = CARD_RECURRING`,
   `providerPreapprovalId` e `providerStatus = authorized`.
 
@@ -231,6 +240,31 @@ mesma hora duas vezes, ou o webhook e o cron ao mesmo tempo, não soma período
 nem gera cobrança duplicada. Se precisar de garantia extra contra concorrência,
 rode o agendador a cada hora e evite disparar manualmente em paralelo.
 
+### Limitações conhecidas da conciliação (auditadas em 16/12/2026)
+
+- **Cadência diária no Hobby:** o cron nativo do `vercel.json` roda uma vez ao
+  dia (`0 6 * * *`, UTC). Uma falha de conciliação pode levar até ~24 h para
+  ser corrigida; para conciliar de hora em hora é necessário o agendador
+  externo descrito acima (decisão humana, OP-03).
+- **Cursor Pix:** o cursor persistente (`PaymentReconciliationCursor`) usa
+  keyset `(createdAt, id)`, lote de até 50 e `updateMany` compare-and-set; o
+  cursor **só avança depois de o lote ser concluído**. Falha no meio do lote
+  faz o próximo ciclo reprocessar a partir do mesmo ponto (idempotente, sem
+  duplicar período).
+- **Recorrência sem paginação persistente:** cada execução percorre até 50
+  assinaturas `CARD_RECURRING` por `updatedAt asc`; não há cursor nem
+  paginação entre execuções para essa varredura.
+- **Sem lock global:** duas execuções simultâneas (ex.: cron + disparo manual)
+  podem consultar o provedor em paralelo; a ativação idempotente impede
+  extensão dupla de período, mas não impede leituras duplicadas.
+- **Expiração de Pix:** orders `PENDENTE` só são marcadas `RECUSADO` quando
+  `processWebhook` retorna `pedido_pendente` e `pixExpiresAt + 2 h < now`.
+- **Cobertura:** a rota está coberta por 19 testes com mocks em
+  `tests/cron-payments-route.test.ts` (PR #27, `711672f` — auth por
+  `CRON_SECRET`/`x-cron-secret`, `503`/`401`, lote/cursor, compare-and-set,
+  concorrência, falhas do provedor, expiração e auditoria); branch com
+  **471 testes**. Nenhum teste chama o Mercado Pago real.
+
 ### Agendador
 
 O `vercel.json` já declara uma chamada diária à rota (`0 6 * * *`) — o plano
@@ -376,7 +410,9 @@ npm run build
 ```
 
 - `tests/payments-billing.test.ts`: renovação mensal (fim de mês, bissexto),
-  tolerância, exclusividade de modo, próxima cobrança.
+  tolerância, exclusividade de modo, próxima cobrança e `hasModuleAccess`
+  (regressão da carência no login/sessão/shell e na tela `/assinatura`,
+  inclusive `VENCIDA` dentro da tolerância; PR #24 — 457 testes no branch).
 - `tests/payments-subscriptions.test.ts`: criar/cancelar/aplicar/reconciliar com
   banco e provedor simulados — inclusive recusa de `processed` sem pagamento
   aprovado e proteção contra cobrança dupla.
@@ -385,6 +421,11 @@ npm run build
   segredo).
 - `tests/payments-webhook.test.ts`, `tests/payments-api.test.ts`,
   `tests/payments-status.test.ts`: assinatura, corpo da Orders API e mapeamento.
+- `tests/cron-payments-route.test.ts` (PR #27, 19 testes): autenticação da
+  rota do cron, recorrência, cursor Pix, expiração, concorrência, falhas e
+  auditoria `payments.reconciliation_run` — com o provedor e o banco simulados.
+- `tests/ai-service.test.ts` (PR #28, 32 testes): não é de pagamento, mas cobre
+  a guarda de saída que impede a IA de confirmar ações financeiras.
 - Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais.
 
 ## 9. Rollback
@@ -408,6 +449,18 @@ npm run build
   ambiente — chave de teste com token de produção (ou o contrário) falha na
   tokenização.
 - Vercel Hobby é para uso não comercial; um produto pago exige plano compatível.
+- Conciliação: veja as limitações da seção 5 (cron diário pode atrasar a
+  correção de falha em até ~24 h; cursor Pix só avança após o lote; recorrência
+  sem paginação persistente; sem lock global — a idempotência protege contra
+  período duplicado).
+- Em 15/12/2026, no escopo Production da Vercel existem `MERCADOPAGO_ENV`,
+  `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PUBLIC_KEY`,
+  `MERCADOPAGO_WEBHOOK_SECRET`, `MERCADOPAGO_PIX_ORDERS_ENABLED` e
+  `MERCADOPAGO_CARD_RECURRING_ENABLED` (verificado somente por nome/escopo; os
+  valores não foram lidos nesta missão). `MERCADOPAGO_CARD_ONEOFF_ENABLED`,
+  `MERCADOPAGO_PREAPPROVAL_NOTIFICATION_URL` e `SUBSCRIPTION_GRACE_DAYS` não
+  existem em Production. A validação real de cobrança não foi executada
+  (OP-06/OP-17 em [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md)).
 - O fluxo Pix legado (`/api/pix/webhook` e `/v1/payments`) e a confirmação
   manual no admin foram removidos. Pagamentos antigos em andamento devem ser
   conferidos diretamente no painel do Mercado Pago.
