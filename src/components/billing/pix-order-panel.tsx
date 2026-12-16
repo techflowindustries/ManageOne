@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect } from "react";
 import { ExternalLink, QrCode, RefreshCw } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +14,10 @@ import {
   type BillingState,
 } from "@/app/(app)/assinatura/billing-actions";
 import { formatCurrency } from "@/lib/format";
-import { waitForDeviceIdentifiers } from "@/lib/payments/device-id";
+import {
+  readDeviceIdentifiers,
+  waitForDeviceIdentifiers,
+} from "@/lib/payments/device-id";
 
 export type BillingPixCharge = {
   pixCode: string;
@@ -62,19 +65,13 @@ export function PixOrderPanel({
     refreshPixOrderAction,
     {} as BillingState,
   );
-  const [deviceId, setDeviceId] = useState<string | null>(null);
-
   // Device ID do Mercado Pago (security.js): enviado como X-Meli-Session-Id na
-  // criação da order Pix, conforme recomendação do provedor.
+  // criação da order Pix, conforme recomendação do provedor. Inicia a coleta
+  // ao montar, mas o valor é lido no momento do envio (o script publica o
+  // identificador de forma assíncrona, às vezes segundos depois do onload).
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    void waitForDeviceIdentifiers(4000).then((identifiers) => {
-      if (!cancelled && identifiers.deviceId) setDeviceId(identifiers.deviceId);
-    });
-    return () => {
-      cancelled = true;
-    };
+    void waitForDeviceIdentifiers(8000);
   }, [enabled]);
 
   const expires = formatExpiry(charge?.expiresAt ?? null);
@@ -191,8 +188,13 @@ export function PixOrderPanel({
                 A cobrança anterior expirou. Gere uma nova para continuar.
               </p>
             ) : null}
-            <form action={createAction}>
-              {deviceId ? <input type="hidden" name="deviceId" value={deviceId} /> : null}
+            <form
+              action={(formData) => {
+                const device = readDeviceIdentifiers();
+                if (device.deviceId) formData.set("deviceId", device.deviceId);
+                createAction(formData);
+              }}
+            >
               <Button type="submit" size="md" disabled={creating} className="w-full sm:w-auto">
                 <QrCode size={15} aria-hidden />
                 {creating ? "Gerando teste..." : expired ? (testMode ? "Iniciar novo teste Pix" : "Gerar nova cobrança Pix") : (testMode ? "Iniciar teste Pix" : "Gerar cobrança Pix")}
