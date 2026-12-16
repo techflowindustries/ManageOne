@@ -33,6 +33,8 @@ export class MercadoPagoError extends Error {
     message: string,
     readonly status: number | null,
     readonly code: string | null = null,
+    readonly requestId: string | null = null,
+    readonly responseBody: unknown = null,
   ) {
     super(message);
     this.name = "MercadoPagoError";
@@ -112,10 +114,18 @@ export async function mercadopagoRequest<T = unknown>(request: MercadoPagoReques
   const rawBody = await response.text().catch(() => "");
 
   if (!response.ok) {
+    let responseBody: unknown = null;
+    try {
+      responseBody = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+      responseBody = null;
+    }
     throw new MercadoPagoError(
       describeErrorBody(rawBody),
       response.status,
       response.status === 401 || response.status === 403 ? "unauthorized" : "provider_error",
+      response.headers.get("x-request-id"),
+      responseBody,
     );
   }
 
