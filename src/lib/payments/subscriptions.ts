@@ -19,9 +19,12 @@ import {
   canStartRecurring,
   isRecurringActive,
   planNonRecurringCancellation,
-  shouldCancelImmediately,
 } from "@/lib/payments/billing-rules";
 import { decideRecurringActivation, mapPreapprovalStatus } from "@/lib/payments/status";
+import {
+  mirrorPreapprovalState,
+  recordRecurringCancellation,
+} from "@/lib/payments/preapproval-mirror";
 import {
   createPreapproval,
   getAuthorizedPayment,
@@ -351,21 +354,17 @@ export async function cancelRecurringSubscription(input: {
     await updatePreapprovalStatus(subscription.providerPreapprovalId, "cancelled");
   }
 
-  const closeNow = shouldCancelImmediately(subscription.currentPeriodEnd, now);
-
-  await db.subscription.update({
-    where: { id: subscription.id },
-    data: {
-      providerStatus: "cancelled",
-      cancelAtPeriodEnd: !closeNow,
-      nextChargeAt: null,
-      // Registrar o instante da solicitação mesmo quando o acesso continua
-      // até o fim do período. Isso permite distinguir cobranças já aprovadas
-      // de novas cobranças após o cancelamento.
-      cancelledAt: subscription.cancelledAt ?? (!alreadyCancelled ? now : null),
-      ...(closeNow ? { status: "CANCELADA" as const } : {}),
-    },
+  // Escrita condicionada ao período lido: se um pagamento renovou a assinatura
+  // durante a chamada ao provedor, o período novo é relido antes de decidir se
+  // encerra na hora ou preserva o acesso (nunca marca CANCELADA um período pago).
+  const written = await recordRecurringCancellation({
+    subscription,
+    now,
+    alreadyCancelled,
   });
+  if (!written.ok) {
+    return { ok: false, reason: "A assinatura foi alterada por outra operação. Atualize a página." };
+  }
 
   await audit({
     companyId: input.companyId,
@@ -381,7 +380,10 @@ export async function cancelRecurringSubscription(input: {
     entityId: subscription.id,
     metadata: {
       providerPreapprovalId: subscription.providerPreapprovalId,
-      keepAccessUntil: closeNow ? null : subscription.currentPeriodEnd?.toISOString() ?? null,
+      keepAccessUntil:
+        written.closeNow || !written.currentPeriodEnd
+          ? null
+          : written.currentPeriodEnd.toISOString(),
       ...(simulated ? { previewSimulation: true } : {}),
     },
   });
@@ -508,22 +510,23 @@ export async function syncPreapproval(subscription: Subscription): Promise<{
   const nextChargeAt = parseDate(preapproval.nextPaymentDate);
   const mapped = mapPreapprovalStatus(preapproval.status);
   const now = new Date();
-  const closeNow = mapped === "cancelled" && shouldCancelImmediately(subscription.currentPeriodEnd, now);
 
-  await db.subscription.update({
-    where: { id: subscription.id },
-    data: {
-      providerStatus: preapproval.status,
-      nextChargeAt,
-      // `cancelled` no provedor não apaga o período já pago.
-      ...(mapped === "cancelled"
-        ? {
-            cancelAtPeriodEnd: !closeNow,
-            ...(closeNow ? { status: "CANCELADA" as const } : {}),
-          }
-        : {}),
-    },
+  const updated = await mirrorPreapprovalState({
+    subscription,
+    providerStatus: preapproval.status,
+    nextChargeAt,
+    mapped,
+    now,
   });
+  if (!updated) {
+    // A assinatura mudou de vínculo (ou sumiu) durante a consulta: devolve o
+    // espelho local atual em vez de aplicar o status da preapproval antiga.
+    const fresh = await db.subscription.findUnique({ where: { id: subscription.id } });
+    return {
+      status: fresh?.providerStatus ?? null,
+      nextChargeAt: fresh?.nextChargeAt ?? null,
+    };
+  }
 
   return { status: preapproval.status, nextChargeAt };
 }

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   paymentFindFirst: vi.fn(),
   paymentFindUnique: vi.fn(),
   subscriptionFindUnique: vi.fn(),
-  subscriptionUpdate: vi.fn(),
+  subscriptionUpdateMany: vi.fn(),
   activatePayment: vi.fn(),
   updatePaymentProviderState: vi.fn(),
   applyAuthorizedPayment: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("@/lib/db", () => ({
     },
     subscription: {
       findUnique: mocks.subscriptionFindUnique,
-      update: mocks.subscriptionUpdate,
+      updateMany: mocks.subscriptionUpdateMany,
     },
   },
 }));
@@ -139,7 +139,7 @@ beforeEach(() => {
   mocks.paymentFindFirst.mockResolvedValue(null);
   mocks.paymentFindUnique.mockResolvedValue(null);
   mocks.subscriptionFindUnique.mockResolvedValue(null);
-  mocks.subscriptionUpdate.mockResolvedValue({});
+  mocks.subscriptionUpdateMany.mockResolvedValue({ count: 1 });
   mocks.activatePayment.mockResolvedValue({ activated: true });
   mocks.updatePaymentProviderState.mockResolvedValue(undefined);
   mocks.applyAuthorizedPayment.mockResolvedValue({
@@ -517,8 +517,14 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
     });
 
     expect(result).toBe("preapproval_active");
-    expect(mocks.subscriptionUpdate).toHaveBeenCalledWith({
-      where: { id: "sub_1" },
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: "sub_1",
+        companyId: "company_1",
+        providerPreapprovalId: "pre_1",
+        currentPeriodEnd: new Date("2027-01-12T12:00:00.000Z"),
+        cancelledAt: null,
+      },
       data: {
         providerStatus: "authorized",
         nextChargeAt: new Date("2027-01-13T00:00:00.000Z"),
@@ -542,13 +548,46 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
       processWebhook({ topic: "subscription_preapproval", resourceId: "pre_1" }),
     ).resolves.toBe("preapproval_cancelled");
 
-    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
     expect(update.data).toMatchObject({
       providerStatus: "cancelled",
       nextChargeAt: null,
       cancelAtPeriodEnd: true,
     });
     expect(update.data.status).toBeUndefined();
+  });
+
+  it("não marca CANCELADA se o período foi renovado durante a sincronização", async () => {
+    mocks.getPreapproval.mockResolvedValue({
+      id: "pre_1",
+      status: "cancelled",
+      nextPaymentDate: null,
+    });
+    const stale = subscriptionRow({ currentPeriodEnd: new Date("2026-12-01T12:00:00.000Z") });
+    const renewed = subscriptionRow({ currentPeriodEnd: new Date("2027-01-15T12:00:00.000Z") });
+    mocks.subscriptionFindUnique
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(renewed);
+    mocks.subscriptionUpdateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    await expect(
+      processWebhook({ topic: "subscription_preapproval", resourceId: "pre_1" }),
+    ).resolves.toBe("preapproval_cancelled");
+
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledTimes(2);
+    const retry = mocks.subscriptionUpdateMany.mock.calls[1][0];
+    expect(retry.where).toMatchObject({
+      id: "sub_1",
+      providerPreapprovalId: "pre_1",
+      currentPeriodEnd: new Date("2027-01-15T12:00:00.000Z"),
+    });
+    expect(retry.data).toMatchObject({
+      providerStatus: "cancelled",
+      cancelAtPeriodEnd: true,
+    });
+    expect(retry.data.status).toBeUndefined();
   });
 
   it("preapproval cancelada com período vencido encerra a assinatura na hora", async () => {
@@ -563,7 +602,7 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
 
     await processWebhook({ topic: "subscription_preapproval", resourceId: "pre_1" });
 
-    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
     expect(update.data).toMatchObject({
       providerStatus: "cancelled",
       cancelAtPeriodEnd: false,
@@ -582,7 +621,7 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
     await expect(
       processWebhook({ topic: "subscription_preapproval", resourceId: "pre_1" }),
     ).resolves.toBe("assinatura_desconhecida");
-    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
   });
 
   it("preapproval simulada do Preview é ignorada sem chamar o provedor (R7)", async () => {
@@ -594,7 +633,7 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
     ).resolves.toBe("preview_simulation_ignorada");
     expect(mocks.getPreapproval).not.toHaveBeenCalled();
     expect(mocks.subscriptionFindUnique).not.toHaveBeenCalled();
-    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
   });
 });
 

@@ -292,7 +292,13 @@ describe("cancelRecurringSubscription", () => {
     expect(result.ok).toBe(true);
     expect(mocks.updatePreapprovalStatus).toHaveBeenCalledWith("pre_1", "cancelled");
 
-    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
+    expect(update.where).toMatchObject({
+      id: "sub_1",
+      companyId: "company_1",
+      providerPreapprovalId: "pre_1",
+      currentPeriodEnd: inDays(15),
+    });
     expect(update.data).toMatchObject({
       providerStatus: "cancelled",
       cancelAtPeriodEnd: true,
@@ -300,6 +306,77 @@ describe("cancelRecurringSubscription", () => {
     });
     expect(update.data.status).toBeUndefined();
     expect(update.data.cancelledAt).toEqual(NOW);
+  });
+
+  it("não marca CANCELADA quando um pagamento renova o período durante o cancelamento", async () => {
+    const stale = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+      currentPeriodEnd: inDays(-3),
+    });
+    const renewed = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+      currentPeriodEnd: inDays(30),
+    });
+    mocks.subscriptionFindUnique
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(renewed);
+    mocks.subscriptionUpdateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    const result = await cancelRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.updatePreapprovalStatus).toHaveBeenCalledWith("pre_1", "cancelled");
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledTimes(2);
+    const retry = mocks.subscriptionUpdateMany.mock.calls[1][0];
+    expect(retry.where).toMatchObject({
+      id: "sub_1",
+      providerPreapprovalId: "pre_1",
+      currentPeriodEnd: inDays(30),
+    });
+    expect(retry.data).toMatchObject({
+      providerStatus: "cancelled",
+      cancelAtPeriodEnd: true,
+    });
+    expect(retry.data.status).toBeUndefined();
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "subscription.card_recurring_cancelled",
+          metadata: expect.objectContaining({ keepAccessUntil: inDays(30).toISOString() }),
+        }),
+      }),
+    );
+  });
+
+  it("não sobrescreve alteração concorrente que persiste após a releitura", async () => {
+    const row = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+      currentPeriodEnd: inDays(15),
+    });
+    mocks.subscriptionFindUnique.mockResolvedValue(row);
+    mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await cancelRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      reason: "A assinatura foi alterada por outra operação. Atualize a página.",
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it("encerra a assinatura na hora quando o período já venceu", async () => {
@@ -314,7 +391,7 @@ describe("cancelRecurringSubscription", () => {
 
     await cancelRecurringSubscription({ companyId: "company_1", actorUserId: "user_1" });
 
-    const update = mocks.subscriptionUpdate.mock.calls[0][0];
+    const update = mocks.subscriptionUpdateMany.mock.calls[0][0];
     expect(update.data).toMatchObject({
       providerStatus: "cancelled",
       cancelAtPeriodEnd: false,
@@ -365,7 +442,7 @@ describe("cancelRecurringSubscription", () => {
 
     expect(result.ok).toBe(false);
     expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
-    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
   });
 
   it("cancela localmente assinatura simulada do Preview sem chamar o provedor (R7)", async () => {
@@ -385,7 +462,7 @@ describe("cancelRecurringSubscription", () => {
 
     expect(result.ok).toBe(true);
     expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
-    expect(mocks.subscriptionUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledTimes(1);
     expect(mocks.auditCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -996,7 +1073,47 @@ describe("R5/R7: start, sync e apply não tocam no provedor indevidamente", () =
 
     expect(result).toEqual({ status: "authorized", nextChargeAt, simulated: true });
     expect(mocks.getPreapproval).not.toHaveBeenCalled();
-    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("sync não marca CANCELADA se o período foi renovado durante a consulta ao provedor", async () => {
+    const stale = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+      currentPeriodEnd: inDays(-3),
+    });
+    const renewed = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+      currentPeriodEnd: inDays(30),
+    });
+    mocks.getPreapproval.mockResolvedValue({
+      id: "pre_1",
+      status: "cancelled",
+      nextPaymentDate: null,
+    });
+    mocks.subscriptionFindUnique.mockResolvedValue(renewed);
+    mocks.subscriptionUpdateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    const result = await syncPreapproval(stale as never);
+
+    expect(result).toEqual({ status: "cancelled", nextChargeAt: null });
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledTimes(2);
+    const retry = mocks.subscriptionUpdateMany.mock.calls[1][0];
+    expect(retry.where).toMatchObject({
+      id: "sub_1",
+      providerPreapprovalId: "pre_1",
+      currentPeriodEnd: inDays(30),
+    });
+    expect(retry.data).toMatchObject({
+      providerStatus: "cancelled",
+      cancelAtPeriodEnd: true,
+    });
+    expect(retry.data.status).toBeUndefined();
   });
 
   it("sync de recorrência real é bloqueado quando o ambiente não está apto", async () => {
