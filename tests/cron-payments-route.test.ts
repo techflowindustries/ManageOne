@@ -4,6 +4,10 @@ import type { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   config: {
     CRON_SECRET: "segredo-cron-teste" as string,
+    IS_PREVIEW_DEPLOYMENT: false,
+    MERCADOPAGO_BILLING_READY: true,
+    MP_CARD_RECURRING_ENABLED: true,
+    MP_PIX_ORDERS_ENABLED: true,
   },
   subscriptionFindMany: vi.fn(),
   cursorUpsert: vi.fn(),
