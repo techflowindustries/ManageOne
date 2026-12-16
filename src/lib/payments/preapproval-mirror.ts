@@ -36,6 +36,8 @@ function stateGuard(subscription: MirrorSubscription, expectedPreapprovalId: str
     companyId: subscription.companyId,
     providerPreapprovalId: expectedPreapprovalId,
     currentPeriodEnd: subscription.currentPeriodEnd,
+    providerStatus: subscription.providerStatus,
+    cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
     cancelledAt: subscription.cancelledAt ?? null,
   };
 }
