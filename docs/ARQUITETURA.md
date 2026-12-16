@@ -23,7 +23,7 @@ PostgreSQL (multiempresa, uma única base, isolamento por companyId)
 | Item | Implementação |
 | --- | --- |
 | Senha | scrypt `N=32768, r=8, p=1`, salt de 16 bytes, hash formato `scrypt$N$r$p$salt$hash` |
-| Sessão | token aleatório de 32 bytes no cookie `g360_session` (httpOnly, sameSite=lax, secure em produção) |
+| Sessão | token aleatório de 32 bytes no cookie `manageone_session` (httpOnly, sameSite=lax, secure em produção) |
 | Banco | tabela `Session` guarda **apenas** `sha256(token)`, validade de 30 dias e `activeCompanyId` |
 | Renovação | `lastUsedAt` atualizado na leitura; expiração apaga a sessão |
 | Invalidação | logout, troca/redefinição de senha, desativação de membro e suspensão do usuário |
@@ -37,7 +37,7 @@ Nunca há campo de perfil vindo do formulário para decidir permissão. O papel 
 
 1. `requireUser()` — sessão válida e usuário ativo.
 2. `requireMembership()` — usuário vinculado a uma empresa ativa.
-3. `requireActiveSubscription()` — assinatura `ATIVA` e período vigente.
+3. `requireActiveSubscription()` — assinatura `ATIVA` com período vigente ou dentro de `SUBSCRIPTION_GRACE_DAYS`, pela regra única `hasModuleAccess` (também usada no login e no shell; PR #24).
 4. `requireModule(key)` — módulo habilitado na empresa e liberado para o perfil.
 5. `requireManager()` — ações de gestão (equipe, configurações, aprovar/recusar orçamento, reabrir/cancelar ordem).
 
@@ -137,7 +137,7 @@ ATIVA
 
 ## Pagamentos — Mercado Pago
 
-A integração está **implementada e desligada por padrão**: as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. Não há fallback manual: enquanto a integração estiver desligada, a tela informa que o pagamento está indisponível. A aplicação das migrações depende do ambiente — confira `npx prisma migrate status` antes de qualquer deploy que use os campos novos. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md).
+A integração está **implementada e desligada por padrão**: as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. Não há fallback manual: enquanto a integração estiver desligada, a tela informa que o pagamento está indisponível. A aplicação das migrações depende do ambiente — confira `npx prisma migrate status` antes de qualquer deploy que use os campos novos. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md) e pendências humanas/bloqueios atuais em [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md).
 
 | Arquivo | Papel |
 | --- | --- |

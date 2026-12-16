@@ -12,7 +12,9 @@ recorrente pela **API de Assinaturas**, webhooks e conciliação.
 > A aplicação das migrações depende do ambiente: antes de qualquer deploy que
 > use os campos novos, rode `npx prisma migrate status` no banco alvo e aplique
 > o que estiver pendente. Nada aqui autoriza deploy ou cobrança real: siga a
-> seção [Ativação segura](#ativação-segura).
+> seção [Ativação segura](#ativação-segura). Pendências humanas e bloqueios
+> atuais: [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md)
+> (OP-06, OP-17).
 
 ## 1. Dois modos por empresa
 
@@ -28,9 +30,14 @@ Regras aplicadas em `src/lib/payments/billing-rules.ts`:
 - `canStartPix`: só gera Pix quando **não** existe recorrência autorizada. Evita
   cobrar a mesma mensalidade duas vezes.
 - `canStartRecurring`: só cadastra cartão quando não há outra recorrência ativa.
-- `hasActiveAccess`: assinatura `ATIVA` + período não vencido, com tolerância
-  opcional de `SUBSCRIPTION_GRACE_DAYS` (0–30). `0` mantém o comportamento
-  histórico: bloqueia exatamente no vencimento.
+- `hasActiveAccess`: bloqueia `CANCELADA`/`SUSPENSA` e exige período não
+  vencido, com tolerância opcional de `SUBSCRIPTION_GRACE_DAYS` (0–30). `0`
+  mantém o comportamento histórico: bloqueia exatamente no vencimento.
+- `hasModuleAccess` (introduzida na PR #24, aberta): regra única usada pelo
+  login, por `requireActiveSubscription` e pelo shell — exige
+  `status === "ATIVA"` **e** `hasActiveAccess(subscription, now, graceDays)`.
+  Evita que o login mande o cliente para `/assinatura` durante a carência
+  enquanto os módulos já estão liberados.
 - `isRecurringActive`: exige `billingMode = CARD_RECURRING`,
   `providerPreapprovalId` e `providerStatus = authorized`.
 
@@ -376,7 +383,8 @@ npm run build
 ```
 
 - `tests/payments-billing.test.ts`: renovação mensal (fim de mês, bissexto),
-  tolerância, exclusividade de modo, próxima cobrança.
+  tolerância, exclusividade de modo, próxima cobrança e `hasModuleAccess`
+  (regressão da carência no login/sessão/shell; PR #24 — 455 testes no branch).
 - `tests/payments-subscriptions.test.ts`: criar/cancelar/aplicar/reconciliar com
   banco e provedor simulados — inclusive recusa de `processed` sem pagamento
   aprovado e proteção contra cobrança dupla.
@@ -408,6 +416,14 @@ npm run build
   ambiente — chave de teste com token de produção (ou o contrário) falha na
   tokenização.
 - Vercel Hobby é para uso não comercial; um produto pago exige plano compatível.
+- Em 15/12/2026, no escopo Production da Vercel existem `MERCADOPAGO_ENV`,
+  `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PUBLIC_KEY`,
+  `MERCADOPAGO_WEBHOOK_SECRET`, `MERCADOPAGO_PIX_ORDERS_ENABLED` e
+  `MERCADOPAGO_CARD_RECURRING_ENABLED` (verificado somente por nome/escopo; os
+  valores não foram lidos nesta missão). `MERCADOPAGO_CARD_ONEOFF_ENABLED`,
+  `MERCADOPAGO_PREAPPROVAL_NOTIFICATION_URL` e `SUBSCRIPTION_GRACE_DAYS` não
+  existem em Production. A validação real de cobrança não foi executada
+  (OP-06/OP-17 em [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md)).
 - O fluxo Pix legado (`/api/pix/webhook` e `/v1/payments`) e a confirmação
   manual no admin foram removidos. Pagamentos antigos em andamento devem ser
   conferidos diretamente no painel do Mercado Pago.

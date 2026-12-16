@@ -3,7 +3,7 @@
 ## Automatizados
 
 ```bash
-npm test          # Vitest, 37 arquivos / 452 testes
+npm test          # Vitest, 37 arquivos / 452 testes (455 no branch da PR #24)
 npm run typecheck # tsc --noEmit
 npm run lint      # ESLint 9 (flat config em eslint.config.mjs)
 npm run build     # build de produção
@@ -20,7 +20,7 @@ npm run build     # build de produção
 | `tests/csv.test.ts` | aspas duplicadas, separador e quebra de linha dentro do campo, neutralização de fórmulas (`=`, `+`, `-`, `@`), dinheiro e data/hora |
 | `tests/report-range.test.ts` | presets mês/30/90/ano com datas determinísticas e fallback para mês atual |
 | `tests/ai-limit.test.ts`, `tests/ai-tools.test.ts`, `tests/ai-tools-runner.test.ts`, `tests/ai-security.test.ts` | saldo mensal e bloqueio no limite; allowlist de ferramentas de IA, confirmação explícita para escrita, isolamento entre empresas, bloqueio de operações financeiras e de segredos, guarda de saída e prompt do sistema |
-| `tests/payments-*.test.ts` | renovação mensal, tolerância e exclusividade de modo; criação/cancelamento/recorrência com banco e provedor simulados; separação sandbox × produção (fail-closed); webhook (HMAC, dedupe, tópicos), Orders API, mapeamento de status, ativação idempotente, cursor de conciliação, cliente sem credencial |
+| `tests/payments-*.test.ts` | renovação mensal, tolerância, exclusividade de modo e regra única `hasModuleAccess` (carência no login, na sessão e no shell — PR #24); criação/cancelamento/recorrência com banco e provedor simulados; separação sandbox × produção (fail-closed); webhook (HMAC, dedupe, tópicos), Orders API, mapeamento de status, ativação idempotente, cursor de conciliação, cliente sem credencial |
 | `tests/pix-rules.test.ts`, `tests/pix-signature.test.ts` | regras do Pix legado (decisão de ativação, valor, período) e validação HMAC do webhook Pix (manifesto, tolerância, replay) |
 | `tests/preview-safety.test.ts` | guard fail-closed do banco em Preview (`PREVIEW_DATABASE_ISOLATED`) |
 | `tests/tenant-integrity-migrations.test.ts` | constraints de vínculo por empresa nas migrações |
@@ -48,14 +48,16 @@ O workflow `.github/workflows/preview-quality-checks.yml` roda a cada push/PR pa
 
 ## Último resultado registrado (15/12/2026)
 
-- `npx vitest run`: 37 arquivos, 452 testes aprovados.
+Resultados completos abaixo no branch `fix/login-grace-access-rule` (PR #24, `66c4fa3`); a `sandbox/mercadopago` (`f91a9cf`) tem CI `validate`/CodeQL/Analyze verdes com 452 testes.
+
+- `npx vitest run`: 37 arquivos, 452 testes aprovados na `sandbox/mercadopago` (`f91a9cf`); 37 arquivos, **455 testes** aprovados no branch `fix/login-grace-access-rule` (`66c4fa3`, PR #24), com os novos testes de `hasModuleAccess`.
 - `npx tsc --noEmit`: sem erros.
 - `npm run lint`: 0 erros e 0 avisos (ESLint 9.39.5 + `eslint-config-next` 15.5.29; o npm exibe aviso de que o ESLint 9 não tem mais suporte e a config do Next 15 ainda não aceita ESLint 10).
 - `npx prisma validate`: schema válido (resta apenas o aviso de depreciação de `package.json#prisma`, previsto para remoção no Prisma 7).
-- `npm audit --audit-level=high`: 0 vulnerabilidades na `sandbox/mercadopago`.
+- `npm audit --audit-level=high`: 0 vulnerabilidades na `sandbox/mercadopago` e no branch da PR #24.
 - `npm run build` (produção): compilação concluída com as rotas do App Router, incluindo `robots.txt` e `sitemap.xml`.
-- CI do PR #20 (merge em `sandbox/mercadopago`): workflow `Preview quality checks` (`validate`) verde e CodeQL sem alertas abertos (corrigido o `js/double-escaping` em `src/lib/services/gmail-inbox.ts`).
-- Preview da Vercel: validação funcional executada no Preview do commit `10ab7c7` (`dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`, <https://manageone-jwvfl3yug-menu-flow1.vercel.app>) com banco Neon sandbox, SSO preservado e bypass temporário revogado ao final — matriz HTTP 152/152, UI 43/43 e fluxo completo do simulador de assinatura. Detalhes em [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md).
+- CI: PR #23 (merge em `sandbox/mercadopago`, `f91a9cf`) com `validate`, CodeQL e Analyze verdes; PR #24 (aberta, `66c4fa3`) com `validate`, CodeQL e Analyze verdes. Anteriormente, PR #20 verde (corrigido `js/double-escaping` em `src/lib/services/gmail-inbox.ts`).
+- Preview da Vercel: validação funcional executada no Preview do commit `10ab7c7` (`dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`, <https://manageone-jwvfl3yug-menu-flow1.vercel.app>) com banco Neon sandbox, SSO preservado e bypass temporário revogado ao final — matriz HTTP 152/152, UI 43/43 e fluxo completo do simulador de assinatura. Detalhes em [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md). A Preview permanece nesse deployment; nenhum novo deploy foi feito em 15/12/2026.
 - Verificações com banco/sessão real (HTTP) não são executadas pelos testes unitários; quando necessárias, devem ser feitas manualmente seguindo a lista acima, sempre em banco de teste — nunca no banco de produção.
 - Performance: as mudanças de consulta foram verificadas por revisão, typecheck, build e testes com banco simulado. Não foi executado benchmark nem teste de carga; o ganho real de latência não foi medido.
 

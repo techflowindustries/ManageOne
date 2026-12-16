@@ -153,7 +153,7 @@ Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais reai
 1. **Caixa Gmail central da plataforma:** um administrador global conecta a conta em `/admin/email` (OAuth oficial com `state` + PKCE S256, escopos `gmail.readonly` e `gmail.send`). O refresh token é cifrado com AES-256-GCM usando o e-mail da caixa como AAD; a caixa é usada para ler a Caixa de entrada (metadados e trechos) e para enviar o link de redefinição de senha. Em `/admin/email` é possível reconectar ou desconectar (a desconexão tenta revogar o token no Google e apaga o registro local).
 2. **SMTP:** `SMTP_*`, usado como fallback e para o aviso de novo chamado de suporte (`SUPPORT_EMAIL`).
 
-Sem nenhum dos dois, a tela informa que o envio não está habilitado — não há simulação. Recomenda-se um provedor transacional com SPF/DKIM configurados no domínio.
+Sem nenhum dos dois, a tela informa que o envio não está habilitado — não há simulação. Recomenda-se um provedor transacional com SPF/DKIM configurados no domínio. O procedimento operacional completo da caixa Gmail central (Google Cloud, variáveis, conectar, testar, reconectar e solução de problemas) está em [`docs/GMAIL.md`](GMAIL.md).
 
 ## 6.1. SEO e indexação
 
@@ -161,7 +161,7 @@ Sem nenhum dos dois, a tela informa que o envio não está habilitado — não h
 
 ## 7. Backup e operação
 
-- Backup diário do PostgreSQL com retenção e teste de restauração.
+- Backup diário do PostgreSQL com retenção e teste de restauração. No ambiente gerenciado atual (Neon), a retenção nativa é de 6 horas e não há dump automático para fora do Neon; o plano gratuito de dump cifrado, guarda externa e teste de restauração está em [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md).
 - Monitorar erros do processo (`journalctl` ou equivalente) e o espaço em disco.
 - Atualizações: `npm ci`, `npx prisma migrate deploy`, `npm run build`, reiniciar o serviço.
 - Não rode `npm run seed:demo` em produção: o script recusa `NODE_ENV=production`, mas mantenha a disciplina de acesso ao servidor.

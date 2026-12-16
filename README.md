@@ -13,7 +13,7 @@ Plano único **ManageOne Completo — R$ 49,90/mês**, com pagamento por **Pix o
 | Aplicação | Next.js 15 (App Router) + React 19 + TypeScript |
 | Estilo | Tailwind CSS 4 + Lucide |
 | Validação | Zod |
-| Banco | PostgreSQL 16 + Prisma ORM |
+| Banco | PostgreSQL (16 local via `embedded-postgres`; 18 no Neon) + Prisma ORM |
 | Autenticação | Sessões opacas próprias (cookie httpOnly + hash SHA-256 no banco), scrypt para senhas |
 | Testes | Vitest |
 | E-mail | Nodemailer (SMTP) + caixa Gmail central via OAuth (administração da plataforma) |
@@ -153,7 +153,7 @@ Sem SMTP **e sem caixa Gmail conectada**, a recuperação de senha informa que o
 
 O plano único custa **R$ 49,90/mês**. A cobrança é feita exclusivamente pelo **Mercado Pago**:
 
-- **Pix pela Orders API** e **cartão de crédito recorrente pela API de Assinaturas**, com webhook assinado (`x-signature`), consulta autenticada ao provedor e conciliação horária.
+- **Pix pela Orders API** e **cartão de crédito recorrente pela API de Assinaturas**, com webhook assinado (`x-signature`), consulta autenticada ao provedor e conciliação agendada (cron diário no `vercel.json`; agendador externo horário é opcional).
 - Fica **desligada por padrão** — as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança acontece. Enquanto estiver desligada, a tela de assinatura informa que o pagamento está indisponível; não há QR estático nem confirmação manual no admin.
 - Guia operacional completo, incluindo ordem segura de ativação e sandbox, em [docs/PAGAMENTOS.md](docs/PAGAMENTOS.md).
 
@@ -167,7 +167,7 @@ npm run typecheck
 npm run build
 ```
 
-Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de perfil e módulos, proteção contra redirecionamento aberto, IP confiável, escape de CSV, intervalos de relatório, schemas de validação, limite mensal da IA, regras de transição de agendamento, paginação e valores monetários, regras puras de pagamento (status, ambiente, webhook, recorrência, conciliação), criptografia do token Gmail e regras de verificação LGPD. Detalhes em [docs/TESTES.md](docs/TESTES.md).
+A suíte tem 37 arquivos: 452 testes na `sandbox/mercadopago` (`f91a9cf`) e 455 no branch da PR #24 (correção da regra de acesso no login). Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de perfil e módulos, proteção contra redirecionamento aberto, IP confiável, escape de CSV, intervalos de relatório, schemas de validação, limite mensal da IA, regras de transição de agendamento, paginação e valores monetários, regras puras de pagamento (status, ambiente, webhook, recorrência, conciliação), criptografia do token Gmail e regras de verificação LGPD. Detalhes em [docs/TESTES.md](docs/TESTES.md).
 
 ---
 
@@ -178,13 +178,19 @@ Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de
 - [Testes](docs/TESTES.md)
 - [Pagamentos — Mercado Pago](docs/PAGAMENTOS.md)
 - [Preview isolada (sandbox)](docs/PREVIEW.md)
-- [Checklist de lançamento e pendências humanas](docs/LANCAMENTO.md)
+- [Validação funcional da Preview (15/12/2026)](docs/VALIDACAO-FUNCIONAL-PREVIEW.md)
+- [Pendências operacionais e decisões humanas (OP-01…OP-18)](docs/PENDENCIAS-OPERACIONAIS.md)
+- [Checklist de lançamento](docs/LANCAMENTO.md)
+- [Caixa Gmail central — procedimento operacional](docs/GMAIL.md)
+- [Backup e recuperação](docs/BACKUP-RECUPERACAO.md)
 
 ## Antes de publicar
 
+Checklist detalhado de pendências humanas: [docs/PENDENCIAS-OPERACIONAIS.md](docs/PENDENCIAS-OPERACIONAIS.md).
+
 1. Preencher `LEGAL_*` com os dados reais da empresa (as páginas legais exibem avisos enquanto estiverem vazios).
-2. Configurar `SMTP_*` e/ou conectar a caixa Gmail central em `/admin/email`; configurar `SUPPORT_EMAIL`.
-3. Configurar o Mercado Pago (credenciais, webhook e flags `MERCADOPAGO_*_ENABLED`) e validar a cobrança em sandbox antes de ligar em produção.
+2. Configurar `SMTP_*` e/ou conectar a caixa Gmail central em `/admin/email` (procedimento em [docs/GMAIL.md](docs/GMAIL.md)); configurar `SUPPORT_EMAIL`.
+3. Confirmar no painel do Mercado Pago as credenciais/webhook/flags `MERCADOPAGO_*_ENABLED` e validar a cobrança em sandbox antes de depender de produção.
 4. Configurar a IA (opcional) e revisar o limite mensal por empresa.
-5. Usar um PostgreSQL gerenciado, conferir `npx prisma migrate status` (sem migrações pendentes antes do deploy que usa os campos novos), rodar `npx prisma migrate deploy` e criar o administrador global.
+5. Usar um PostgreSQL gerenciado, conferir `npx prisma migrate status` (sem migrações pendentes antes do deploy que usa os campos novos), rodar `npx prisma migrate deploy`, definir a rotina de backup/restauração de [docs/BACKUP-RECUPERACAO.md](docs/BACKUP-RECUPERACAO.md) e criar o administrador global.
 6. Revisar os textos legais com apoio jurídico — o conteúdo atual é um modelo, não uma consultoria.

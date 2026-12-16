@@ -162,6 +162,13 @@ Resultado da validação funcional realizada em 15/12/2026 (Preview do commit
 `10ab7c7`, perfis, isolamento, pagamentos/assinaturas e limpeza):
 [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md).
 
+O deployment validado é `dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`
+(<https://manageone-jwvfl3yug-menu-flow1.vercel.app>). Em 15/12/2026 a
+`sandbox/mercadopago` avançou para `f91a9cf` apenas com documentação (PR #23) e
+a PR #24 (correção do login) está aberta; **nenhum novo deploy foi feito** e a
+Preview continua nesse deployment, com o bypass temporário revogado. Depois do
+merge da PR #24 será necessário novo deployment e nova validação.
+
 ## 6. Depois dos testes
 
 - Remover/limpar o banco de teste e as variáveis de Preview, se não forem mais
