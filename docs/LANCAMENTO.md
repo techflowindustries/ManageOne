@@ -15,7 +15,7 @@ Production ou alteração de credenciais/banco foi feita nesta etapa.
 | Recuperação de senha em Production (Gmail ou SMTP) | Nenhum provedor configurado em Production (`GMAIL_*`, `SMTP_*`, `SUPPORT_EMAIL` ausentes) — “Esqueci minha senha” não envia e-mail | Responsável |
 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | Ausentes em Production; páginas legais exibem marcadores e aviso de rascunho | Responsável + revisão jurídica |
 | Cobrança Mercado Pago validada em sandbox/real | Testes funcionais do Preview (sandbox) concluídos e reportados em 16/12/2026; código e testes desta auditoria aprovados (R5/R7). Falta decidir/ligar as flags em Production com autorização e validar ponta a ponta sem cobrar valores reais | Responsável |
-| Entrega do webhook de Production comprovada | Webhook cadastrado com Order (Mercado Pago), Pagamentos e Planos e assinaturas; segredo conferido. Histórico de webhooks **sem entregas** até 16/12/2026: com todas as flags efetivas desligadas o endpoint confirma `200 ignored: "integracao_desativada"` sem gravar `WebhookEvent`. Conferir flags efetivas e logs `[mp/webhook]` antes de concluir falha de entrega | Responsável |
+| Entrega do webhook de Production comprovada | Webhook cadastrado e segredo conferido; painel sem entregas até 16/12/2026. Investigar aplicação/ambiente, URL salva, tópicos habilitados, evento disparado e resultado da simulação no painel. Flags locais podem explicar ausência de `WebhookEvent` no banco, mas não painel externo vazio | Responsável |
 | Conciliação diária comprovada em Production | `vercel.json` agenda `0 6 * * *` (`GET /api/cron/payments`), mas não há evidência registrada nesta etapa (Cron Jobs/logs da Vercel e `AuditLog payments.reconciliation_run`). Em Preview, flags desligadas ou sem `billingReady` retorna `skipped`/`503` sem auditar | Responsável |
 | Plano da Vercel | Hobby é para uso não comercial; produto pago exige plano compatível | Responsável |
 | Backup/monitoramento do Neon e alertas de erro | Verificar retenção de backup e configurar monitoramento | Responsável |
@@ -108,16 +108,7 @@ cobrar de verdade:
 2. Webhook de Production cadastrado em
    `https://<DOMINIO>/api/webhooks/mercadopago` com os eventos **Order (Mercado
    Pago)**, **Pagamentos** e **Planos e assinaturas**; chave secreta conferida.
-   **Pendência:** o histórico de webhooks não registrava entregas até
-   16/12/2026. Se todas as flags efetivas estiverem desligadas, cada entrega
-   responde `200 {"ok":true,"ignored":"integracao_desativada"}` **sem gravar
-   `WebhookEvent`**; procure nos logs da Vercel
-   `[mp/webhook] notificação ignorada: integração desativada` e confira as flags
-   efetivas antes de concluir falha de entrega. Com flags ligadas, reenviar uma
-   notificação pelo painel (somente com autorização) e confirmar `WebhookEvent`
-   + `AuditLog`. `subscription_preapproval_plan` (evento de plano) é ignorado com
-   `200 ignored: "topico"`; os tópicos de assinatura processados são
-   `subscription_preapproval` e `subscription_authorized_payment`.
+   **Pendência:** até 16/12/2026, o painel do Mercado Pago não mostrava entregas. Isso **não pode ser atribuído às flags do Manage One**: flags desligadas podem explicar a ausência de linhas locais em `WebhookEvent`, mas não impedem o Mercado Pago de registrar no painel uma tentativa que ele próprio disparou. Verificar aplicação/ambiente selecionados, URL cadastrada e salva, tópicos habilitados, ocorrência de evento no ambiente correto e resultado da ferramenta de simulação/reenvio do painel. Correlacionar qualquer tentativa com os logs da Vercel. Uma resposta `200 ignored: "integracao_desativada"` indica que a requisição chegou à aplicação, embora não gere `WebhookEvent`. A simulação confirma entrega/conectividade, não pagamento real. `subscription_preapproval_plan` (evento de plano) é ignorado com `200 ignored: "topico"`; os tópicos de assinatura processados são `subscription_preapproval` e `subscription_authorized_payment`.
 3. Cron: confirmar `CRON_SECRET` em Production e a chamada diária do `vercel.json`
    (`0 6 * * *`, `GET /api/cron/payments`); opcionalmente um agendador externo
    horário com `Authorization: Bearer <CRON_SECRET>`. **Como comprovar:** Vercel
