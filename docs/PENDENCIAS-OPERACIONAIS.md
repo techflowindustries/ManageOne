@@ -256,7 +256,7 @@ READY. A PR #39 é a única PR aberta diretamente contra `main` nesta revisão.
 | #26 scripts de backup/restore | ABERTA contra `sandbox/mercadopago` | Revisão humana; não executar em Production sem plano |
 | #27 testes de cron/conciliação | ABERTA contra `sandbox/mercadopago` | Revisão humana |
 | #28 testes da IA | ABERTA contra `sandbox/mercadopago` | Revisão humana |
-| #39 auditoria Mercado Pago | ABERTA contra `main`; 16 commits, 12 arquivos; CI #222 verde (42 arquivos/545 testes) | Revisão final humana; **não mergear automaticamente** |
+| #39 auditoria Mercado Pago | ABERTA contra `main`; 12 arquivos; CI #222 verde (42 arquivos/545 testes) | Revisão final humana; **não mergear automaticamente** |
 | #23, #25, #29, #30 e #31 | **MERGEADAS** em `sandbox/mercadopago` | Nenhuma ação de merge pendente para essas PRs |
 
 A PR #39 teve uma execução CI intermediária com uma asserção antiga reprovada;
