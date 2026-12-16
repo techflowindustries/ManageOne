@@ -13,7 +13,7 @@ import type { PreapprovalState } from "@/lib/payments/status";
  * calcularia `closeNow` com o período antigo e apagaria o acesso recém-pago.
  *
  * Por isso toda escrita usa `updateMany` condicionado ao estado lido
- * (`currentPeriodEnd`, `providerStatus`, `cancelAtPeriodEnd` e `cancelledAt`).
+ * (`status`, `currentPeriodEnd`, `providerStatus`, `cancelAtPeriodEnd` e `cancelledAt`).
  * Assim, uma sincronização baseada em estado antigo não reverte cancelamento
  * ou reativação concorrente. Se a linha mudou, relê e recalcula uma vez; se a
  * linha sumiu ou trocou de preapproval, não sobrescreve nada.
@@ -25,6 +25,7 @@ export type MirrorSubscription = Pick<
   | "companyId"
   | "providerPreapprovalId"
   | "providerStatus"
+  | "status"
   | "currentPeriodEnd"
   | "cancelAtPeriodEnd"
   | "cancelledAt"
@@ -37,6 +38,7 @@ function stateGuard(subscription: MirrorSubscription, expectedPreapprovalId: str
     id: subscription.id,
     companyId: subscription.companyId,
     providerPreapprovalId: expectedPreapprovalId,
+    status: subscription.status,
     currentPeriodEnd: subscription.currentPeriodEnd,
     providerStatus: subscription.providerStatus,
     cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
@@ -90,6 +92,7 @@ export async function mirrorPreapprovalState(input: {
     // significa que outra operação alterou a decisão de negócio; não reaplique
     // uma resposta antiga do provedor sobre esse estado mais novo.
     if (
+      fresh.status !== current.status ||
       fresh.providerStatus !== current.providerStatus ||
       fresh.cancelAtPeriodEnd !== current.cancelAtPeriodEnd ||
       (fresh.cancelledAt?.getTime() ?? null) !== (current.cancelledAt?.getTime() ?? null)
