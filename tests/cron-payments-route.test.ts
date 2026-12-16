@@ -156,7 +156,11 @@ describe("GET /api/cron/payments — recorrência", () => {
 
     expect(res.status).toBe(200);
     expect(mocks.subscriptionFindMany).toHaveBeenCalledWith({
-      where: { billingMode: "CARD_RECURRING", providerPreapprovalId: { not: null } },
+      where: {
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: { not: null },
+        NOT: { providerPreapprovalId: { startsWith: "preview_sim_" } },
+      },
       orderBy: { updatedAt: "asc" },
       take: 50,
     });
