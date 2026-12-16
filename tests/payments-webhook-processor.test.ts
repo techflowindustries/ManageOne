@@ -509,7 +509,9 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
       status: "authorized",
       nextPaymentDate: "2027-01-13T00:00:00.000Z",
     });
-    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({ cancelAtPeriodEnd: false }),
+    );
 
     const result = await processWebhook({
       topic: "subscription_preapproval",
@@ -523,6 +525,8 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
         companyId: "company_1",
         providerPreapprovalId: "pre_1",
         currentPeriodEnd: new Date("2027-01-12T12:00:00.000Z"),
+        providerStatus: "authorized",
+        cancelAtPeriodEnd: false,
         cancelledAt: null,
       },
       data: {
