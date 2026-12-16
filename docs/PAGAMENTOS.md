@@ -200,8 +200,7 @@ Tópicos aceitos e o que cada um processa (após consulta autenticada):
 | `subscription_preapproval` | `GET /preapproval/{id}` | espelha `providerStatus` e `nextChargeAt`; cancelada preserva o acesso até o fim do período pago; **nunca ativa acesso** |
 | `subscription_authorized_payment` | `GET /authorized_payments/{id}` → `GET /preapproval/{id}` → `/v1/payments/{payment_id}` | aplica a cobrança recorrente via `applyAuthorizedPayment` (preapproval ativa + pagamento subjacente `approved` + valor exato em BRL) |
 
-Assinaturas `preview_sim_*` são reconhecidas antes de qualquer chamada: os três
-tópicos retornam `preview_simulation_ignorada` para esses vínculos.
+Assinaturas `preview_sim_*` nunca são enviadas como identificador de recurso ao Mercado Pago. Há uma distinção importante nos webhooks: em `subscription_preapproval`, o próprio `resourceId` é o identificador da preapproval e o prefixo pode ser reconhecido antes da consulta. Já em `subscription_authorized_payment` e no caminho de recorrência do tópico `payment`, o handler precisa primeiro consultar o recurso da notificação (`GET /authorized_payments/{id}` ou `GET /v1/payments/{id}`) para descobrir a assinatura vinculada. Depois que encontra a assinatura local com `preview_sim_*`, interrompe o fluxo: não consulta a preapproval, não pesquisa outras cobranças e não aplica pagamento. Portanto, nesses dois tópicos pode existir uma consulta GET inicial ao recurso notificado; o que nunca ocorre é enviar o ID `preview_sim_*` ao provedor ou executar uma operação financeira sobre a simulação.
 
 **Eventos do painel que processam os três grupos habilitados:**
 
@@ -578,7 +577,7 @@ Estado em 16/12/2026: **537 testes em 41 arquivos** aprovados (`vitest run`),
 | Cron responde `skipped: "integracao_desativada"` | flags efetivas desligadas; o cron não consulta o provedor |
 | Cron responde 503 `integracao_indisponivel` | ambiente sem `billingReady`; conferir `MERCADOPAGO_ENV`/credenciais |
 | Cron “não rodou” / sem `AuditLog` | Preview, flags desligadas ou `billingReady=false` retornam antes de auditar; conferir Cron Jobs/logs da Vercel e `CRON_SECRET` (seção 5) |
-| Webhook retorna `preview_simulation_ignorada` | esperado para assinaturas simuladas `preview_sim_*`; nenhuma chamada ao provedor foi feita |
+| Webhook retorna `preview_simulation_ignorada` | esperado para vínculo `preview_sim_*`; em `subscription_preapproval` não há consulta; em `subscription_authorized_payment`/`payment` pode ocorrer GET inicial do recurso notificado para identificar a assinatura, mas não há consulta da preapproval, busca de cobranças nem aplicação de pagamento após reconhecer a simulação |
 | Cartão não carrega | CSP, `MERCADOPAGO_PUBLIC_KEY`, bloqueador de script |
 | `POST /preapproval` recusado | conta sem aprovação de Assinaturas, token inválido/expirado, chave de teste em produção |
 | Pix bloqueado | recorrência autorizada — cancelar antes (`canStartPix`) |
