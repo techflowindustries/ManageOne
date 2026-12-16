@@ -610,6 +610,33 @@ describe("processWebhook: Planos e assinaturas — subscription_preapproval", ()
     });
   });
 
+  it("registra conflito quando uma resposta antiga encontra cancelamento concorrente", async () => {
+    mocks.getPreapproval.mockResolvedValue({
+      id: "pre_1",
+      status: "authorized",
+      nextPaymentDate: "2027-01-13T00:00:00.000Z",
+    });
+    const stale = subscriptionRow({
+      cancelAtPeriodEnd: false,
+      cancelledAt: null,
+    });
+    const newer = subscriptionRow({
+      providerStatus: "cancelled",
+      cancelAtPeriodEnd: true,
+      cancelledAt: new Date("2026-12-13T11:00:00.000Z"),
+    });
+    mocks.subscriptionFindUnique
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(newer);
+    mocks.subscriptionUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      processWebhook({ topic: "subscription_preapproval", resourceId: "pre_1" }),
+    ).resolves.toBe("preapproval_estado_concorrente");
+
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
   it("preapproval de assinatura desconhecida não atualiza nada", async () => {
     mocks.getPreapproval.mockResolvedValue({
       id: "pre_1",
