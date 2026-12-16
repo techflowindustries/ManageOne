@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   paymentUpdate: vi.fn(),
   paymentDelete: vi.fn(),
   createPixOrder: vi.fn(),
+  getOrder: vi.fn(),
+  collectMercadoPagoAccountDiagnostics: vi.fn(),
   startRecurringSubscription: vi.fn(),
   reconcileRecurringSubscription: vi.fn(),
   cancelRecurringSubscription: vi.fn(),
@@ -74,8 +76,12 @@ vi.mock("@/lib/payments/mercadopago/client", () => ({
 }));
 vi.mock("@/lib/payments/mercadopago/orders", () => ({
   createPixOrder: mocks.createPixOrder,
+  getOrder: mocks.getOrder,
   PIX_ORDER_EXPIRY_MINUTES: 60,
   PIX_TEST_ORDER_AMOUNT_CENTS: 5000,
+}));
+vi.mock("@/lib/payments/mercadopago/account-diagnostics", () => ({
+  collectMercadoPagoAccountDiagnostics: mocks.collectMercadoPagoAccountDiagnostics,
 }));
 vi.mock("@/lib/payments/subscriptions", () => ({
   cancelNonRecurringSubscription: mocks.cancelNonRecurringSubscription,
@@ -164,6 +170,26 @@ beforeEach(() => {
   mocks.paymentUpdate.mockResolvedValue({});
   mocks.paymentDelete.mockResolvedValue({});
   mocks.createPixOrder.mockResolvedValue(pixOrderResponse());
+  mocks.getOrder.mockResolvedValue({
+    id: "ord_failed",
+    status: "failed",
+    statusDetail: "processing_error",
+    externalReference: "pay_1",
+    totalAmountCents: 4990,
+    currencyId: "BRL",
+    payments: [{ id: "pay_failed", status: "failed", statusDetail: "processing_error" }],
+  });
+  mocks.collectMercadoPagoAccountDiagnostics.mockResolvedValue({
+    userId: 123,
+    siteId: "MLB",
+    countryId: "BR",
+    userType: "normal",
+    tags: [],
+    siteStatus: "active",
+    pixListed: true,
+    payerEmailMatchesSeller: true,
+    error: null,
+  });
   mocks.startRecurringSubscription.mockResolvedValue({ ok: true });
   mocks.reconcileRecurringSubscription.mockResolvedValue({});
 });
@@ -288,6 +314,14 @@ describe("checkout Pix (Orders API)", () => {
       expect(logged).toContain("The following transactions failed");
       expect(logged).toContain('"deviceIdSent":true');
       expect(logged).not.toContain("device_secret123456");
+      // Diagnóstico da conta: sem e-mail nem token, apenas indicadores.
+      expect(mocks.collectMercadoPagoAccountDiagnostics).toHaveBeenCalledWith({
+        payerEmail: "dono@example.com",
+      });
+      expect(mocks.getOrder).toHaveBeenCalledWith("ORD01M9ZWHPWPX1XJE9CM0SH7GQBV");
+      expect(logged).toContain('"pixListed":true');
+      expect(logged).toContain('"payerEmailMatchesSeller":true');
+      expect(logged).not.toContain("dono@example.com");
     } finally {
       errorSpy.mockRestore();
     }

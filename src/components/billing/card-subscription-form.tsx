@@ -15,7 +15,7 @@ import {
 import { formatCurrency } from "@/lib/format";
 import {
   readDeviceIdentifiers,
-  waitForDeviceIdentifiers,
+  waitForDeviceId,
 } from "@/lib/payments/device-id";
 
 /**
@@ -108,7 +108,7 @@ export function CardSubscriptionForm({
     // Coleta os identificadores de dispositivo do Mercado Pago em paralelo ao
     // SDK. São lidos no envio e repassados ao servidor nos headers da criação
     // da assinatura (recomendação oficial para aprovação/antifraude).
-    void waitForDeviceIdentifiers(8000);
+    void waitForDeviceId(8000);
 
     loadSdk()
       .then(() => {
@@ -166,7 +166,7 @@ export function CardSubscriptionForm({
               }
               setSdkState("ready");
             },
-            onSubmit: (event: Event) => {
+            onSubmit: async (event: Event) => {
               event.preventDefault();
               if (!cardFormRef.current) return;
 
@@ -185,9 +185,12 @@ export function CardSubscriptionForm({
               formData.set("cardBrand", data.paymentMethodId ?? "");
               formData.set("cardLast4", data.lastFourDigits ?? "");
               // Identificadores de sessão do dispositivo (nunca dados do cartão).
+              // O Device ID pode demorar ~3s para aparecer no fluxo anônimo do
+              // security.js; se ainda não veio, espera um pouco antes de enviar.
               const device = readDeviceIdentifiers();
-              if (device.deviceId) formData.set("deviceId", device.deviceId);
               if (device.deviceSessionId) formData.set("deviceSessionId", device.deviceSessionId);
+              const deviceId = device.deviceId ?? (await waitForDeviceId(1500));
+              if (deviceId) formData.set("deviceId", deviceId);
               action(formData);
             },
             onError: () => {

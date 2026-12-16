@@ -459,3 +459,45 @@ describe("getPayment", () => {
     });
   });
 });
+
+describe("diagnóstico seguro da conta Mercado Pago (402 do Pix)", () => {
+  it("retorna apenas indicadores não sensíveis e nunca o e-mail ou o token", async () => {
+    const { collectMercadoPagoAccountDiagnostics } = await import(
+      "@/lib/payments/mercadopago/account-diagnostics"
+    );
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          id: 123,
+          email: "dono@example.com",
+          site_id: "MLB",
+          country_id: "BR",
+          user_type: "normal",
+          tags: ["normal"],
+          status: { site_status: "active" },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse([{ id: "pix" }, { id: "visa" }]));
+
+    const result = await collectMercadoPagoAccountDiagnostics({
+      payerEmail: "DONO@example.com",
+    });
+
+    expect(captured(0).url).toBe("https://api.mercadopago.test/users/me");
+    expect(captured(1).url).toContain("site_id=MLB");
+    expect(result).toEqual({
+      userId: 123,
+      siteId: "MLB",
+      countryId: "BR",
+      userType: "normal",
+      tags: ["normal"],
+      siteStatus: "active",
+      pixListed: true,
+      payerEmailMatchesSeller: true,
+      error: null,
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("dono@example.com");
+    expect(serialized).not.toContain("APP_USR-test-token");
+  });
+});

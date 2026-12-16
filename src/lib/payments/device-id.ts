@@ -64,8 +64,11 @@ export function loadDeviceIdScript(): Promise<void> {
 }
 
 /**
- * Aguarda o provedor publicar os identificadores (a criação da sessão é
- * assíncrona após o carregamento do script), com limite de tempo.
+ * Aguarda o provedor publicar os identificadores, com limite de tempo.
+ *
+ * Observação: `MELI_SESSION_ID.meli_session_id` é publicado quase imediatamente,
+ * então esta função costuma retornar antes de `MP_DEVICE_SESSION_ID` existir.
+ * Para o Device ID (enviado como `X-Meli-Session-Id`), use `waitForDeviceId`.
  */
 export async function waitForDeviceIdentifiers(timeoutMs = 4000): Promise<DeviceIdentifiers> {
   await loadDeviceIdScript();
@@ -76,6 +79,31 @@ export async function waitForDeviceIdentifiers(timeoutMs = 4000): Promise<Device
     if (identifiers.deviceId || identifiers.deviceSessionId || Date.now() >= deadline) {
       return identifiers;
     }
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 150);
+    });
+  }
+}
+
+/**
+ * Aguarda especificamente o Device ID (`MP_DEVICE_SESSION_ID`).
+ *
+ * No fluxo anônimo do `security.js`, o valor é zerado e só é publicado de novo
+ * depois de um `POST /v1/device_sessions/anonymous_device_session` disparado
+ * cerca de 3 segundos após o carregamento do script. Por isso ler o valor no
+ * instante do clique pode devolver `null`; esta função espera até o limite.
+ */
+export async function waitForDeviceId(timeoutMs = 6000): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const initial = readDeviceIdentifiers().deviceId;
+  if (initial) return initial;
+
+  await loadDeviceIdScript();
+  const deadline = Date.now() + timeoutMs;
+
+  for (;;) {
+    const deviceId = readDeviceIdentifiers().deviceId;
+    if (deviceId || Date.now() >= deadline) return deviceId;
     await new Promise<void>((resolve) => {
       window.setTimeout(resolve, 150);
     });

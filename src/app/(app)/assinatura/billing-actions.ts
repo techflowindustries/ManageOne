@@ -22,7 +22,13 @@ import {
   isPreviewSimulationId,
 } from "@/lib/payments/preview-simulation";
 import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
-import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES, PIX_TEST_ORDER_AMOUNT_CENTS } from "@/lib/payments/mercadopago/orders";
+import {
+  createPixOrder,
+  getOrder,
+  PIX_ORDER_EXPIRY_MINUTES,
+  PIX_TEST_ORDER_AMOUNT_CENTS,
+} from "@/lib/payments/mercadopago/orders";
+import { collectMercadoPagoAccountDiagnostics } from "@/lib/payments/mercadopago/account-diagnostics";
 import { canStartPix, canStartRecurring } from "@/lib/payments/billing-rules";
 import {
   cancelNonRecurringSubscription,
@@ -448,6 +454,23 @@ export async function createPixOrderAction(
       await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
     }
 
+    // Em 402 com order criada, coleta diagnóstico da conta vendedora e relê a
+    // order no provedor para registrar o motivo real (sem credenciais/PII).
+    let providerAccount: Awaited<ReturnType<typeof collectMercadoPagoAccountDiagnostics>> | null = null;
+    let providerOrderState: { status: string; statusDetail: string | null; paymentStatusDetail: string | null } | null = null;
+    if (providerFailure) {
+      providerAccount = await collectMercadoPagoAccountDiagnostics({
+        payerEmail: session.user.email,
+      }).catch(() => null);
+      providerOrderState = await getOrder(providerFailure.orderId)
+        .then((order) => ({
+          status: order.status,
+          statusDetail: order.statusDetail,
+          paymentStatusDetail: order.payments[0]?.statusDetail ?? null,
+        }))
+        .catch(() => null);
+    }
+
     console.error(
       "[billing] falha ao criar order Pix",
       JSON.stringify({
@@ -459,6 +482,8 @@ export async function createPixOrderAction(
         providerErrorMessage: providerDigest?.message ?? null,
         providerErrorDetails: providerDigest?.details ?? [],
         providerRequestId: error instanceof MercadoPagoError ? error.requestId : null,
+        providerOrderState,
+        providerAccount,
         deviceIdSent: Boolean(deviceId),
         uncertain,
       }),

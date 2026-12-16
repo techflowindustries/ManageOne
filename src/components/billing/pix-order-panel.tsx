@@ -14,10 +14,7 @@ import {
   type BillingState,
 } from "@/app/(app)/assinatura/billing-actions";
 import { formatCurrency } from "@/lib/format";
-import {
-  readDeviceIdentifiers,
-  waitForDeviceIdentifiers,
-} from "@/lib/payments/device-id";
+import { readDeviceIdentifiers, waitForDeviceId } from "@/lib/payments/device-id";
 
 export type BillingPixCharge = {
   pixCode: string;
@@ -71,7 +68,7 @@ export function PixOrderPanel({
   // identificador de forma assíncrona, às vezes segundos depois do onload).
   useEffect(() => {
     if (!enabled) return;
-    void waitForDeviceIdentifiers(8000);
+    void waitForDeviceId(8000);
   }, [enabled]);
 
   const expires = formatExpiry(charge?.expiresAt ?? null);
@@ -189,9 +186,11 @@ export function PixOrderPanel({
               </p>
             ) : null}
             <form
-              action={(formData) => {
-                const device = readDeviceIdentifiers();
-                if (device.deviceId) formData.set("deviceId", device.deviceId);
+              action={async (formData) => {
+                // O security.js publica o Device ID só ~3s depois de carregar
+                // (POST anônimo). Espera o valor antes de enviar, com limite.
+                const deviceId = readDeviceIdentifiers().deviceId ?? (await waitForDeviceId(6000));
+                if (deviceId) formData.set("deviceId", deviceId);
                 createAction(formData);
               }}
             >
