@@ -47,8 +47,11 @@ async function main() {
     name = await ask("Nome completo: ");
   }
 
-  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    fail("Informe um e-mail válido em ADMIN_EMAIL ou no terminal.");
+  // Aceita e-mail ou um identificador simples (ex.: "adm") para contas administrativas.
+  const validIdentifier =
+    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || /^[a-z0-9._-]{2,64}$/.test(email);
+  if (!email || !validIdentifier) {
+    fail("Informe um e-mail ou usuário válido em ADMIN_EMAIL ou no terminal.");
   }
 
   const existing = await db.user.findUnique({ where: { email } });
