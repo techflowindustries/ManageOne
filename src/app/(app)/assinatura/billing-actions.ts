@@ -88,7 +88,7 @@ function extractProviderPixFailure(error: MercadoPagoError): {
   for (const providerError of body.errors ?? []) {
     for (const detail of providerError.details ?? []) {
       if (typeof detail !== "string") continue;
-      const match = detail.match(/^([A-Z0-9_-]+):\\s*([a-z_]+)$/i);
+      const match = detail.match(/^([A-Z0-9_-]+):\s*([a-z_]+)$/i);
       if (match) {
         paymentId = match[1];
         statusDetail = match[2];
