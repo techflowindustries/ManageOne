@@ -37,6 +37,22 @@ else
   log "ERRO: DATABASE_URL precisa ser uma URL PostgreSQL válida."
   exit 1
 fi
+# Remove opções exclusivas do Prisma; preservar parâmetros aceitos pelo libpq
+# (por exemplo sslmode/channel_binding) para psql, createdb, pg_restore e dropdb.
+if [[ -n "$DB_QUERY" ]]; then
+  IFS='&' read -r -a QUERY_PARAMS <<< "${DB_QUERY#\?}"
+  LIBPQ_PARAMS=()
+  for param in "${QUERY_PARAMS[@]}"; do
+    case "${param%%=*}" in
+      schema|connection_limit|pool_timeout|pgbouncer|sslaccept) continue ;;
+      *) LIBPQ_PARAMS+=("$param") ;;
+    esac
+  done
+  DB_QUERY=""
+  if (( ${#LIBPQ_PARAMS[@]} > 0 )); then
+    DB_QUERY="?$(IFS='&'; printf '%s' "${LIBPQ_PARAMS[*]}")"
+  fi
+fi
 ADMIN_URL="${DB_PREFIX}postgres${DB_QUERY}"
 
 [[ -n "${BACKUP_PASSPHRASE:-}" ]] || BACKUP_PASSPHRASE="$(read_env BACKUP_PASSPHRASE)"
