@@ -283,7 +283,7 @@ describe("cron: execução em ambiente apto", () => {
     );
   });
 
-  it("marca como RECUSADO order vencida quando o provedor devolve status desconhecido", async () => {
+  it("não expira order vencida quando o status do provedor é desconhecido", async () => {
     mocks.config.MP_CARD_RECURRING_ENABLED = false;
     const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
     mocks.paymentFindMany.mockResolvedValue([
@@ -297,20 +297,14 @@ describe("cron: execução em ambiente apto", () => {
       },
     ]);
     mocks.processWebhook.mockResolvedValue("pedido_unknown");
-    mocks.paymentUpdateMany.mockResolvedValue({ count: 1 });
 
     const response = await GET(cronRequest());
 
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
-      pix: { checked: 1, activated: 0, expired: 1, errors: 0 },
+      pix: { checked: 1, activated: 0, expired: 0, errors: 0 },
     });
-    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "pay_1", companyId: "company_1", status: "PENDENTE" },
-        data: expect.objectContaining({ status: "RECUSADO" }),
-      }),
-    );
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
   });
 
   it("não expira order vencida em análise/estorno nem com resultado que exige conferência", async () => {
