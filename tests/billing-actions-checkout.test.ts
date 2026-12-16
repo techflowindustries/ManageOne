@@ -242,33 +242,55 @@ describe("checkout Pix (Orders API)", () => {
 
   it("preserva order e transação retornadas junto de HTTP 402 para conciliação", async () => {
     mocks.config.MP_PIX_ORDERS_ENABLED = true;
-    mocks.createPixOrder.mockRejectedValue(
-      new MercadoPagoError(
-        "The following transactions failed",
-        402,
-        "provider_error",
-        "mp-request-123",
-        {
-          errors: [{ code: "failed", details: ["PAY01M9ZWHPWZWHBJAZ5K002GKQXB: processing_error"] }],
-          data: { id: "ORD01M9ZWHPWPX1XJE9CM0SH7GQBV" },
-        },
-      ),
-    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      mocks.createPixOrder.mockRejectedValue(
+        new MercadoPagoError(
+          "The following transactions failed",
+          402,
+          "provider_error",
+          "mp-request-123",
+          {
+            errors: [
+              {
+                code: "failed",
+                message: "The following transactions failed",
+                details: ["PAY01M9ZWHPWZWHBJAZ5K002GKQXB: processing_error"],
+              },
+            ],
+            data: { id: "ORD01M9ZWHPWPX1XJE9CM0SH7GQBV" },
+          },
+        ),
+      );
 
-    const result = await createPixOrderAction({}, new FormData());
+      const withDevice = new FormData();
+      withDevice.set("deviceId", "device_secret123456");
+      const result = await createPixOrderAction({}, withDevice);
 
-    expect(result.error).toContain("mp-request-123");
-    expect(mocks.paymentUpdate).toHaveBeenCalledWith({
-      where: { id: "pay_1" },
-      data: expect.objectContaining({
-        status: "RECUSADO",
-        providerOrderId: "ORD01M9ZWHPWPX1XJE9CM0SH7GQBV",
-        providerPaymentId: "PAY01M9ZWHPWZWHBJAZ5K002GKQXB",
-        providerStatus: "failed",
-        providerStatusDetail: "processing_error",
-      }),
-    });
-    expect(mocks.paymentDelete).not.toHaveBeenCalled();
+      expect(result.error).toContain("mp-request-123");
+      expect(result.error).not.toContain("processing_error");
+      expect(result.error).not.toContain("failed");
+      expect(mocks.paymentUpdate).toHaveBeenCalledWith({
+        where: { id: "pay_1" },
+        data: expect.objectContaining({
+          status: "RECUSADO",
+          providerOrderId: "ORD01M9ZWHPWPX1XJE9CM0SH7GQBV",
+          providerPaymentId: "PAY01M9ZWHPWZWHBJAZ5K002GKQXB",
+          providerStatus: "failed",
+          providerStatusDetail: "processing_error",
+          notes: expect.stringContaining("failed | The following transactions failed"),
+        }),
+      });
+      expect(mocks.paymentDelete).not.toHaveBeenCalled();
+
+      const logged = errorSpy.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+      expect(logged).toContain("mp-request-123");
+      expect(logged).toContain("The following transactions failed");
+      expect(logged).toContain('"deviceIdSent":true');
+      expect(logged).not.toContain("device_secret123456");
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("recusa gerar Pix quando a empresa está no cartão recorrente ativo", async () => {

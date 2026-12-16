@@ -101,6 +101,63 @@ function extractProviderPixFailure(error: MercadoPagoError): {
   return { orderId, paymentId, statusDetail };
 }
 
+type ProviderErrorDigest = {
+  code: string | null;
+  message: string | null;
+  details: string[];
+};
+
+function truncateText(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/**
+ * Extrai código, mensagem e detalhes do erro do provedor (campo `errors`).
+ *
+ * O HTTP 402 da Orders API devolve `processing_error` como status_detail, mas o
+ * motivo real costuma vir em `errors[].code`, `errors[].message` e
+ * `errors[].details`. É usado apenas em log e nas notas internas do `Payment`,
+ * nunca na resposta ao cliente, e não inclui credenciais.
+ */
+function extractProviderErrorDigest(error: MercadoPagoError): ProviderErrorDigest | null {
+  const body = error.responseBody;
+  if (!body || typeof body !== "object") return null;
+  const record = body as { code?: unknown; message?: unknown; errors?: unknown };
+  const firstError =
+    Array.isArray(record.errors) && record.errors[0] && typeof record.errors[0] === "object"
+      ? (record.errors[0] as { code?: unknown; message?: unknown; details?: unknown })
+      : null;
+  const code =
+    typeof firstError?.code === "string"
+      ? firstError.code
+      : typeof record.code === "string"
+        ? record.code
+        : null;
+  const message =
+    typeof firstError?.message === "string"
+      ? firstError.message
+      : typeof record.message === "string"
+        ? record.message
+        : null;
+  const details = Array.isArray(firstError?.details)
+    ? firstError.details.filter((item): item is string => typeof item === "string").slice(0, 5)
+    : [];
+  if (!code && !message && details.length === 0) return null;
+  return {
+    code: code ? truncateText(code, 80) : null,
+    message: message ? truncateText(message, 300) : null,
+    details: details.map((item) => truncateText(item, 200)),
+  };
+}
+
+function digestSummaryForNotes(digest: ProviderErrorDigest | null): string | null {
+  if (!digest) return null;
+  const parts = [digest.code, digest.message, ...digest.details].filter(
+    (part): part is string => Boolean(part),
+  );
+  return parts.length > 0 ? truncateText(parts.join(" | "), 300) : null;
+}
+
 /** Identificadores de dispositivo aceitos: simples e com tamanho de sessão real. */
 const DEVICE_IDENTIFIER_PATTERN = /^[A-Za-z0-9._:-]{8,200}$/;
 
@@ -357,6 +414,9 @@ export async function createPixOrderAction(
 
     const providerFailure =
       error instanceof MercadoPagoError ? extractProviderPixFailure(error) : null;
+    const providerDigest =
+      error instanceof MercadoPagoError ? extractProviderErrorDigest(error) : null;
+    const digestSummary = digestSummaryForNotes(providerDigest);
 
     if (providerFailure) {
       // A API devolveu uma order e uma transação mesmo com HTTP 402.
@@ -371,7 +431,9 @@ export async function createPixOrderAction(
             providerPaymentId: providerFailure.paymentId,
             providerStatus: "failed",
             providerStatusDetail: providerFailure.statusDetail,
-            notes: "Order Pix retornada com falha de processamento; consultar no Mercado Pago antes de nova tentativa.",
+            notes: digestSummary
+              ? `Order Pix retornada com falha de processamento; provedor: ${digestSummary}. Consultar no Mercado Pago antes de nova tentativa.`
+              : "Order Pix retornada com falha de processamento; consultar no Mercado Pago antes de nova tentativa.",
           },
         })
         .catch(() => undefined);
@@ -393,7 +455,11 @@ export async function createPixOrderAction(
         providerOrderId: providerFailure?.orderId ?? null,
         providerPaymentId: providerFailure?.paymentId ?? null,
         providerStatusDetail: providerFailure?.statusDetail ?? null,
+        providerErrorCode: providerDigest?.code ?? null,
+        providerErrorMessage: providerDigest?.message ?? null,
+        providerErrorDetails: providerDigest?.details ?? [],
         providerRequestId: error instanceof MercadoPagoError ? error.requestId : null,
+        deviceIdSent: Boolean(deviceId),
         uncertain,
       }),
     );
