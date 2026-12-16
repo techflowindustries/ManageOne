@@ -211,36 +211,31 @@ tópicos retornam `preview_simulation_ignorada` para esses vínculos.
 | **Pagamentos** | `payment` (cobre order avulsa e recorrência pelo pagamento subjacente) |
 | **Planos e assinaturas** | `subscription_preapproval` e `subscription_authorized_payment`; `subscription_preapproval_plan` (evento de plano) não é processado e cai em `200 ignored: "topico"` |
 
-### Diagnóstico: “não há entregas no histórico de webhooks”
+### Diagnóstico: histórico de webhooks vazio
 
-`WebhookEvent` só é gravado depois do HMAC válido, com pelo menos uma flag
-efetiva ligada e tópico aceito. As causas mais prováveis de histórico vazio,
-em ordem de verificação:
+É necessário separar **dois históricos diferentes**:
 
-1. **Flags efetivas desligadas.** Uma flag só vale `true` se pedida no ambiente
-   **e** `MERCADOPAGO_BILLING_READY` for `true` (seção 6). Com todas efetivas
-   desligadas, cada entrega responde `200 ignored: "integracao_desativada"` sem
-   gravar `WebhookEvent`. Confira os logs da Vercel por
-   `[mp/webhook] notificação ignorada: integração desativada` — se aparecer, o
-   webhook está chegando e o problema é flag/ambiente, não entrega. Confira
-   também os escopos `npx vercel env ls` (nomes/ambientes, nunca valores) e a
-   tela `/assinatura`.
-2. **Segredo ausente ou divergente.** Sem `MERCADOPAGO_WEBHOOK_SECRET` a rota
-   responde `503`; com segredo diferente do painel, `401` (log
-   `[mp/webhook] assinatura rejeitada`). Nada é gravado.
-3. **Tópico não habilitado no painel** ou `subscription_preapproval_plan`: a
-   rota confirma `200 ignored: "topico"` sem gravar evento.
-4. **URL/ambiente errado:** webhook de produção apontando para Preview (Preview
-   tem outro banco) ou webhook de teste apontando para o domínio de produção. A
-   URL cadastrada precisa ser `https://<domínio-de-produção>/api/webhooks/mercadopago`
-   na aplicação de produção.
-5. **Painel não salvo / chave não salva:** o Mercado Pago exige salvar a URL e a
-   chave secreta.
+1. **Painel do Mercado Pago — entregas enviadas pelo provedor.** Esse painel registra as notificações que o Mercado Pago disparou e o resultado HTTP da tentativa de entrega. A ausência de entregas nesse painel **não é explicada pelas flags do Manage One**: as flags são avaliadas somente depois que a requisição chega à aplicação. Se o endpoint receber uma notificação com HMAC válida e todas as flags efetivas desligadas, responderá `200 ignored: "integracao_desativada"`; essa tentativa ainda deve aparecer no painel do Mercado Pago com o resultado da entrega.
+2. **Banco do Manage One — linhas em `WebhookEvent`.** A ausência de registros locais pode ser esperada quando a rota rejeita a assinatura, ignora um tópico não suportado ou recebe uma notificação com todas as flags efetivas desligadas. Nesses casos, a resposta HTTP e os logs da Vercel ajudam a identificar o motivo; nem todo caminho cria `WebhookEvent`.
 
-Só depois de descartar 1–5 use o botão de reenvio do painel e confira
-`WebhookEvent` + `AuditLog`. Nunca copie payload completo (dados financeiros) ou
-segredos para issues, prints ou logs.
+**Se o painel do Mercado Pago não mostra nenhuma entrega**, verifique nesta ordem:
 
+1. Se está selecionada a **aplicação correta** no Mercado Pago Developers e o ambiente correspondente (teste ou produção).
+2. Se a URL cadastrada e salva é a do ambiente esperado, terminando em `/api/webhooks/mercadopago`; não confunda URL de Preview com Production.
+3. Se os tópicos necessários estão habilitados e a configuração foi salva.
+4. Se houve um evento que realmente deveria gerar notificação nesse ambiente. Uma configuração cadastrada, por si só, não gera entregas.
+5. Use a ferramenta de **simulação/reenvio** do próprio painel, se disponível, e confira o resultado HTTP exibido pelo Mercado Pago. A simulação verifica conectividade/entrega, mas não comprova um pagamento real nem todo o fluxo financeiro.
+6. Se houve tentativa, compare o horário e o resultado no painel com os logs da Vercel para a rota `POST /api/webhooks/mercadopago`.
+
+**Para ausência de linhas locais em `WebhookEvent`**, confira os logs da Vercel:
+
+- `notificação ignorada: integração desativada`: a requisição chegou, mas as flags efetivas estavam desligadas; resposta `200`.
+- `assinatura rejeitada`: HMAC inválida; resposta `401`.
+- `webhook_nao_configurado`: segredo ausente; resposta `503`.
+- `topico`: tópico não suportado; resposta `200 ignored`.
+- Falha transitória/permanente de processamento: confira `AuditLog` e o status HTTP documentado acima.
+
+Nunca conclua que a ausência de entregas no painel externo foi causada por flags locais. Nunca copie payload completo ou segredos para issues, prints ou logs.
 `GET /api/webhooks/mercadopago` é apenas um teste de disponibilidade: responde
 `{"ok":true}`, **sem** revelar credencial, ambiente ou configuração. O
 `/api/health` também é mínimo e público (`{"status":"ok"}` ou
@@ -573,7 +568,7 @@ Estado em 16/12/2026: **537 testes em 41 arquivos** aprovados (`vitest run`),
 | Sintoma | Onde investigar |
 | --- | --- |
 | Cliente pagou e não liberou | `payment.providerStatus`, `GET /api/webhooks/mercadopago`, `WebhookEvent` no admin, cron |
-| Histórico de webhooks vazio (“sem entregas”) | flags efetivas (todas desligadas = `200 ignored: integracao_desativada` sem `WebhookEvent`), log `[mp/webhook] notificação ignorada: integração desativada`, segredo/URL/tópicos no painel (seção 4) |
+| Histórico do painel Mercado Pago sem entregas | conferir aplicação/ambiente, URL, tópicos salvos, evento disparado e resultado de simulação no painel; flags locais não explicam painel externo vazio (seção 4) |
 | Webhook responde 401 | `MERCADOPAGO_WEBHOOK_SECRET` diferente do painel, `ts` fora da tolerância; log `[mp/webhook] assinatura rejeitada` |
 | Webhook responde 503 | segredo ausente no ambiente |
 | Webhook responde 502 | falha transitória do provedor; evento fica sem `processedAt` e será reenviado; `AuditLog payment.webhook_failed` com `transient: true` |
