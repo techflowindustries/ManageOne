@@ -190,10 +190,14 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   `https://<domínio-de-produção>/api/webhooks/mercadopago` com os quatro
   tópicos: `orders`, `payment`, `subscription_preapproval`,
   `subscription_authorized_payment`.
+- **Validação de Sandbox:** o operador informou conclusão dos cenários
+  aprovado, recusado, pendente, estorno, eventos fora de ordem e entrega/
+  assinatura/registros do webhook. Isso não equivale a validação financeira
+  em Production.
 - **Decisão pendente:** confirmar no painel do Mercado Pago a aplicação de
-  produção (credenciais/URL/chave secreta), a aprovação para Assinaturas e se
-  as flags de Production devem permanecer como estão até a validação em teste.
-  A validação real de cobrança (OP-17) não pode ser executada nesta missão.
+  produção (credenciais/URL/chave secreta), a aprovação para Assinaturas e
+  manter as flags desligadas até autorização explícita da responsável.
+  A validação real de cobrança (OP-17) permanece bloqueada.
 - **Evidência:** `vercel env ls --environment production` (nomes/escopos),
   `docs/PAGAMENTOS.md`, auditoria somente leitura dos bancos em 15/12/2026,
   CI `validate` (que inclui teste de concorrência de ativação).
