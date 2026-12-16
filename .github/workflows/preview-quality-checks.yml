@@ -1,0 +1,89 @@
+name: Preview quality checks
+
+on:
+  push:
+    branches:
+      - sandbox/mercadopago
+  pull_request:
+    branches:
+      - sandbox/mercadopago
+      - main
+
+permissions:
+  contents: read
+
+# Um push seguido de PR na mesma branch cancela a execução antiga, sem
+# deixar verificações duplicadas penduradas.
+concurrency:
+  group: preview-quality-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: manageone_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d manageone_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/manageone_ci?schema=public
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
+      - name: Validate Prisma schema
+        run: npx prisma validate
+      - name: Apply migrations to disposable PostgreSQL
+        run: npx prisma migrate deploy
+      - name: Verify tenant membership constraints
+        run: |
+          PSQL_DATABASE_URL="${DATABASE_URL%%\?*}"
+          psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $check$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'Appointment_companyId_createdById_membership_fkey'
+                AND convalidated = true
+            ) THEN
+              RAISE EXCEPTION 'Appointment creator membership constraint missing or not validated';
+            END IF;
+            IF EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE contype = 'f'
+                AND confrelid = '"Membership"'::regclass
+                AND convalidated = false
+            ) THEN
+              RAISE EXCEPTION 'An unvalidated foreign key references Membership';
+            END IF;
+          END $check$;
+          SQL
+      - name: PostgreSQL concurrent payment activation regression
+        run: bash scripts/test-payment-concurrency.sh
+      - name: TypeScript check
+        run: npm run typecheck
+      - name: ESLint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test

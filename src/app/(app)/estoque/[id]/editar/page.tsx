@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardBody } from "@/components/ui/card";
 import { formatCentsInput } from "@/lib/format";
+import { isManager } from "@/lib/auth/session";
 import { ProductForm } from "../../product-form";
 import { updateProductAction } from "../../actions";
 
@@ -14,6 +15,7 @@ type Params = Promise<{ id: string }>;
 
 export default async function EditProductPage({ params }: { params: Params }) {
   const session = await requireModule("ESTOQUE");
+  if (!isManager(session.membership.role)) notFound();
   const { id } = await params;
   const companyId = session.membership.companyId;
 

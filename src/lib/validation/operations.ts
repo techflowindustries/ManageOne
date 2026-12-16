@@ -57,7 +57,7 @@ export const quoteSchema = z.object({
   validUntil: z.union([dateField, z.literal("")]).optional(),
   discount: z.string().trim().optional(),
   notes: z.string().trim().max(2000).optional().or(z.literal("")),
-  items: z.array(quoteItemSchema).min(1, "Adicione pelo menos um item."),
+  items: z.array(quoteItemSchema).min(1, "Adicione pelo menos um item.").max(200, "Máximo de 200 itens por orçamento."),
 });
 
 export const quoteStatusSchema = z.object({

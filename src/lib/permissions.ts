@@ -37,8 +37,20 @@ export function canAccessModule(membership: ModuleAccessLike, key: ModuleKey): b
 /** Evita redirecionamento aberto: apenas caminhos internos absolutos. */
 export function safeNextPath(value: string | null | undefined, fallback: string): string {
   if (!value) return fallback;
+  // Espaços e caracteres de controle são removidos/normalizados por navegadores
+  // antes do parse da URL ("/\t/evil.example" vira "//evil.example"), por isso
+  // são recusados antes de qualquer outra checagem.
+  if (/[\u0000-\u001f\u007f\s]/.test(value)) return fallback;
   if (!value.startsWith("/") || value.startsWith("//")) return fallback;
   if (value.includes("\\")) return fallback;
+  try {
+    const base = "https://manageone.invalid";
+    const resolved = new URL(value, base);
+    if (resolved.origin !== base) return fallback;
+    if (!resolved.pathname.startsWith("/")) return fallback;
+  } catch {
+    return fallback;
+  }
   return value;
 }
 
@@ -73,6 +85,52 @@ export function canManageMember({
   }
   if (actorRole === "ADMINISTRADOR" && targetRole === "ADMINISTRADOR") {
     return { ok: false, reason: "Somente o proprietário gerencia o acesso de administradores." };
+  }
+  return { ok: true };
+}
+
+/**
+ * Redefinir a senha de outra pessoa é takeover de conta global (o e-mail é
+ * único e pode ter vínculo com mais de uma empresa). Além das regras de papel,
+ * exige vínculo ativo nesta empresa e recusa contas que também estejam ativas
+ * em outra empresa ou que sejam administradoras da plataforma.
+ */
+export function canResetMemberCredentials({
+  actorRole,
+  actorUserId,
+  targetUserId,
+  targetRole,
+  targetMembershipActive,
+  targetUserActive,
+  targetIsPlatformAdmin,
+  targetHasOtherActiveMembership,
+}: {
+  actorRole: CompanyRoleLike;
+  actorUserId: string;
+  targetUserId: string;
+  targetRole: CompanyRoleLike;
+  targetMembershipActive: boolean;
+  targetUserActive: boolean;
+  targetIsPlatformAdmin: boolean;
+  targetHasOtherActiveMembership: boolean;
+}): { ok: true } | { ok: false; reason: string } {
+  const base = canManageMember({ actorRole, actorUserId, targetUserId, targetRole });
+  if (!base.ok) return base;
+  if (!targetMembershipActive) {
+    return { ok: false, reason: "Este vínculo está inativo. Reative o acesso antes de redefinir a senha." };
+  }
+  if (!targetUserActive) {
+    return { ok: false, reason: "Esta conta de usuário está inativa e não pode ter a senha redefinida." };
+  }
+  if (targetIsPlatformAdmin) {
+    return { ok: false, reason: "A conta de administração da plataforma não pode ser alterada por esta tela." };
+  }
+  if (targetHasOtherActiveMembership) {
+    return {
+      ok: false,
+      reason:
+        "Esta conta também possui acesso ativo em outra empresa. Peça à pessoa para redefinir a senha pelo link de recuperação.",
+    };
   }
   return { ok: true };
 }

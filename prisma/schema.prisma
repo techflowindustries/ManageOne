@@ -116,6 +116,14 @@ enum PaymentMethod {
   PIX
   MANUAL
   OUTRO
+  /// Cartão de crédito (Checkout Transparente / Orders API). Nunca armazena PAN ou CVV.
+  CARTAO
+}
+
+/// Como a empresa paga a mensalidade. Um modo por vez, para não cobrar em dobro.
+enum BillingMode {
+  PIX_MANUAL
+  CARD_RECURRING
 }
 
 enum AiRole {
@@ -172,6 +180,8 @@ model User {
   confirmedPayments  Payment[]              @relation("PaymentConfirmedBy")
   supportTickets     SupportTicket[]
   auditLogs          AuditLog[]             @relation("ActorAuditLogs")
+  verifiedDataRequests DataRequest[]        @relation("DataRequestIdentityVerifier")
+  handledDataRequests  DataRequest[]        @relation("DataRequestHandler")
 
   @@index([status])
 }
@@ -187,6 +197,7 @@ model Session {
   createdAt       DateTime @default(now())
   lastUsedAt      DateTime @default(now())
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeMembership Membership? @relation("SessionActiveMembership", fields: [activeCompanyId, userId], references: [companyId, userId], onDelete: Cascade, map: "Session_activeCompanyId_userId_membership_fkey")
 
   @@index([userId])
   @@index([expiresAt])
@@ -258,8 +269,22 @@ model Membership {
   updatedAt    DateTime    @updatedAt
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeAppointments Appointment[] @relation("AppointmentEmployeeMembership")
+  createdAppointments Appointment[] @relation("AppointmentCreatorMembership")
+  assignedWorkOrders WorkOrder[] @relation("WorkOrderAssigneeMembership")
+  assignedReminders Reminder[] @relation("ReminderAssigneeMembership")
+  createdReminders Reminder[] @relation("ReminderCreatorMembership")
+  notifications Notification[] @relation("NotificationUserMembership")
+  stockMovements StockMovement[] @relation("StockMovementUserMembership")
+  createdQuotes Quote[] @relation("QuoteCreatorMembership")
+  createdOrders WorkOrder[] @relation("WorkOrderCreatorMembership")
+  actorAuditLogs AuditLog[] @relation("AuditLogActorMembership")
+  sessions Session[] @relation("SessionActiveMembership")
+  aiConversations AiConversation[] @relation("AiConversationUserMembership")
+  supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
 
   @@unique([userId, companyId])
+  @@unique([companyId, userId])
   @@index([companyId, role])
   @@index([userId])
 }
@@ -301,10 +326,14 @@ model Customer {
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
   company          Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  appointments     Appointment[]
-  quotes           Quote[]
-  workOrders       WorkOrder[]
+  appointments     Appointment[] @relation("AppointmentCustomer")
+  appointmentsTenant Appointment[] @relation("AppointmentCustomerTenant")
+  quotes           Quote[] @relation("QuoteCustomer")
+  quotesTenant     Quote[] @relation("QuoteCustomerTenant")
+  workOrders       WorkOrder[] @relation("WorkOrderCustomer")
+  workOrdersTenant WorkOrder[] @relation("WorkOrderCustomerTenant")
 
+  @@unique([companyId, id])
   @@index([companyId, name])
   @@index([companyId, phone])
   @@index([companyId, lastInteractionAt])
@@ -321,8 +350,10 @@ model Service {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   company     Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  appointments Appointment[]
+  appointments Appointment[] @relation("AppointmentService")
+  appointmentsTenant Appointment[] @relation("AppointmentServiceTenant")
 
+  @@unique([companyId, id])
   @@index([companyId, active])
   @@index([companyId, name])
 }
@@ -343,10 +374,14 @@ model Appointment {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
   company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer    Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  service     Service?          @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  customer    Customer          @relation("AppointmentCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant Customer       @relation("AppointmentCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "Appointment_companyId_customerId_tenant_fkey")
+  service     Service?          @relation("AppointmentService", fields: [serviceId], references: [id], onDelete: SetNull)
+  serviceTenant Service?        @relation("AppointmentServiceTenant", fields: [companyId, serviceId], references: [companyId, id], onDelete: NoAction, map: "Appointment_companyId_serviceId_tenant_fkey")
   employee    User?             @relation("EmployeeAppointments", fields: [employeeId], references: [id], onDelete: SetNull)
+  employeeMembership Membership? @relation("AppointmentEmployeeMembership", fields: [companyId, employeeId], references: [companyId, userId], onDelete: Restrict, map: "Appointment_companyId_employeeId_membership_fkey")
   createdBy   User              @relation("CreatedAppointments", fields: [createdById], references: [id], onDelete: Restrict)
+  createdByMembership Membership @relation("AppointmentCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "Appointment_companyId_createdById_membership_fkey")
 
   @@index([companyId, startsAt])
   @@index([companyId, status])
@@ -371,8 +406,10 @@ model Quote {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
   company       Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer      Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer      Customer    @relation("QuoteCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant Customer   @relation("QuoteCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "Quote_companyId_customerId_tenant_fkey")
   createdBy     User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership @relation("QuoteCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "Quote_companyId_createdById_membership_fkey")
   items         QuoteItem[]
 
   @@unique([companyId, number])
@@ -398,8 +435,10 @@ model Category {
   companyId String
   name      String
   company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  products  Product[]
+  products  Product[] @relation("ProductCategory")
+  productsTenant Product[] @relation("ProductCategoryTenant")
 
+  @@unique([companyId, id])
   @@unique([companyId, name])
 }
 
@@ -419,9 +458,12 @@ model Product {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
   company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  category        Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  movements       StockMovement[]
+  category        Category?       @relation("ProductCategory", fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryTenant  Category?       @relation("ProductCategoryTenant", fields: [companyId, categoryId], references: [companyId, id], onDelete: NoAction, map: "Product_companyId_categoryId_tenant_fkey")
+  movements       StockMovement[] @relation("StockMovementProduct")
+  movementsTenant StockMovement[] @relation("StockMovementProductTenant")
 
+  @@unique([companyId, id])
   @@unique([companyId, code])
   @@index([companyId, name])
   @@index([companyId, active])
@@ -440,8 +482,10 @@ model StockMovement {
   userId           String
   createdAt        DateTime          @default(now())
   company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product          Product           @relation("StockMovementProduct", fields: [productId], references: [id], onDelete: Restrict)
+  productTenant    Product           @relation("StockMovementProductTenant", fields: [companyId, productId], references: [companyId, id], onDelete: Restrict, map: "StockMovement_companyId_productId_tenant_fkey")
   user             User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  userMembership   Membership        @relation("StockMovementUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Restrict, map: "StockMovement_companyId_userId_membership_fkey")
 
   @@index([companyId, createdAt])
   @@index([productId, createdAt])
@@ -465,9 +509,12 @@ model WorkOrder {
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   company      Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer     Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer     Customer        @relation("WorkOrderCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant Customer      @relation("WorkOrderCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "WorkOrder_companyId_customerId_tenant_fkey")
   assignee     User?           @relation("AssignedOrders", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assigneeMembership Membership? @relation("WorkOrderAssigneeMembership", fields: [companyId, assigneeId], references: [companyId, userId], onDelete: Restrict, map: "WorkOrder_companyId_assigneeId_membership_fkey")
   createdBy    User            @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership @relation("WorkOrderCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "WorkOrder_companyId_createdById_membership_fkey")
   items        WorkOrderItem[]
 
   @@unique([companyId, number])
@@ -506,7 +553,9 @@ model Reminder {
   completedAt  DateTime?
   company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   assignedTo   User?          @relation("AssignedReminders", fields: [assignedToId], references: [id], onDelete: SetNull)
+  assignedMembership Membership? @relation("ReminderAssigneeMembership", fields: [companyId, assignedToId], references: [companyId, userId], onDelete: Restrict, map: "Reminder_companyId_assignedToId_membership_fkey")
   createdBy    User?          @relation("CreatedReminders", fields: [createdById], references: [id], onDelete: SetNull)
+  creatorMembership Membership? @relation("ReminderCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "Reminder_companyId_createdById_membership_fkey")
 
   @@unique([companyId, sourceKey])
   @@index([companyId, status, dueAt])
@@ -525,6 +574,7 @@ model Notification {
   createdAt DateTime         @default(now())
   company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user      User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership? @relation("NotificationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Restrict, map: "Notification_companyId_userId_membership_fkey")
 
   @@index([companyId, createdAt])
   @@index([companyId, readAt])
@@ -535,8 +585,19 @@ model Subscription {
   id                 String             @id @default(cuid())
   companyId          String             @unique
   plan               String             @default("GESTAO360_COMPLETO")
-  amountCents        Int                @default(7990)
+  amountCents        Int                @default(4990)
   status             SubscriptionStatus @default(AGUARDANDO_PAGAMENTO)
+  /// Forma de cobrança vigente. PIX_MANUAL mantém o fluxo atual (QR + confirmação).
+  billingMode        BillingMode        @default(PIX_MANUAL)
+  /// Assinatura recorrente no Mercado Pago (preapproval). Único por empresa.
+  providerPreapprovalId String?         @unique
+  /// Status bruto devolvido pelo provedor (authorized, paused, cancelled...).
+  providerStatus     String?
+  cardBrand          String?
+  cardLast4          String?
+  nextChargeAt       DateTime?
+  /// true quando o cliente pediu cancelamento e o acesso segue até o fim do período pago.
+  cancelAtPeriodEnd  Boolean            @default(false)
   startedAt          DateTime?
   currentPeriodStart DateTime?
   currentPeriodEnd   DateTime?
@@ -551,6 +612,7 @@ model Subscription {
 
   @@index([status])
   @@index([currentPeriodEnd])
+  @@index([nextChargeAt])
 }
 
 model Payment {
@@ -565,6 +627,24 @@ model Payment {
   confirmedById  String?
   confirmedAt    DateTime?
   notes          String?
+  /** Provedor da cobrança automática ("mercadopago"). Nulo em cobrança manual. */
+  provider          String?
+  /** Identificador da cobrança no provedor. Único para impedir dois pagamentos com o mesmo aviso. */
+  providerPaymentId String?   @unique
+  /** QR Code (copia e cola) gerado para esta cobrança. */
+  pixCode           String?
+  /** Imagem PNG do QR em base64, do próprio provedor. */
+  pixQrBase64       String?
+  pixExpiresAt      DateTime?
+  /** Id da order no Mercado Pago (Orders API). Único para idempotência. */
+  providerOrderId              String?   @unique
+  /** Id da cobrança recorrente (authorized_payment) que gerou este pagamento. */
+  providerAuthorizedPaymentId  String?   @unique
+  /** Status bruto e detalhe devolvidos pelo provedor. */
+  providerStatus               String?
+  providerStatusDetail         String?
+  /** Página de pagamento do provedor (QR renderizado + copia e cola). */
+  pixTicketUrl                 String?
   createdAt      DateTime      @default(now())
   company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
@@ -573,6 +653,39 @@ model Payment {
   @@index([companyId, createdAt])
   @@index([status])
   @@index([paidAt])
+  @@index([provider, status, createdAt, id])
+}
+
+/// Singleton cursor for fair, bounded Pix reconciliation batches.
+model PaymentReconciliationCursor {
+  id             String   @id @default("pix")
+  lastCreatedAt  DateTime?
+  lastPaymentId  String?
+  updatedAt      DateTime @updatedAt
+}
+
+/**
+ * Registro de cada notificação recebida do provedor.
+ *
+ * `dedupeKey` é única: o mesmo aviso não é processado duas vezes, mesmo que o
+ * Mercado Pago reenvie por 15 minutos seguidos. Uma tentativa que falhou fica
+ * com `processedAt` nulo e pode ser repetida.
+ */
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  dedupeKey   String    @unique
+  topic       String
+  resourceId  String
+  eventId     String?
+  action      String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  result      String?
+
+  @@index([topic, resourceId])
+  @@index([receivedAt])
+  @@index([provider])
 }
 
 model AiConversation {
@@ -584,6 +697,7 @@ model AiConversation {
   updatedAt DateTime    @updatedAt
   company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership @relation("AiConversationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiConversation_companyId_userId_membership_fkey")
   messages  AiMessage[]
 
   @@index([companyId, userId, updatedAt])
@@ -628,6 +742,7 @@ model AuditLog {
   createdAt   DateTime @default(now())
   company     Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
   actor       User?    @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorMembership Membership? @relation("AuditLogActorMembership", fields: [companyId, actorUserId], references: [companyId, userId], onDelete: Restrict, map: "AuditLog_companyId_actorUserId_membership_fkey")
 
   @@index([companyId, createdAt])
   @@index([actorUserId, createdAt])
@@ -646,6 +761,7 @@ model SupportTicket {
   updatedAt   DateTime            @updatedAt
   company     Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership       @relation("SupportTicketUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "SupportTicket_companyId_userId_membership_fkey")
 
   @@index([companyId, status])
   @@index([createdAt])
@@ -659,11 +775,29 @@ model DataRequest {
   type       DataRequestType
   details    String            @db.Text
   status     DataRequestStatus @default(ABERTA)
-  notes      String?
-  createdAt  DateTime          @default(now())
-  resolvedAt DateTime?
-  company    Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  notes                  String?
+  identityVerifiedAt     DateTime?
+  identityVerifiedById   String?
+  handledById            String?
+  createdAt              DateTime          @default(now())
+  resolvedAt             DateTime?
+  company                Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  identityVerifier       User?              @relation("DataRequestIdentityVerifier", fields: [identityVerifiedById], references: [id], onDelete: SetNull)
+  handler                User?              @relation("DataRequestHandler", fields: [handledById], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([email])
+  @@index([identityVerifiedById])
+  @@index([handledById])
+}
+
+/// Caixa Gmail central da plataforma. Não pertence a nenhuma empresa cliente.
+/// O refresh token é sempre armazenado cifrado no backend.
+model GmailMailbox {
+  id                    String   @id @default(cuid())
+  email                 String   @unique
+  encryptedRefreshToken String   @db.Text
+  scopes                String[] @default([])
+  connectedAt           DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 }

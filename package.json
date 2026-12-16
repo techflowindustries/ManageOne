@@ -8,6 +8,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
     "db:start": "tsx scripts/db.ts start",
     "db:stop": "tsx scripts/db.ts stop",
     "db:status": "tsx scripts/db.ts status",
@@ -18,7 +19,8 @@
     "admin:create": "tsx scripts/create-admin.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "checklist:launch": "node scripts/launch-checklist.mjs"
   },
   "prisma": {
     "seed": "tsx scripts/seed-demo.ts"
@@ -30,7 +32,7 @@
     "date-fns-tz": "^3.2.0",
     "lucide-react": "^0.548.0",
     "next": "15.5.29",
-    "nodemailer": "^7.0.9",
+    "nodemailer": "^10.6.7",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "^0.0.1",
@@ -38,6 +40,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "^24.10.1",
     "@types/nodemailer": "^7.0.4",
@@ -45,6 +48,8 @@
     "@types/react-dom": "^19.2.2",
     "dotenv": "^17.2.3",
     "embedded-postgres": "16.16.0-beta.19",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.29",
     "prisma": "6.19.3",
     "tailwindcss": "4.3.5",
     "tsx": "^4.20.6",
@@ -60,5 +65,10 @@
     "@embedded-postgres/windows-x64@16.16.0-beta.19": true,
     "@prisma/engines@6.19.3": true,
     "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "deepmerge-ts": "^8.0.2",
+    "effect": "^3.22.6",
+    "postcss": "^8.5.35"
   }
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, Plus, Settings2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings2 } from "lucide-react";
 import { requireModule, canManage } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
@@ -19,12 +19,12 @@ import {
   monthRangeKeys,
   parseDateKey,
   shiftMonthKey,
-  startOfWeekKey,
   todayKey,
   weekDays,
 } from "@/lib/calendar";
 import { formatCurrency, formatDateShort, formatTime, zonedDateTimeToUtc } from "@/lib/format";
 import { appointmentStatusLabel, appointmentStatusTone } from "@/lib/labels";
+import { parsePage, sanitizeSearch } from "@/lib/pagination";
 import { cn } from "@/lib/cn";
 import type { AppointmentStatus, Prisma } from "@prisma/client";
 
@@ -83,8 +83,8 @@ export default async function AgendaPage({ searchParams }: { searchParams: Searc
   const view = params.view === "semana" || params.view === "mes" || params.view === "lista" ? params.view : "dia";
   const dateKey = isValidDateKey(params.date) ? params.date : todayKey();
   const status = params.status && (VALID_STATUS as readonly string[]).includes(params.status) ? (params.status as AppointmentStatus) : undefined;
-  const q = params.q?.trim() ?? "";
-  const page = Math.max(1, Number(params.page ?? 1) || 1);
+  const q = sanitizeSearch(params.q);
+  const page = parsePage(params.page);
 
   const where: Prisma.AppointmentWhereInput = {
     companyId,
@@ -126,6 +126,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Searc
       where: { companyId, active: true },
       select: { userId: true, user: { select: { name: true } } },
       orderBy: { createdAt: "asc" },
+      take: 500,
     }),
     db.service.count({ where: { companyId, active: true } }),
   ]);

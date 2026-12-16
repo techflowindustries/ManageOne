@@ -6,8 +6,6 @@ import { hashToken } from "@/lib/auth/tokens";
 import { resetPasswordSchema } from "@/lib/validation/auth";
 import { getClientIp } from "@/lib/auth/session";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
-import { destroyAllUserSessions } from "@/lib/auth/manage-session";
-import { audit } from "@/lib/audit";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/action-state";
 
@@ -44,20 +42,41 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
 
   const passwordHash = await hashPassword(parsed.data.password);
 
-  await db.$transaction([
-    db.user.update({ where: { id: record.userId }, data: { passwordHash } }),
-    db.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
-    db.passwordResetToken.deleteMany({ where: { userId: record.userId, id: { not: record.id } } }),
-  ]);
+  // Consome o token atomicamente: duas requisições simultâneas não podem
+  // redefinir a senha usando o mesmo link.
+  const completed = await db.$transaction(async (tx) => {
+    const claimed = await tx.passwordResetToken.updateMany({
+      where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    });
+    if (claimed.count !== 1) return false;
 
-  await destroyAllUserSessions(record.userId);
-  await audit({
-    actorUserId: record.userId,
-    action: "auth.password_reset_completed",
-    entity: "User",
-    entityId: record.userId,
-    ip,
+    await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+    await tx.passwordResetToken.deleteMany({
+      where: { userId: record.userId, id: { not: record.id } },
+    });
+    // Revogar as sessões na MESMA transação: se a exclusão falhar, a senha não
+    // muda e o link continua consumível; nunca fica senha nova com sessão antiga.
+    await tx.session.deleteMany({ where: { userId: record.userId } });
+    // Consumo do link e auditoria também são atômicos: o evento não pode se
+    // perder se o processo cair depois do commit (ou gravar em duplicidade num
+    // retry, já que só chega aqui quem consumiu o token de fato).
+    await tx.auditLog.create({
+      data: {
+        actorUserId: record.userId,
+        action: "auth.password_reset_completed",
+        entity: "User",
+        entityId: record.userId,
+        metadata: { sessionsRevoked: true, credential: "password_reset_link" },
+        ip,
+      },
+    });
+    return true;
   });
+
+  if (!completed) {
+    return { error: "Este link já foi utilizado ou expirou. Solicite uma nova redefinição." };
+  }
 
   redirect("/login?redefinida=1");
 }

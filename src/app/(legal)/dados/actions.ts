@@ -47,6 +47,6 @@ export async function createDataRequestAction(_prev: ActionState, formData: Form
   });
 
   return {
-    success: `Solicitação registrada sob o protocolo ${request.id.slice(-10).toUpperCase()}. Responderemos no e-mail informado. Prazo estimado: até 15 dias.`,
+    success: `Solicitação registrada sob o protocolo ${request.id.slice(-10).toUpperCase()}. Responderemos no e-mail informado. O prazo de resposta depende do direito solicitado e dos prazos legais aplicáveis. Para pedidos de acesso, será observada a resposta simplificada imediata ou a declaração completa no prazo legal de até 15 dias, quando aplicável.`,
   };
 }

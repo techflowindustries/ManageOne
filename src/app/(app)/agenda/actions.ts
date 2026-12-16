@@ -6,8 +6,9 @@ import { db } from "@/lib/db";
 import { requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { appointmentSchema, appointmentStatusSchema, serviceSchema } from "@/lib/validation/operations";
-import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { parseMoneyCents, zonedDateTimeToUtc } from "@/lib/format";
 import { isManager } from "@/lib/auth/session";
+import { canTransitionAppointmentStatus } from "@/lib/appointment-status";
 import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
 import type { ActionState } from "@/lib/action-state";
 import type { AppointmentStatus } from "@prisma/client";
@@ -19,33 +20,6 @@ function toFieldErrors(issues: { path: (string | number | symbol)[]; message: st
     if (!fieldErrors[key]) fieldErrors[key] = issue.message;
   }
   return fieldErrors;
-}
-
-async function findConflict({
-  companyId,
-  employeeId,
-  startsAt,
-  endsAt,
-  ignoreId,
-}: {
-  companyId: string;
-  employeeId: string | null;
-  startsAt: Date;
-  endsAt: Date;
-  ignoreId?: string;
-}) {
-  if (!employeeId) return null;
-  return db.appointment.findFirst({
-    where: {
-      companyId,
-      employeeId,
-      id: ignoreId ? { not: ignoreId } : undefined,
-      status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
-      startsAt: { lt: endsAt },
-      endsAt: { gt: startsAt },
-    },
-    select: { id: true, startsAt: true, endsAt: true, customer: { select: { name: true } } },
-  });
 }
 
 export async function createAppointmentAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -85,31 +59,57 @@ export async function createAppointmentAction(_prev: ActionState, formData: Form
   const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
   if (endsAt <= startsAt) return { fieldErrors: { durationMin: "Duração inválida." } };
 
-  const conflict = await findConflict({ companyId, employeeId: data.employeeId ?? null, startsAt, endsAt });
-  if (conflict) {
+  const rawPrice = data.price?.trim() ?? "";
+  const priceCents = rawPrice === "" ? (service?.priceCents ?? 0) : parseMoneyCents(rawPrice);
+  if (priceCents === null) return { fieldErrors: { price: "Valor inválido." } };
+
+  // Serializa agendamentos do mesmo funcionário para impedir dupla reserva
+  // quando duas requisições chegam ao mesmo tempo.
+  const result = await db.$transaction(async (tx) => {
+    if (data.employeeId) {
+      await tx.$queryRawUnsafe(
+        'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
+        companyId,
+        data.employeeId,
+      );
+      const conflict = await tx.appointment.findFirst({
+        where: {
+          companyId,
+          employeeId: data.employeeId,
+          status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+        },
+        select: { id: true, startsAt: true, customer: { select: { name: true } } },
+      });
+      if (conflict) return { conflict } as const;
+    }
+
+    const appointment = await tx.appointment.create({
+      data: {
+        companyId,
+        customerId: data.customerId,
+        serviceId: data.serviceId ?? null,
+        employeeId: data.employeeId ?? null,
+        title: service?.name ?? "Atendimento",
+        startsAt,
+        endsAt,
+        priceCents,
+        notes: data.notes || null,
+        createdById: session.user.id,
+      },
+    });
+    return { appointment } as const;
+  });
+
+  if ("conflict" in result && result.conflict) {
     return {
       fieldErrors: {
-        time: `Conflito de horário com ${conflict.customer.name} (${new Date(conflict.startsAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}).`,
+        time: `Conflito de horário com ${result.conflict.customer.name} (${new Date(result.conflict.startsAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}).`,
       },
     };
   }
-
-  const priceCents = parseCents(data.price) ?? service?.priceCents ?? 0;
-
-  const appointment = await db.appointment.create({
-    data: {
-      companyId,
-      customerId: data.customerId,
-      serviceId: data.serviceId ?? null,
-      employeeId: data.employeeId ?? null,
-      title: service?.name ?? "Atendimento",
-      startsAt,
-      endsAt,
-      priceCents,
-      notes: data.notes || null,
-      createdById: session.user.id,
-    },
-  });
+  const appointment = result.appointment;
 
   await upsertReminder({
     companyId,
@@ -177,35 +177,87 @@ export async function updateAppointmentAction(_prev: ActionState, formData: Form
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
   const data = parsed.data;
-  const startsAt = zonedDateTimeToUtc(data.date, data.time);
-  const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
 
-  const conflict = await findConflict({
-    companyId,
-    employeeId: data.employeeId ?? null,
-    startsAt,
-    endsAt,
-    ignoreId: id,
+  // Revalida todos os vínculos enviados no formulário dentro da empresa ativa.
+  const customer = await db.customer.findFirst({
+    where: { id: data.customerId, companyId },
+    select: { id: true },
   });
-  if (conflict) {
-    return { fieldErrors: { time: "Conflito de horário com outro atendimento do mesmo funcionário." } };
+  if (!customer) return { fieldErrors: { customerId: "Cliente não encontrado nesta empresa." } };
+
+  const employee = data.employeeId
+    ? await db.membership.findFirst({
+        where: { userId: data.employeeId, companyId, active: true },
+        select: { userId: true },
+      })
+    : null;
+  if (data.employeeId && !employee) {
+    return { fieldErrors: { employeeId: "Funcionário não encontrado nesta empresa." } };
   }
 
-  const service = data.serviceId ? await db.service.findFirst({ where: { id: data.serviceId, companyId } }) : null;
+  const service = data.serviceId
+    ? await db.service.findFirst({ where: { id: data.serviceId, companyId } })
+    : null;
+  if (data.serviceId && !service) {
+    return { fieldErrors: { serviceId: "Serviço não encontrado nesta empresa." } };
+  }
 
-  await db.appointment.update({
-    where: { id },
-    data: {
-      customerId: data.customerId,
-      serviceId: data.serviceId ?? null,
-      employeeId: data.employeeId ?? null,
-      title: service?.name ?? existing.title,
-      startsAt,
-      endsAt,
-      priceCents: parseCents(data.price) ?? existing.priceCents,
-      notes: data.notes || null,
-    },
+  const startsAt = zonedDateTimeToUtc(data.date, data.time);
+  const endsAt = new Date(startsAt.getTime() + data.durationMin * 60_000);
+  const rawPrice = data.price?.trim() ?? "";
+  const priceCents = rawPrice === "" ? existing.priceCents : parseMoneyCents(rawPrice);
+  if (priceCents === null) return { fieldErrors: { price: "Valor inválido." } };
+
+  const updateResult = await db.$transaction(async (tx) => {
+    if (data.employeeId) {
+      await tx.$queryRawUnsafe(
+        'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
+        companyId,
+        data.employeeId,
+      );
+      const found = await tx.appointment.findFirst({
+        where: {
+          companyId,
+          employeeId: data.employeeId,
+          id: { not: id },
+          status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+        },
+        select: { id: true },
+      });
+      if (found) return "conflict" as const;
+    }
+
+    // Compare-and-set: evita que dois formulários antigos sobrescrevam alterações concorrentes.
+    const updated = await tx.appointment.updateMany({
+      where: {
+        id,
+        companyId,
+        employeeId: existing.employeeId,
+        startsAt: existing.startsAt,
+        endsAt: existing.endsAt,
+        status: existing.status,
+      },
+      data: {
+        customerId: data.customerId,
+        serviceId: data.serviceId ?? null,
+        employeeId: data.employeeId ?? null,
+        title: service?.name ?? existing.title,
+        startsAt,
+        endsAt,
+        priceCents,
+        notes: data.notes || null,
+      },
+    });
+    return updated.count === 1 ? "updated" as const : "stale" as const;
   });
+  if (updateResult === "conflict") {
+    return { fieldErrors: { time: "Conflito de horário com outro atendimento do mesmo funcionário." } };
+  }
+  if (updateResult === "stale") {
+    return { error: "Este agendamento foi alterado em outra sessão. Atualize a página antes de salvar novamente." };
+  }
 
   await audit({
     companyId,
@@ -235,29 +287,90 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
     include: { customer: true },
   });
   if (!appointment) return { error: "Agendamento não encontrado." };
+  if (
+    !isManager(session.membership.role) &&
+    appointment.createdById !== session.user.id &&
+    appointment.employeeId !== session.user.id
+  ) {
+    return { error: "Você não tem permissão para alterar este agendamento." };
+  }
 
   const status = parsed.data.status as AppointmentStatus;
+  const transition = canTransitionAppointmentStatus({
+    from: appointment.status,
+    to: status,
+    isManager: isManager(session.membership.role),
+  });
+  if (!transition.ok) return { error: transition.error ?? "Transição de status não permitida." };
 
-  await db.$transaction(async (tx) => {
-    await tx.appointment.update({ where: { id: appointment.id }, data: { status } });
+  const statusResult = await db.$transaction(async (tx) => {
+    if (
+      ["AGENDADO", "CONFIRMADO", "CONCLUIDO"].includes(status) &&
+      appointment.employeeId
+    ) {
+      await tx.$queryRawUnsafe(
+        'SELECT "userId" FROM "Membership" WHERE "companyId" = $1 AND "userId" = $2 FOR UPDATE',
+        companyId,
+        appointment.employeeId,
+      );
+      const found = await tx.appointment.findFirst({
+        where: {
+          companyId,
+          employeeId: appointment.employeeId,
+          id: { not: appointment.id },
+          status: { in: ["AGENDADO", "CONFIRMADO", "CONCLUIDO"] },
+          startsAt: { lt: appointment.endsAt },
+          endsAt: { gt: appointment.startsAt },
+        },
+        select: { id: true },
+      });
+      if (found) return "conflict" as const;
+    }
+
+    // A transição só é aplicada se o registro ainda corresponder ao estado lido acima.
+    const updated = await tx.appointment.updateMany({
+      where: {
+        id: appointment.id,
+        companyId,
+        status: appointment.status,
+        employeeId: appointment.employeeId,
+        startsAt: appointment.startsAt,
+        endsAt: appointment.endsAt,
+      },
+      data: { status },
+    });
+    if (updated.count !== 1) return "stale" as const;
 
     if (status === "CONCLUIDO") {
-      await tx.customer.update({
-        where: { id: appointment.customerId },
+      await tx.customer.updateMany({
+        where: { id: appointment.customerId, companyId },
         data: { lastInteractionAt: appointment.startsAt },
       });
     }
+    return "updated" as const;
   });
+  if (statusResult === "conflict") {
+    return { error: "Não é possível reativar este agendamento: o funcionário já possui outro atendimento nesse horário." };
+  }
+  if (statusResult === "stale") {
+    return { error: "Este agendamento foi alterado em outra sessão. Atualize a página e tente novamente." };
+  }
 
   if (status === "NAO_COMPARECEU" || status === "CANCELADO") {
-    await notifyCompany({
-      companyId,
-      type: "AGENDAMENTO",
-      title: status === "NAO_COMPARECEU" ? "Falta registrada" : "Agendamento cancelado",
-      message: `${appointment.customer.name} · ${new Date(appointment.startsAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
-      link: `/agenda/${appointment.id}`,
-      priority: status === "NAO_COMPARECEU" ? "ALTA" : "BAIXA",
-    });
+    // Efeito colateral após o commit: uma falha na notificação não pode fazer
+    // o usuário achar que a mudança de status não foi salva.
+    try {
+      await notifyCompany({
+        companyId,
+        type: "AGENDAMENTO",
+        title: status === "NAO_COMPARECEU" ? "Falta registrada" : "Agendamento cancelado",
+        message: `${appointment.customer.name} · ${new Date(appointment.startsAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
+        link: `/agenda/${appointment.id}`,
+        priority: status === "NAO_COMPARECEU" ? "ALTA" : "BAIXA",
+      });
+    } catch (error) {
+      console.error("[agenda] falha ao notificar mudança de status", error instanceof Error ? error.message : "erro");
+    }
   }
 
   await audit({
@@ -277,6 +390,9 @@ export async function updateAppointmentStatusAction(_prev: ActionState, formData
 
 export async function createServiceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("AGENDA");
+  if (!isManager(session.membership.role)) {
+    return { error: "Somente proprietário ou administrador pode cadastrar serviços." };
+  }
   const parsed = serviceSchema.safeParse({
     name: formData.get("name"),
     description: formData.get("description") ?? "",
@@ -285,7 +401,7 @@ export async function createServiceAction(_prev: ActionState, formData: FormData
   });
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
-  const priceCents = parseCents(parsed.data.price);
+  const priceCents = parseMoneyCents(parsed.data.price);
   if (priceCents === null) return { fieldErrors: { price: "Valor inválido." } };
 
   const service = await db.service.create({
@@ -319,14 +435,21 @@ export async function toggleServiceAction(formData: FormData): Promise<void> {
   const service = await db.service.findFirst({ where: { id, companyId: session.membership.companyId } });
   if (!service) return;
 
-  await db.service.update({ where: { id }, data: { active: !service.active } });
+  const nextActive = !service.active;
+  // Compare-and-set: dois cliques simultâneos não podem registrar uma auditoria
+  // de um estado que não foi efetivamente gravado.
+  const updated = await db.service.updateMany({
+    where: { id, companyId: session.membership.companyId, active: service.active },
+    data: { active: nextActive },
+  });
+  if (updated.count !== 1) return;
   await audit({
     companyId: session.membership.companyId,
     actorUserId: session.user.id,
     action: "service.updated",
     entity: "Service",
     entityId: id,
-    metadata: { active: !service.active },
+    metadata: { active: nextActive },
   });
 
   revalidatePath("/agenda/servicos");

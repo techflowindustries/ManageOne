@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { FilterForm } from "@/components/ui/filter-form";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatCurrency, formatDate, relativeTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import type { Prisma, SubscriptionStatus } from "@prisma/client";
@@ -20,8 +20,11 @@ type SearchParams = Promise<{ q?: string; status?: string }>;
 export default async function AdminHomePage({ searchParams }: { searchParams: SearchParams }) {
   await requirePlatformAdmin();
   const params = await searchParams;
-  const q = params.q?.trim() ?? "";
+  const q = params.q?.trim().slice(0, 100) ?? "";
   const status = params.status ?? "";
+  const SUBSCRIPTION_STATUSES: SubscriptionStatus[] = ["AGUARDANDO_PAGAMENTO", "ATIVA", "VENCIDA", "SUSPENSA", "CANCELADA"];
+  // Valor fora do enum faria o Prisma lançar erro (500); só aceita os válidos.
+  const validStatus = (SUBSCRIPTION_STATUSES as string[]).includes(status) ? (status as SubscriptionStatus) : null;
 
   const baseWhere: Prisma.CompanyWhereInput = q
     ? {
@@ -37,8 +40,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
     ...baseWhere,
     ...(status === "sem"
       ? { subscription: null }
-      : status
-        ? { subscription: { status: status as SubscriptionStatus } }
+      : validStatus
+        ? { subscription: { status: validStatus } }
         : {}),
   };
 
@@ -85,7 +88,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
     <div className="space-y-4">
       <PageHeader
         title="Empresas"
-        description="Visão global das contas, assinaturas e pagamentos Pix aguardando verificação manual."
+        description="Visão global das contas, assinaturas e pagamentos em processamento no Mercado Pago."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -98,7 +101,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
       {pendingPayments.length > 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>Aguardando confirmação de Pix</CardTitle>
+            <CardTitle>Aguardando confirmação do Mercado Pago</CardTitle>
             <span className="text-[11.5px] text-muted">{pendingCount} pagamento(s) pendente(s)</span>
           </CardHeader>
           <Table className="min-w-0">
@@ -123,7 +126,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
                       href={`/admin/empresas/${payment.company.id}`}
                       className="text-[11.5px] font-medium text-brand hover:text-brand-strong"
                     >
-                      Verificar
+                      Ver detalhes
                     </Link>
                   </TD>
                 </TR>
@@ -223,7 +226,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
                         <Badge tone="neutral">Sem assinatura</Badge>
                       )}
                       {company._count.payments > 0 ? (
-                        <p className="mt-1 text-[11px] font-medium text-warning">{company._count.payments} Pix pendente(s)</p>
+                        <p className="mt-1 text-[11px] font-medium text-warning">{company._count.payments} pagamento(s) pendente(s)</p>
                       ) : null}
                     </TD>
                     <TD className="text-[11px] text-muted">
@@ -248,8 +251,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
       </Card>
 
       <p className="text-[11.5px] leading-relaxed text-muted">
-        A ativação só acontece após a confirmação manual do recebimento do Pix. Nenhum pagamento é aprovado
-        automaticamente e nenhuma empresa recebe acesso sem essa ação.
+        A ativação acontece automaticamente quando o Mercado Pago confirma o pagamento via Pix ou
+        cartão. Não há confirmação manual de pagamentos.
       </p>
     </div>
   );

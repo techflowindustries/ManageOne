@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { isUniqueConstraintError } from "@/lib/prisma-errors";
 import type { NotificationType, Priority, ReminderType } from "@prisma/client";
 
 export async function notifyCompany({
@@ -60,8 +61,8 @@ export async function upsertReminder({
 
   if (existing) {
     if (existing.status === "CANCELADO") {
-      await db.reminder.update({
-        where: { id: existing.id },
+      await db.reminder.updateMany({
+        where: { id: existing.id, companyId },
         data: { status: "PENDENTE", title, description, dueAt: dueAt ?? null, priority },
       });
       return true;
@@ -69,20 +70,27 @@ export async function upsertReminder({
     return false;
   }
 
-  await db.reminder.create({
-    data: {
-      companyId,
-      sourceKey,
-      type,
-      title,
-      description,
-      dueAt: dueAt ?? null,
-      priority,
-      relatedType,
-      relatedId,
-      assignedToId: assignedToId ?? null,
-      createdById: createdById ?? null,
-    },
-  });
-  return true;
+  try {
+    await db.reminder.create({
+      data: {
+        companyId,
+        sourceKey,
+        type,
+        title,
+        description,
+        dueAt: dueAt ?? null,
+        priority,
+        relatedType,
+        relatedId,
+        assignedToId: assignedToId ?? null,
+        createdById: createdById ?? null,
+      },
+    });
+    return true;
+  } catch (error) {
+    // Corrida: outra chamada criou o mesmo sourceKey entre o findUnique e o
+    // create. O lembrete já existe (idempotência), então não é erro.
+    if (isUniqueConstraintError(error)) return false;
+    throw error;
+  }
 }

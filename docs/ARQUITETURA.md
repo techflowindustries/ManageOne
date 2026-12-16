@@ -23,7 +23,7 @@ PostgreSQL (multiempresa, uma única base, isolamento por companyId)
 | Item | Implementação |
 | --- | --- |
 | Senha | scrypt `N=32768, r=8, p=1`, salt de 16 bytes, hash formato `scrypt$N$r$p$salt$hash` |
-| Sessão | token aleatório de 32 bytes no cookie `g360_session` (httpOnly, sameSite=lax, secure em produção) |
+| Sessão | token aleatório de 32 bytes no cookie `manageone_session` (httpOnly, sameSite=lax, secure em produção) |
 | Banco | tabela `Session` guarda **apenas** `sha256(token)`, validade de 30 dias e `activeCompanyId` |
 | Renovação | `lastUsedAt` atualizado na leitura; expiração apaga a sessão |
 | Invalidação | logout, troca/redefinição de senha, desativação de membro e suspensão do usuário |
@@ -37,7 +37,7 @@ Nunca há campo de perfil vindo do formulário para decidir permissão. O papel 
 
 1. `requireUser()` — sessão válida e usuário ativo.
 2. `requireMembership()` — usuário vinculado a uma empresa ativa.
-3. `requireActiveSubscription()` — assinatura `ATIVA` e período vigente.
+3. `requireActiveSubscription()` — assinatura `ATIVA` com período vigente ou dentro de `SUBSCRIPTION_GRACE_DAYS`, pela regra única `hasModuleAccess` (também usada no login, no shell, na tela `/assinatura` e na tela admin da empresa; PR #24).
 4. `requireModule(key)` — módulo habilitado na empresa e liberado para o perfil.
 5. `requireManager()` — ações de gestão (equipe, configurações, aprovar/recusar orçamento, reabrir/cancelar ordem).
 
@@ -111,24 +111,58 @@ Convenções:
 - **Ordens**: atribuição gera notificação; prazo vencido é destacado; somente gestor reabre/cancela.
 - **Relatórios**: período calculado no fuso local; exportação CSV escapa aspas, separador e fórmulas, e é registrada em auditoria.
 
-## Assinatura Pix
+## Assinatura
 
 ```
 Cadastro → AGUARDANDO_PAGAMENTO
-   │  cliente paga o Pix e informa referência
+   │  cliente escolhe o modo: Pix (via Mercado Pago) ou cartão recorrente
    ▼
-Administrador global confere o extrato e confirma em /admin
-   │  (transação: Payment CONFIRMADO + Subscription ATIVA + notificação)
+Mercado Pago confirma o pagamento (consulta autenticada à API)
+   │  webhook assinado / "verificar agora" / conciliação agendada
    ▼
-ATIVA (30 dias, renovação soma ao período vigente)
-   ├─ pagamento não confirmado no vencimento → bloqueio de módulos (redireciona para /assinatura)
-   ├─ suspensão manual → SUSPENSA (reativação restaura se o período ainda vale)
+Payment CONFIRMADO + Subscription ATIVA + notificação + auditoria
+   │  renovação soma 1 mês (addMonthsClamped), nunca 30 dias corridos
+   ▼
+ATIVA
+   ├─ sem pagamento no vencimento → tolerância de SUBSCRIPTION_GRACE_DAYS → bloqueio de módulos
+   ├─ cartão recorrente → cobra sozinho; cancelar preserva o período já pago
+   ├─ suspensão manual no admin → SUSPENSA (reativa só com período válido)
    └─ cancelamento → CANCELADA
 ```
 
-- O código Pix é estático, de valor fixo, definido em `src/lib/config.ts`.
-- O QR exibido deve ser a **imagem original** do recebedor; o produto nunca gera um QR substituto.
-- Não existe webhook, autoaprovação ou botão de "simular pagamento".
+- **Um modo por empresa** (`BillingMode`): `PIX_MANUAL` (nome interno legado do modo Pix via Mercado Pago) ou `CARD_RECURRING`. Com recorrência autorizada, gerar Pix fica bloqueado para não cobrar duas vezes.
+- **Sem confirmação manual**: pagamentos são confirmados exclusivamente pelo Mercado Pago (webhook assinado, consulta "verificar agora" ou conciliação). O admin não registra nem confirma pagamentos manualmente.
+- **Nada de confiar no navegador ou no corpo do webhook**: valor, empresa e status vêm do banco e de uma consulta autenticada ao provedor.
+- **Idempotência**: `Payment.providerPaymentId/providerOrderId/providerAuthorizedPaymentId` são únicos, a ativação usa `updateMany` com `status: "PENDENTE"` e `WebhookEvent.dedupeKey` descarta reenvios.
+
+## Pagamentos — Mercado Pago
+
+A integração está **implementada e desligada por padrão**: as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança é criada. Não há fallback manual: enquanto a integração estiver desligada, a tela informa que o pagamento está indisponível. A aplicação das migrações depende do ambiente — confira `npx prisma migrate status` antes de qualquer deploy que use os campos novos. Detalhes operacionais em [`docs/PAGAMENTOS.md`](PAGAMENTOS.md) e pendências humanas/bloqueios atuais em [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md).
+
+| Arquivo | Papel |
+| --- | --- |
+| `src/lib/payments/mercadopago/client.ts` | HTTP base: Bearer, timeout, `X-Idempotency-Key`, erros normalizados. O token nunca sai daqui. |
+| `src/lib/payments/mercadopago/orders.ts` | `createPixOrder`, `createCardOrder` (parcelas fixadas em 1) e `getOrder`. |
+| `src/lib/payments/mercadopago/preapprovals.ts` | `createPreapproval` (chave de idempotência estável), `getPreapproval`, `updatePreapprovalStatus`, cobranças autorizadas e busca. |
+| `src/lib/payments/mercadopago/payments.ts` | `getPayment`: status do pagamento subjacente, a única fonte de verdade da recorrência. |
+| `src/lib/payments/activate.ts` | Serviço central: único lugar que estende o período (mensal) e grava o estado do provedor. |
+| `src/lib/payments/subscriptions.ts` | Criar/cancelar/sincronizar a recorrência e aplicar cobranças autorizadas. |
+| `src/lib/payments/webhook-processor.ts` | Processa cada tópico após a consulta autenticada. |
+| `src/lib/payments/status.ts` | Mapeamento puro (`processed` → pago, `action_required` → pendente etc.) e decisões de ativação. |
+| `src/lib/payments/billing-rules.ts` | Tolerância de acesso, exclusividade de modo e próxima cobrança. |
+| `src/lib/payments/webhook-events.ts` + store | Tópicos normalizados e deduplicação em `WebhookEvent`. |
+| `src/app/api/webhooks/mercadopago/route.ts` | Webhook unificado (HMAC + dedupe + consulta). |
+| `src/app/api/cron/payments/route.ts` | Conciliação protegida por `CRON_SECRET`. |
+| `src/app/(app)/assinatura/` | Tela do cliente: abas Pix/cartão, cancelamento, histórico. |
+| `src/app/(admin)/admin/empresas/[id]/` | Provedor, eventos de webhook e cancelamento pelo suporte. |
+
+Regras que valem para os dois produtos:
+
+- **Webhook é aviso, não prova**: o handler valida `x-signature`, consulta o recurso autenticado e confere referência, moeda e valor exato. `refunded`/`charged_back` apenas sinalizam para análise.
+- **`authorized_payment.status = processed` não significa pago**: a ativação recorrente exige `preapproval` autorizada e pagamento subjacente `approved`.
+- **Parâmetros de cobrança vêm do banco**: valor da `Subscription.amountCents`, parcelas `1` impostas no servidor, e-mail e referência nunca do corpo da notificação.
+- **Cartão não passa pelo servidor**: o número e o CVV são digitados em iframes do MercadoPago.js; chegam apenas o token de uso único, a bandeira e os 4 últimos dígitos.
+
 
 ## IA
 
@@ -153,6 +187,6 @@ ATIVA (30 dias, renovação soma ao período vigente)
 ## Decisões e limites conhecidos
 
 - PostgreSQL local via `embedded-postgres` para não exigir Docker nem serviço pago; em produção, usar um PostgreSQL gerenciado.
-- E-mail é opcional: sem SMTP não há simulação de envio.
+- E-mail é opcional: sem SMTP **e sem caixa Gmail central conectada** (OAuth em `/admin/email`) não há simulação de envio.
 - Dados legais e canais de suporte vêm de variáveis de ambiente; enquanto vazios, as páginas exibem avisos explícitos.
 - O QR Code Pix original precisa ser fornecido pelo proprietário.

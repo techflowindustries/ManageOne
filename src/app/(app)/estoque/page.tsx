@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Boxes, Package, Plus, Search, Tags } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
+import { isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -9,9 +10,10 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { FilterForm } from "@/components/ui/filter-form";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, monthKey } from "@/lib/format";
+import { parsePage, sanitizeSearch } from "@/lib/pagination";
 import type { Prisma } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Estoque" };
@@ -22,12 +24,13 @@ const PAGE_SIZE = 20;
 
 export default async function StockPage({ searchParams }: { searchParams: SearchParams }) {
   const session = await requireModule("ESTOQUE");
+  const manager = isManager(session.membership.role);
   const params = await searchParams;
   const companyId = session.membership.companyId;
-  const q = params.q?.trim() ?? "";
+  const q = sanitizeSearch(params.q);
   const status = params.status === "baixo" || params.status === "zerado" || params.status === "inativos" ? params.status : "ativos";
-  const categoryId = params.categoria?.trim() ?? "";
-  const page = Math.max(1, Number(params.page ?? 1) || 1);
+  const categoryId = params.categoria?.trim().slice(0, 100) ?? "";
+  const page = parsePage(params.page);
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);
 
   const where: Prisma.ProductWhereInput = {
@@ -60,7 +63,7 @@ export default async function StockPage({ searchParams }: { searchParams: Search
     db.product.count({ where: { companyId, active: true, minStock: { gt: 0 }, quantity: { lte: db.product.fields.minStock } } }),
     db.product.count({ where: { companyId, active: true, quantity: { lte: 0 } } }),
     db.stockMovement.count({ where: { companyId, createdAt: { gte: monthStart } } }),
-    db.category.findMany({ where: { companyId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.category.findMany({ where: { companyId }, orderBy: { name: "asc" }, take: 500, select: { id: true, name: true } }),
     db.$queryRaw<{ total: bigint | null }[]>`
       SELECT COALESCE(SUM(quantity * "costCents"), 0)::bigint AS total
       FROM "Product"
@@ -76,14 +79,16 @@ export default async function StockPage({ searchParams }: { searchParams: Search
         title="Estoque"
         description="Produtos, saldos e alertas de reposição com histórico de movimentações."
         actions={
-          <>
-            <ButtonLink href="/estoque/categorias" size="sm" variant="outline">
-              <Tags size={14} aria-hidden /> Categorias
-            </ButtonLink>
-            <ButtonLink href="/estoque/novo" size="sm">
-              <Plus size={14} aria-hidden /> Novo produto
-            </ButtonLink>
-          </>
+          manager ? (
+            <>
+              <ButtonLink href="/estoque/categorias" size="sm" variant="outline">
+                <Tags size={14} aria-hidden /> Categorias
+              </ButtonLink>
+              <ButtonLink href="/estoque/novo" size="sm">
+                <Plus size={14} aria-hidden /> Novo produto
+              </ButtonLink>
+            </>
+          ) : null
         }
       />
 
@@ -168,7 +173,7 @@ export default async function StockPage({ searchParams }: { searchParams: Search
                 ? "Ajuste os filtros para ver outros itens."
                 : "Defina saldo mínimo para receber alertas automáticos quando precisar repor."
             }
-            action={<ButtonLink href="/estoque/novo" size="sm">Novo produto</ButtonLink>}
+            action={manager ? <ButtonLink href="/estoque/novo" size="sm">Novo produto</ButtonLink> : undefined}
           />
         ) : (
           <>

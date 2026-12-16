@@ -9,10 +9,11 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { FilterForm } from "@/components/ui/filter-form";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { priorityLabel, priorityTone, workOrderStatusLabel, workOrderStatusTone } from "@/lib/labels";
+import { parsePage, sanitizeSearch } from "@/lib/pagination";
 import type { Prisma, WorkOrderStatus } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Ordens de Serviço" };
@@ -26,9 +27,9 @@ export default async function WorkOrdersPage({ searchParams }: { searchParams: S
   const session = await requireModule("ORDENS");
   const params = await searchParams;
   const companyId = session.membership.companyId;
-  const q = params.q?.trim() ?? "";
+  const q = sanitizeSearch(params.q);
   const status = params.status && (STATUSES as string[]).includes(params.status) ? (params.status as WorkOrderStatus) : undefined;
-  const page = Math.max(1, Number(params.page ?? 1) || 1);
+  const page = parsePage(params.page);
   const now = new Date();
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);
 

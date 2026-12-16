@@ -20,17 +20,6 @@ type MemberOption = {
   role: string;
 };
 
-function formatExpiry(value?: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
-}
-
 export function PasswordLinkForm({ companyId, members }: { companyId: string; members: MemberOption[] }) {
   const [state, formAction, pending] = useActionState(generatePasswordResetLinkAction, {} as ResetLinkState);
   const [copied, setCopied] = useState(false);

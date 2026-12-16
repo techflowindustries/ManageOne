@@ -12,12 +12,14 @@ export function StockMovementForm({
   currentQuantity,
   minStock,
   allowNegativeStock,
+  manager,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   productId: string;
   currentQuantity: number;
   minStock: number;
   allowNegativeStock: boolean;
+  manager: boolean;
 }) {
   const [state, formAction, pending] = useActionState(action, {} as ActionState);
   const errors = state.fieldErrors ?? {};
@@ -62,7 +64,7 @@ export function StockMovementForm({
           >
             <option value="ENTRADA">Entrada (compra/recebimento)</option>
             <option value="SAIDA">Saída (venda/uso)</option>
-            <option value="AJUSTE">Ajuste (definir saldo)</option>
+            {manager ? <option value="AJUSTE">Ajuste (definir saldo)</option> : null}
           </Select>
         </Field>
         <Field

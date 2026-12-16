@@ -4,7 +4,6 @@ import { audit } from "@/lib/audit";
 import { analyzeCompany } from "@/lib/services/insights";
 import { formatCurrency, monthKey, toDateKey, zonedDateTimeToUtc } from "@/lib/format";
 import {
-  ALLOWED_TOOLS,
   describeToolCall,
   evaluateToolCall,
   type AiTenantContext,

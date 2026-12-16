@@ -2,22 +2,25 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Tags } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
+import { isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { CategoryForm } from "./category-form";
 
 export const metadata: Metadata = { title: "Categorias de estoque" };
 
 export default async function CategoriesPage() {
   const session = await requireModule("ESTOQUE");
+  const manager = isManager(session.membership.role);
   const categories = await db.category.findMany({
     where: { companyId: session.membership.companyId },
     include: { _count: { select: { products: true } } },
     orderBy: { name: "asc" },
+    take: 500,
   });
 
   return (
@@ -36,14 +39,16 @@ export default async function CategoriesPage() {
         }
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Nova categoria</CardTitle>
-        </CardHeader>
-        <CardBody>
-          <CategoryForm />
-        </CardBody>
-      </Card>
+      {manager ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Nova categoria</CardTitle>
+          </CardHeader>
+          <CardBody>
+            <CategoryForm />
+          </CardBody>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader>

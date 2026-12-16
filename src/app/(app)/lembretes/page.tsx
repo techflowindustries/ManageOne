@@ -17,6 +17,8 @@ export const metadata: Metadata = { title: "Lembretes" };
 
 type SearchParams = Promise<{ status?: string; tipo?: string; page?: string }>;
 
+const REMINDER_TYPES: ReminderType[] = ["AGENDAMENTO", "ORCAMENTO", "CLIENTE", "ESTOQUE", "ORDEM", "ASSINATURA", "TAREFA", "GERAL"];
+
 const typeLabel: Record<ReminderType, string> = {
   AGENDAMENTO: "Agendamento",
   ORCAMENTO: "Orçamento",
@@ -38,10 +40,13 @@ export default async function RemindersPage({ searchParams }: { searchParams: Se
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);
   const now = new Date();
 
+  // Valor fora do enum faria o Prisma lançar erro (500); só aceita os válidos.
+  const tipo = params.tipo && (REMINDER_TYPES as string[]).includes(params.tipo) ? (params.tipo as ReminderType) : undefined;
+
   const where = {
     companyId,
     ...(showAll ? {} : { status }),
-    ...(params.tipo ? { type: params.tipo as ReminderType } : {}),
+    ...(tipo ? { type: tipo } : {}),
   };
 
   const [reminders, pendingCount, overdueCount, todayCount, doneMonth] = await Promise.all([

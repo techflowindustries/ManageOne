@@ -28,7 +28,6 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { initials } from "@/lib/format";
 import { navigation } from "@/lib/navigation";
@@ -125,6 +124,7 @@ export function AppShell({
   // fecha com Escape e prende o Tab entre os links (o fundo fica inacessível).
   useEffect(() => {
     if (!mobileOpen) return;
+    const menuButton = menuButtonRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -159,7 +159,7 @@ export function AppShell({
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = previousOverflow;
-      menuButtonRef.current?.focus();
+      menuButton?.focus();
     };
   }, [mobileOpen]);
 

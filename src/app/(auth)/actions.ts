@@ -9,8 +9,10 @@ import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { createSession, destroySession } from "@/lib/auth/manage-session";
 import { loginSchema, registerSchema } from "@/lib/validation/auth";
 import { getClientIp, getUserAgent } from "@/lib/auth/session";
+import { safeNextPath } from "@/lib/permissions";
 import { APP_URL } from "@/lib/config";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
+import { isPlatformGmailSenderAvailable, sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/lib/action-state";
 
@@ -122,7 +124,7 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
 
   if (!userId) return { error: "Não foi possível concluir o cadastro." };
 
-  await resetRateLimit(`login:${data.email}`);
+  await resetRateLimit(`login:${hashToken(data.email)}`);
   redirect("/onboarding");
 }
 
@@ -145,7 +147,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   if (!ipLimit.ok) {
     return { error: "Muitas tentativas. Aguarde alguns minutos antes de tentar novamente." };
   }
-  const accountLimit = await consumeRateLimit(`login:${email}`, 8, 900);
+  const accountLimit = await consumeRateLimit(`login:${hashToken(email)}`, 8, 900);
   if (!accountLimit.ok) {
     return { error: "Muitas tentativas para esta conta. Aguarde 15 minutos ou recupere sua senha." };
   }
@@ -183,6 +185,18 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   }
 
   const membership = user.memberships[0] ?? null;
+  if (!membership && !user.isPlatformAdmin) {
+    // Conta ativa, mas sem vínculo ativo em nenhuma empresa: não cria sessão
+    // nem redireciona para /onboarding (que exige vínculo e entraria em loop).
+    await audit({
+      actorUserId: user.id,
+      action: "auth.login_blocked_no_membership",
+      entity: "User",
+      entityId: user.id,
+      ip,
+    });
+    return { error: "Sua conta não está vinculada a nenhuma empresa ativa. Fale com o suporte." };
+  }
 
   await createSession({
     userId: user.id,
@@ -192,7 +206,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   });
 
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  await resetRateLimit(`login:${email}`);
+  await resetRateLimit(`login:${hashToken(email)}`);
   await audit({
     companyId: membership?.companyId ?? null,
     actorUserId: user.id,
@@ -203,22 +217,17 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   });
 
   if (!membership) {
-    redirect(user.isPlatformAdmin ? "/admin" : "/onboarding");
+    // Só chega aqui quem é administrador da plataforma (checado acima).
+    redirect("/admin");
   }
 
   const sub = await db.subscription.findUnique({ where: { companyId: membership.companyId } });
-  if (user.isPlatformAdmin) redirect(safeRedirect(next, "/admin"));
+  if (user.isPlatformAdmin) redirect(safeNextPath(next, "/admin"));
   if (!sub || sub.status !== "ATIVA" || !sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() <= Date.now()) {
     redirect("/assinatura");
   }
 
-  redirect(safeRedirect(next, "/painel"));
-}
-
-function safeRedirect(value: string, fallback: string): string {
-  if (!value) return fallback;
-  if (!value.startsWith("/") || value.startsWith("//")) return fallback;
-  return value;
+  redirect(safeNextPath(next, "/painel"));
 }
 
 export async function logoutAction(): Promise<void> {
@@ -241,43 +250,87 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
     return { fieldErrors: { email: "Informe um e-mail válido." } };
   }
 
+  // Limite adicional por conta, além do limite por IP. A chave contém hash
+  // para não armazenar o e-mail em texto puro na tabela RateLimit.
+  const accountLimit = await consumeRateLimit(`forgot-account:${hashToken(email)}`, 3, 3600);
+  if (!accountLimit.ok) return { success: genericSuccess };
+
+  const devResetLinkEnabled =
+    process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true";
+  // Verifica a disponibilidade dos provedores ANTES de consultar o usuário:
+  // quando não há como enviar, a resposta (e o trabalho) precisa ser a mesma
+  // para e-mail existente ou inexistente, para não enumerar contas.
+  const gmailAvailable = await isPlatformGmailSenderAvailable();
+  const smtpAvailable = isSmtpConfigured();
+  if (!gmailAvailable && !smtpAvailable && !devResetLinkEnabled) {
+    console.error("[forgot-password] nenhum provedor de e-mail disponível");
+    return { success: genericSuccess };
+  }
+
   const user = await db.user.findUnique({ where: { email } });
   if (!user) {
     return { success: genericSuccess };
   }
 
   const token = generateToken(32);
-  await db.passwordResetToken.create({
-    data: {
-      userId: user.id,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-    },
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+  // Mantém apenas um link ativo por usuário. O bloqueio da linha evita que
+  // duas solicitações concorrentes deixem tokens antigos válidos.
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+    await tx.passwordResetToken.deleteMany({
+      where: { userId: user.id, usedAt: null },
+    });
+    await tx.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(token),
+        expiresAt,
+      },
+    });
   });
   await audit({ actorUserId: user.id, action: "auth.password_reset_requested", entity: "User", entityId: user.id, ip });
 
-  const link = `${APP_URL}/redefinir-senha?token=${encodeURIComponent(token)}`;
+  // Em Preview, usar o hostname atribuído pela própria Vercel ao deployment.
+  // Não confiar em Host/X-Forwarded-Host enviados pelo cliente: isso poderia
+  // gerar links de redefinição apontando para um domínio controlado por terceiros.
+  const previewHost = process.env.VERCEL_URL?.trim();
+  const publicOrigin =
+    process.env.VERCEL_ENV === "preview" &&
+    previewHost &&
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/i.test(previewHost)
+      ? `https://${previewHost}`
+      : APP_URL;
+  const link = `${publicOrigin}/redefinir-senha?token=${encodeURIComponent(token)}`;
 
-  if (isSmtpConfigured()) {
-    await sendPasswordResetEmail({ to: user.email, name: user.name, link }).catch((error) => {
-      console.error("[forgot-password] falha ao enviar e-mail", error);
-    });
+  try {
+    // Preferir a caixa Gmail central do Manage One; SMTP permanece como fallback.
+    if (!gmailAvailable) throw new Error("Caixa Gmail da plataforma não conectada.");
+    await sendPlatformGmailPasswordResetEmail({ to: user.email, name: user.name, link });
+    return { success: genericSuccess };
+  } catch (gmailError) {
+    if (smtpAvailable) {
+      try {
+        await sendPasswordResetEmail({ to: user.email, name: user.name, link });
+        return { success: genericSuccess };
+      } catch (smtpError) {
+        console.error("[forgot-password] falha nos provedores de e-mail", {
+          gmail: gmailError instanceof Error ? gmailError.message : "erro",
+          smtp: smtpError instanceof Error ? smtpError.message : "erro",
+        });
+      }
+    } else {
+      console.error("[forgot-password] envio indisponível", gmailError instanceof Error ? gmailError.message : "erro");
+    }
+    if (devResetLinkEnabled) {
+      return {
+        success: "O envio de e-mail não está disponível neste ambiente. Use o link abaixo apenas para testar a redefinição.",
+        devResetLink: link,
+      };
+    }
+    await db.passwordResetToken.deleteMany({ where: { userId: user.id, tokenHash: hashToken(token), usedAt: null } });
+    // Mesma resposta do caminho de sucesso: uma mensagem diferente aqui
+    // revelaria a existência da conta quando o provedor está fora do ar.
     return { success: genericSuccess };
   }
-
-  if (process.env.NODE_ENV !== "production" && process.env.DEV_SHOW_RESET_LINK === "true") {
-    return {
-      success:
-        "SMTP não está configurado neste ambiente. Use o link abaixo para concluir a redefinição (visível apenas em desenvolvimento).",
-      devResetLink: link,
-    };
-  }
-
-  console.error(
-    "[forgot-password] SMTP não configurado: a redefinição de senha está indisponível em produção até configurar SMTP_HOST/SMTP_USER/SMTP_PASS.",
-  );
-  return {
-    error:
-      "A recuperação de senha por e-mail ainda não está habilitada nesta instalação. Fale com o suporte.",
-  };
 }

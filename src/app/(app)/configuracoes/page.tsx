@@ -38,12 +38,20 @@ export default async function SettingsPage() {
         <Card className="p-4">
           <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted">Assinatura</p>
           <div className="mt-1 flex items-center gap-1.5">
-            <Badge tone={subscriptionStatusTone[session.subscription.status]}>
-              {subscriptionStatusLabel[session.subscription.status]}
-            </Badge>
+            {session.subscription ? (
+              <Badge tone={subscriptionStatusTone[session.subscription.status]}>
+                {subscriptionStatusLabel[session.subscription.status]}
+              </Badge>
+            ) : (
+              // Pode acontecer no modo PREVIEW_ACCESS_OVERRIDE, em que o acesso é
+              // liberado sem assinatura real registrada no banco.
+              <Badge tone="neutral">Sem assinatura</Badge>
+            )}
           </div>
           <p className="mt-1 text-[11px] text-muted">
-            até {session.subscription.currentPeriodEnd ? formatDate(session.subscription.currentPeriodEnd) : "—"} ·{" "}
+            {session.subscription
+              ? `até ${session.subscription.currentPeriodEnd ? formatDate(session.subscription.currentPeriodEnd) : "—"} · `
+              : null}
             <Link href="/assinatura" className="font-medium text-brand hover:text-brand-strong">
               gerenciar
             </Link>

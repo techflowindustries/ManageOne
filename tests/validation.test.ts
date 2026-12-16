@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forgotPasswordSchema, registerSchema } from "@/lib/validation/auth";
+import { forgotPasswordSchema, loginSchema, registerSchema } from "@/lib/validation/auth";
 import {
   appointmentSchema,
   customerSchema,
@@ -46,6 +46,14 @@ describe("registerSchema", () => {
   });
 });
 
+describe("loginSchema", () => {
+  it("rejeita senha acima do limite antes de chegar ao scrypt", () => {
+    const parsed = loginSchema.safeParse({ email: "ana@example.com", password: "a".repeat(201) });
+    expect(parsed.success).toBe(false);
+    expect(loginSchema.safeParse({ email: "ana@example.com", password: "a".repeat(200) }).success).toBe(true);
+  });
+});
+
 describe("forgotPasswordSchema", () => {
   it("exige e-mail válido", () => {
     expect(forgotPasswordSchema.safeParse({ email: "nao-e-email" }).success).toBe(false);
@@ -89,6 +97,16 @@ describe("schemas operacionais", () => {
         items: [{ description: "Serviço", quantity: "1", unitPrice: "60,00" }],
       }).success,
     ).toBe(true);
+  });
+
+  it("orçamento recusa mais de 200 itens", () => {
+    const items = Array.from({ length: 201 }, (_, index) => ({
+      description: `Item ${index}`,
+      quantity: "1",
+      unitPrice: "10,00",
+    }));
+    expect(quoteSchema.safeParse({ customerId: "c1", items }).success).toBe(false);
+    expect(quoteSchema.safeParse({ customerId: "c1", items: items.slice(0, 200) }).success).toBe(true);
   });
 
   it("movimentação exige motivo", () => {

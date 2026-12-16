@@ -82,7 +82,7 @@ export function MemberEditor({ member, canManageAdmins = false }: { member: Memb
 
         <label className="flex items-center gap-2 text-[12.5px] text-slate-700">
           <input type="checkbox" name="active" defaultChecked={member.active} className="h-4 w-4 rounded border-line text-brand focus:ring-brand" />
-          Acesso ativo (desmarcar encerra as sessões da pessoa)
+          Acesso ativo (desmarcar encerra as sessões da pessoa nesta empresa)
         </label>
 
         <Button type="submit" size="sm" variant="outline" disabled={updating}>
@@ -94,7 +94,7 @@ export function MemberEditor({ member, canManageAdmins = false }: { member: Memb
         <input type="hidden" name="membershipId" value={member.membershipId} />
         <p className="text-[12px] font-semibold text-ink">Redefinir senha</p>
         <p className="text-[11px] leading-relaxed text-muted">
-          Define uma nova senha para {member.name} e encerra as sessões antigas.
+          Define uma nova senha para {member.name} e encerra as sessões antigas. Disponível apenas para vínculo ativo desta empresa e contas sem vínculo ativo em outra empresa.
         </p>
         {resetState.error ? <p className="text-[12px] text-danger">{resetState.error}</p> : null}
         {resetState.success ? <p className="text-[12px] text-success">{resetState.success}</p> : null}

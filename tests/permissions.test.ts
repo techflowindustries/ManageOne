@@ -4,6 +4,7 @@ import {
   canAccessModule,
   canAssignRole,
   canManageMember,
+  canResetMemberCredentials,
   isManager,
   isOwner,
   moduleEnabled,
@@ -69,6 +70,19 @@ describe("safeNextPath", () => {
     expect(safeNextPath("painel", "/")).toBe("/");
     expect(safeNextPath(null, "/")).toBe("/");
   });
+
+  it("bloqueia caracteres de controle e espaços que navegadores normalizam para //", () => {
+    expect(safeNextPath("/\t/evil.example", "/")).toBe("/");
+    expect(safeNextPath("/\n/evil.example", "/")).toBe("/");
+    expect(safeNextPath("/\r/evil.example", "/")).toBe("/");
+    expect(safeNextPath("/ /evil.example", "/")).toBe("/");
+    expect(safeNextPath("/\u0000evil.example", "/")).toBe("/");
+  });
+
+  it("bloqueia tentativa de sair da origem via parser de URL", () => {
+    expect(safeNextPath("/@evil.example", "/")).toBe("/@evil.example");
+    expect(safeNextPath("/.//evil.example", "/")).toBe("/.//evil.example");
+  });
 });
 
 describe("gestão de equipe", () => {
@@ -110,5 +124,46 @@ describe("gestão de equipe", () => {
     expect(canAssignRole("ADMINISTRADOR", "ADMINISTRADOR")).toBe(false);
     expect(canAssignRole("ADMINISTRADOR", "FUNCIONARIO")).toBe(true);
     expect(canAssignRole("FUNCIONARIO", "FUNCIONARIO")).toBe(false);
+  });
+});
+
+describe("redefinição de senha de membro (isolamento entre empresas)", () => {
+  const base = {
+    actorUserId: "actor-1",
+    targetUserId: "user-2",
+    actorRole: "PROPRIETARIO" as const,
+    targetRole: "FUNCIONARIO" as const,
+    targetMembershipActive: true,
+    targetUserActive: true,
+    targetIsPlatformAdmin: false,
+    targetHasOtherActiveMembership: false,
+  };
+
+  it("permite ao gestor redefinir senha de vínculo ativo da própria empresa", () => {
+    expect(canResetMemberCredentials(base).ok).toBe(true);
+    expect(canResetMemberCredentials({ ...base, actorRole: "ADMINISTRADOR" }).ok).toBe(true);
+  });
+
+  it("recusa vínculo inativo (pessoa já removida da empresa)", () => {
+    const result = canResetMemberCredentials({ ...base, targetMembershipActive: false });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toMatch(/inativo/i);
+  });
+
+  it("recusa conta que também está ativa em outra empresa", () => {
+    const result = canResetMemberCredentials({ ...base, targetHasOtherActiveMembership: true });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toMatch(/outra empresa/i);
+  });
+
+  it("recusa administrador da plataforma e usuário inativo", () => {
+    expect(canResetMemberCredentials({ ...base, targetIsPlatformAdmin: true }).ok).toBe(false);
+    expect(canResetMemberCredentials({ ...base, targetUserActive: false }).ok).toBe(false);
+  });
+
+  it("mantém as regras de papel (admin não redefine outro admin; ninguém altera o proprietário)", () => {
+    expect(canResetMemberCredentials({ ...base, actorRole: "ADMINISTRADOR", targetRole: "ADMINISTRADOR" }).ok).toBe(false);
+    expect(canResetMemberCredentials({ ...base, targetRole: "PROPRIETARIO" }).ok).toBe(false);
+    expect(canResetMemberCredentials({ ...base, actorRole: "FUNCIONARIO" }).ok).toBe(false);
   });
 });

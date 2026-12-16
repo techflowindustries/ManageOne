@@ -9,17 +9,14 @@ export async function markNotificationReadAction(formData: FormData): Promise<vo
   const id = String(formData.get("id") ?? "");
   const userId = session.user.id;
 
-  const notification = await db.notification.findFirst({
+  await db.notification.updateMany({
     where: {
       id,
       companyId: session.membership.companyId,
       OR: [{ userId: null }, { userId }],
     },
-    select: { id: true },
+    data: { readAt: new Date() },
   });
-  if (!notification) return;
-
-  await db.notification.update({ where: { id }, data: { readAt: new Date() } });
   revalidatePath("/notificacoes");
   revalidatePath("/painel");
 }

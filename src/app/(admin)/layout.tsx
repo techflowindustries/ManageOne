@@ -19,6 +19,15 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <Link href="/admin" className="flex items-center gap-2 font-semibold">
             <ShieldCheck size={17} aria-hidden /> ManageOne · Administração global
           </Link>
+          <Link href="/admin/solicitacoes" className="rounded-md border border-white/20 px-2.5 py-1 font-medium text-white/90 hover:bg-white/10">
+            Solicitações LGPD
+          </Link>
+          <Link href="/admin/suporte" className="rounded-md border border-white/20 px-2.5 py-1 font-medium text-white/90 hover:bg-white/10">
+            Chamados de suporte
+          </Link>
+          <Link href="/admin/email" className="rounded-md border border-white/20 px-2.5 py-1 font-medium text-white/90 hover:bg-white/10">
+            E-mail da plataforma
+          </Link>
           <div className="ml-auto flex flex-wrap items-center gap-2 text-[12px]">
             <span className="text-white/60">{session.user.email}</span>
             {session.membership ? (

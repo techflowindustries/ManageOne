@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireManager } from "@/lib/auth/guards";
 import { requireUser } from "@/lib/auth/session";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { audit } from "@/lib/audit";
 import { hashPassword, validatePasswordStrength, verifyPassword } from "@/lib/auth/password";
 import { companySettingsSchema } from "@/lib/validation/operations";
@@ -90,7 +91,12 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
   const confirm = String(formData.get("confirmPassword") ?? "");
 
   if (!current) return { fieldErrors: { currentPassword: "Informe a senha atual." } };
+  if (current.length > 200 || next.length > 200) return { fieldErrors: { newPassword: "Senha inválida." } };
   if (next !== confirm) return { fieldErrors: { confirmPassword: "As senhas não coincidem." } };
+
+  // Limita tentativas de adivinhar a senha atual a partir de uma sessão roubada.
+  const limit = await consumeRateLimit(`change-password:${session.user.id}`, 8, 900);
+  if (!limit.ok) return { error: "Muitas tentativas. Aguarde alguns minutos antes de tentar novamente." };
 
   const strength = validatePasswordStrength(next);
   if (strength) return { fieldErrors: { newPassword: strength } };
@@ -98,10 +104,12 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
   const valid = await verifyPassword(current, session.user.passwordHash);
   if (!valid) return { fieldErrors: { currentPassword: "Senha atual incorreta." } };
 
-  await db.user.update({ where: { id: session.user.id }, data: { passwordHash: await hashPassword(next) } });
-
-  // Mantém a sessão atual e encerra as demais.
-  await db.session.deleteMany({ where: { userId: session.user.id, id: { not: session.sessionId } } });
+  const passwordHash = await hashPassword(next);
+  await db.$transaction(async (tx) => {
+    await tx.user.update({ where: { id: session.user.id }, data: { passwordHash } });
+    // Mantém a sessão atual e encerra as demais, na mesma transação da troca.
+    await tx.session.deleteMany({ where: { userId: session.user.id, id: { not: session.sessionId } } });
+  });
 
   await audit({
     companyId: session.membership?.companyId ?? null,

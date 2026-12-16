@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BarChart3, Download, TrendingUp } from "lucide-react";
-import { requireModule } from "@/lib/auth/guards";
+import { canManage, requireModule } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { getOperationalReport, resolveRange } from "@/lib/services/reports";
 
@@ -212,7 +212,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
           <Badge tone="neutral">{range.label}</Badge>
         </CardHeader>
         <CardBody className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {EXPORTS.map((item) => (
+          {EXPORTS.filter((item) => item.tipo !== "clientes" || canManage(session)).map((item) => (
             <a
               key={item.tipo}
               href={`/relatorios/exportar?tipo=${item.tipo}&periodo=${range.preset}`}

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowDownLeft, ArrowUpRight, Package, Pencil, SlidersHorizontal } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
+import { isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -30,6 +31,7 @@ export default async function ProductDetailPage({ params, searchParams }: { para
   const { id } = await params;
   const query = await searchParams;
   const companyId = session.membership.companyId;
+  const manager = isManager(session.membership.role);
 
   const [product, settings] = await Promise.all([
     db.product.findFirst({
@@ -62,20 +64,22 @@ export default async function ProductDetailPage({ params, searchParams }: { para
           { href: `/estoque/${product.id}`, label: product.name },
         ]}
         actions={
-          <>
-            <ButtonLink href={`/estoque/${product.id}/editar`} size="sm" variant="outline">
-              <Pencil size={14} aria-hidden /> Editar
-            </ButtonLink>
-            <form action={toggleProductAction}>
-              <input type="hidden" name="id" value={product.id} />
-              <button
-                type="submit"
-                className="inline-flex h-8 items-center rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-slate-600 hover:bg-surface"
-              >
-                {product.active ? "Inativar" : "Reativar"}
-              </button>
-            </form>
-          </>
+          manager ? (
+            <>
+              <ButtonLink href={`/estoque/${product.id}/editar`} size="sm" variant="outline">
+                <Pencil size={14} aria-hidden /> Editar
+              </ButtonLink>
+              <form action={toggleProductAction}>
+                <input type="hidden" name="id" value={product.id} />
+                <button
+                  type="submit"
+                  className="inline-flex h-8 items-center rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-slate-600 hover:bg-surface"
+                >
+                  {product.active ? "Inativar" : "Reativar"}
+                </button>
+              </form>
+            </>
+          ) : null
         }
       />
 
@@ -144,6 +148,7 @@ export default async function ProductDetailPage({ params, searchParams }: { para
               currentQuantity={product.quantity}
               minStock={product.minStock}
               allowNegativeStock={settings?.allowNegativeStock ?? false}
+              manager={manager}
             />
           </CardBody>
         </Card>

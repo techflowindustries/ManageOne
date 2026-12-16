@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { workOrderSchema, workOrderStatusSchema } from "@/lib/validation/operations";
-import { parseCents, zonedDateTimeToUtc } from "@/lib/format";
+import { parseMoneyCents, zonedDateTimeToUtc } from "@/lib/format";
 import { toFieldErrors } from "@/lib/validation/form";
 import { notifyCompany, upsertReminder } from "@/lib/services/notifications";
 import { isManager } from "@/lib/auth/session";
@@ -23,15 +23,6 @@ function orderInput(formData: FormData) {
     value: formData.get("value") ?? "",
     notes: formData.get("notes") ?? "",
   };
-}
-
-async function nextOrderNumber(companyId: string): Promise<number> {
-  const last = await db.workOrder.findFirst({
-    where: { companyId },
-    orderBy: { number: "desc" },
-    select: { number: true },
-  });
-  return (last?.number ?? 0) + 1;
 }
 
 export async function createWorkOrderAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -55,26 +46,37 @@ export async function createWorkOrderAction(_prev: ActionState, formData: FormDa
     if (!assignee) return { fieldErrors: { assigneeId: "Responsável não encontrado na equipe." } };
   }
 
-  const valueCents = parseCents(data.value) ?? 0;
-  if (valueCents < 0) return { fieldErrors: { value: "Valor inválido." } };
+  const parsedValue = parseMoneyCents(data.value);
+  if (parsedValue === null) return { fieldErrors: { value: "Valor inválido." } };
+  const valueCents = parsedValue;
 
   const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
-  const number = await nextOrderNumber(companyId);
-
-  const order = await db.workOrder.create({
-    data: {
-      companyId,
-      number,
-      customerId: customer.id,
-      description: data.description,
-      assigneeId: data.assigneeId ?? null,
-      dueAt,
-      priority: data.priority,
-      valueCents,
-      notes: data.notes || null,
-      createdById: session.user.id,
-    },
+  // Serializa a numeração por empresa; o índice único continua sendo a
+  // última barreira caso algum outro fluxo crie OS sem usar este bloqueio.
+  const order = await db.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe('SELECT "id" FROM "Company" WHERE "id" = $1 FOR UPDATE', companyId);
+    const last = await tx.workOrder.findFirst({
+      where: { companyId },
+      orderBy: { number: "desc" },
+      select: { number: true },
+    });
+    const number = (last?.number ?? 0) + 1;
+    return tx.workOrder.create({
+      data: {
+        companyId,
+        number,
+        customerId: customer.id,
+        description: data.description,
+        assigneeId: data.assigneeId ?? null,
+        dueAt,
+        priority: data.priority,
+        valueCents,
+        notes: data.notes || null,
+        createdById: session.user.id,
+      },
+    });
   });
+  const number = order.number;
 
   if (order.assigneeId && order.assigneeId !== session.user.id) {
     await notifyCompany({
@@ -126,6 +128,13 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
 
   const existing = await db.workOrder.findFirst({ where: { id, companyId } });
   if (!existing) return { error: "Ordem de serviço não encontrada nesta empresa." };
+  if (
+    !isManager(session.membership.role) &&
+    existing.createdById !== session.user.id &&
+    existing.assigneeId !== session.user.id
+  ) {
+    return { error: "Você não tem permissão para editar esta ordem de serviço." };
+  }
   if (existing.status === "CONCLUIDA" || existing.status === "CANCELADA") {
     return { error: "Ordens concluídas ou canceladas não podem ser editadas." };
   }
@@ -149,10 +158,11 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
   }
 
   const dueAt = data.dueDate ? zonedDateTimeToUtc(data.dueDate, "23:59") : null;
-  const valueCents = parseCents(data.value) ?? 0;
+  const valueCents = parseMoneyCents(data.value);
+  if (valueCents === null) return { fieldErrors: { value: "Valor inválido." } };
 
-  await db.workOrder.update({
-    where: { id },
+  const updated = await db.workOrder.updateMany({
+    where: { id, companyId, status: existing.status },
     data: {
       customerId: customer.id,
       description: data.description,
@@ -163,6 +173,9 @@ export async function updateWorkOrderAction(_prev: ActionState, formData: FormDa
       notes: data.notes || null,
     },
   });
+  if (updated.count !== 1) {
+    return { error: "A ordem foi alterada por outra operação. Atualize a página e tente novamente." };
+  }
 
   await audit({
     companyId,
@@ -199,6 +212,13 @@ export async function updateWorkOrderStatusAction(_prev: ActionState, formData: 
     include: { customer: { select: { name: true } } },
   });
   if (!order) return { error: "Ordem de serviço não encontrada." };
+  if (
+    !isManager(session.membership.role) &&
+    order.createdById !== session.user.id &&
+    order.assigneeId !== session.user.id
+  ) {
+    return { error: "Você não tem permissão para alterar esta ordem de serviço." };
+  }
 
   const next = parsed.data.status as WorkOrderStatus;
   if (next === order.status) return { success: "Status já está atualizado." };
@@ -211,20 +231,28 @@ export async function updateWorkOrderStatusAction(_prev: ActionState, formData: 
     return { error: "Somente proprietário ou administrador pode reabrir ou cancelar ordens." };
   }
 
-  await db.$transaction(async (tx) => {
-    await tx.workOrder.update({
-      where: { id: order.id },
+  const updated = await db.$transaction(async (tx) => {
+    const result = await tx.workOrder.updateMany({
+      where: { id: order.id, companyId, status: order.status },
       data: {
         status: next,
         ...(next === "CONCLUIDA" ? { completedAt: new Date() } : {}),
         ...(next === "ABERTA" ? { completedAt: null } : {}),
       },
     });
+    if (result.count !== 1) return false;
 
     if (next === "CONCLUIDA") {
-      await tx.customer.update({ where: { id: order.customerId }, data: { lastInteractionAt: new Date() } });
+      await tx.customer.updateMany({
+        where: { id: order.customerId, companyId },
+        data: { lastInteractionAt: new Date() },
+      });
     }
+    return true;
   });
+  if (!updated) {
+    return { error: "A ordem foi alterada por outra operação. Atualize a página e tente novamente." };
+  }
 
   if (next === "CONCLUIDA") {
     await notifyCompany({

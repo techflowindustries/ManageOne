@@ -4,9 +4,11 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Company, CompanyModule, CompanySettings, Membership, ModuleKey, Subscription, User } from "@prisma/client";
 import { db } from "@/lib/db";
-import { SESSION_COOKIE } from "@/lib/config";
+import { SESSION_COOKIE, SUBSCRIPTION_GRACE_DAYS, PREVIEW_ACCESS_OVERRIDE } from "@/lib/config";
 import { hashToken } from "@/lib/auth/tokens";
 import { canAccessModule } from "@/lib/permissions";
+import { hasActiveAccess } from "@/lib/payments/billing-rules";
+import { resolveClientIp } from "@/lib/security/client-ip";
 
 export type SessionMembership = Membership & {
   company: Company & { settings: CompanySettings | null; modules: CompanyModule[] };
@@ -72,7 +74,12 @@ export async function requireUser(): Promise<AuthSession> {
 
 export async function requireMembership(): Promise<AuthSession & { membership: SessionMembership }> {
   const session = await requireUser();
-  if (!session.membership) redirect("/admin");
+  if (!session.membership) {
+    // Sem vínculo ativo: administrador da plataforma vai para o admin; qualquer
+    // outro usuário volta ao login. Redirecionar para /admin aqui criava um
+    // loop (/painel → /admin → /painel) para quem não é administrador global.
+    redirect(session.user.isPlatformAdmin ? "/admin" : "/login?erro=sem-vinculo");
+  }
   return session as AuthSession & { membership: SessionMembership };
 }
 
@@ -101,7 +108,7 @@ export async function requirePlatformAdmin(): Promise<AuthSession> {
 export async function requireActiveSubscription(): Promise<AuthSession & { membership: SessionMembership; subscription: Subscription }> {
   const session = await requireMembership();
   const sub = session.subscription;
-  if (!sub || sub.status !== "ATIVA" || !sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() <= Date.now()) {
+  if (!PREVIEW_ACCESS_OVERRIDE && (!sub || sub.status !== "ATIVA" || !hasActiveAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS))) {
     redirect("/assinatura");
   }
   return session as AuthSession & { membership: SessionMembership; subscription: Subscription };
@@ -109,9 +116,15 @@ export async function requireActiveSubscription(): Promise<AuthSession & { membe
 
 export async function getClientIp(): Promise<string> {
   const h = await headers();
-  const forwarded = h.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]!.trim().slice(0, 100);
-  return h.get("x-real-ip")?.slice(0, 100) || "local";
+  // Só confia nos cabeçalhos de proxy na Vercel (onde a infraestrutura os
+  // define) ou em instalação própria que declare um proxy confiável.
+  // Detalhes e regra de validação em @/lib/security/client-ip.
+  return resolveClientIp({
+    vercel: process.env.VERCEL === "1",
+    trustProxy: process.env.TRUST_PROXY === "1",
+    realIp: h.get("x-real-ip"),
+    forwardedFor: h.get("x-forwarded-for"),
+  });
 }
 
 export async function getUserAgent(): Promise<string> {

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
-import { Table, TBody, TD, TH, THead, TR, TableEmpty } from "@/components/ui/table";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatCurrency } from "@/lib/format";
 import { ServiceForm } from "./service-form";
 import { toggleServiceAction } from "../actions";
@@ -20,6 +20,7 @@ export default async function ServicesPage() {
   const services = await db.service.findMany({
     where: { companyId: session.membership.companyId },
     orderBy: [{ active: "desc" }, { name: "asc" }],
+    take: 500,
     include: { _count: { select: { appointments: true } } },
   });
 
@@ -35,14 +36,16 @@ export default async function ServicesPage() {
       />
 
       <div className="grid gap-4 [&>*]:min-w-0 lg:grid-cols-[1fr_1.3fr]">
-        <Card>
-          <CardHeader>
-            <CardTitle>Novo serviço</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <ServiceForm />
-          </CardBody>
-        </Card>
+        {manager ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Novo serviço</CardTitle>
+            </CardHeader>
+            <CardBody>
+              <ServiceForm />
+            </CardBody>
+          </Card>
+        ) : null}
 
         <Card>
           <CardHeader>

@@ -2,7 +2,7 @@
 
 SaaS de gestão para pequenos negócios: agenda com controle de faltas, orçamentos, clientes com retorno, estoque com alerta, ordens de serviço, relatórios, lembretes, notificações e um assistente de IA que lê os dados reais da empresa.
 
-Plano único **ManageOne Completo — R$ 79,90/mês**, com pagamento por **Pix manual**: a assinatura só é ativada depois que o administrador da plataforma confirma o recebimento. Não existe cobrança automática, simulação de pagamento ou aprovação instantânea.
+Plano único **ManageOne Completo — R$ 49,90/mês**, com pagamento por **Pix ou cartão de crédito recorrente pelo Mercado Pago**. Cada empresa recebe uma cobrança própria, o webhook assinado confirma o pagamento e a assinatura é ativada automaticamente. A integração fica desligada por padrão até as flags `MERCADOPAGO_*_ENABLED` serem ligadas; enquanto estiverem desligadas, a tela informa indisponibilidade e nenhuma cobrança é criada — não existe cobrança nem confirmação manual de pagamentos. Não existe simulação de pagamento nem aprovação pelo navegador.
 
 ---
 
@@ -13,10 +13,10 @@ Plano único **ManageOne Completo — R$ 79,90/mês**, com pagamento por **Pix m
 | Aplicação | Next.js 15 (App Router) + React 19 + TypeScript |
 | Estilo | Tailwind CSS 4 + Lucide |
 | Validação | Zod |
-| Banco | PostgreSQL 16 + Prisma ORM |
+| Banco | PostgreSQL (16 local via `embedded-postgres`; 18 no Neon) + Prisma ORM |
 | Autenticação | Sessões opacas próprias (cookie httpOnly + hash SHA-256 no banco), scrypt para senhas |
 | Testes | Vitest |
-| E-mail | Nodemailer (SMTP opcional) |
+| E-mail | Nodemailer (SMTP) + caixa Gmail central via OAuth (administração da plataforma) |
 | IA | Endpoint compatível com OpenAI Chat Completions, chave somente no servidor |
 
 Sem Supabase, Firebase ou qualquer banco no navegador. Toda autorização é feita no servidor.
@@ -90,7 +90,7 @@ Os dados ficam em `%LOCALAPPDATA%\Gestao360\pg` quando o caminho do projeto cont
 ```
 prisma/            schema, migrações e seed do Prisma
 scripts/           PostgreSQL local, criação de admin e dados de demonstração
-public/            imagens e o QR Code Pix original (public/pix)
+public/            imagens e assets estáticos
 src/app/
   (marketing)/     site público: home, preços, FAQ
   (auth)/          login, cadastro, recuperação e redefinição de senha
@@ -120,36 +120,42 @@ Todas estão documentadas em `.env.example`. Resumo:
 | --- | --- | --- |
 | `DATABASE_URL` | Conexão PostgreSQL | Sim |
 | `APP_URL` | URL pública (links de e-mail e metadados) | Sim em produção |
-| `SMTP_*` | Envio de e-mail de recuperação de senha | Não |
+| `SMTP_*` | Envio de e-mail de recuperação de senha (fallback) | Não |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REDIRECT_URI`, `GMAIL_TOKEN_ENCRYPTION_KEY` | Caixa Gmail central da plataforma (OAuth: leitura da caixa e envio do link de redefinição) | Não |
+| `TRUST_PROXY` | `1` somente atrás de proxy reverso confiável fora da Vercel | Não |
+| `MERCADOPAGO_*`, `CRON_SECRET`, `SUBSCRIPTION_GRACE_DAYS` | Cobrança automática (Pix/cartão), webhook e conciliação — ver [docs/PAGAMENTOS.md](docs/PAGAMENTOS.md) | Não |
+| `PREVIEW_DATABASE_ISOLATED` | `true` no escopo Preview da Vercel (fail-closed) — ver [docs/PREVIEW.md](docs/PREVIEW.md) | Não |
 | `DEV_SHOW_RESET_LINK` | Mostra o link de redefinição na tela em dev | Não |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | Assistente de IA | Não |
-| `SUPPORT_EMAIL`, `SUPPORT_WHATSAPP` | Canais exibidos no suporte | Recomendadas |
+| `SUPPORT_EMAIL`, `SUPPORT_WHATSAPP` | Canais exibidos no suporte e aviso de novo chamado | Recomendadas |
 | `LEGAL_*` | Dados da empresa nas páginas legais | Sim antes de publicar |
 | `ADMIN_*` | Usadas apenas por `npm run admin:create` | Não |
 
-Sem SMTP em produção, a recuperação de senha informa que o envio não está habilitado — não há simulação. Sem chave de IA, a página `/ia` exibe **“IA não ativada”** e o restante do produto continua funcionando.
+Sem SMTP **e sem caixa Gmail conectada**, a recuperação de senha informa que o envio não está habilitado — não há simulação. A caixa Gmail central é conectada por um administrador da plataforma em `/admin/email` (OAuth com `state` + PKCE; token cifrado com AES-256-GCM usando o e-mail da caixa como AAD) e tem prioridade sobre o SMTP no envio do link de redefinição. Sem chave de IA, a página `/ia` exibe **“IA não ativada”** e o restante do produto continua funcionando.
 
 ---
 
 ## Segurança e multiempresa
 
 - Senhas com scrypt (`N=32768`), salt por usuário e comparação em tempo constante.
-- Sessão opaca de 30 dias; o banco guarda apenas o hash do token. Logout, troca de senha e desativação de membro encerram sessões.
-- Rate limit por IP e por conta em login e recuperação de senha, com registro de auditoria.
-- Toda consulta e mutação filtra por `companyId` da sessão — IDs enviados pelo navegador nunca definem a empresa.
+- Sessão opaca de 30 dias; o banco guarda apenas o hash do token. Logout, troca de senha e desativação de membro encerram sessões. No reset de senha, o consumo do link, a troca da senha, a revogação das sessões e o registro de auditoria acontecem na mesma transação.
+- Rate limit por IP e por conta em login e recuperação de senha, com registro de auditoria. O IP só vem de `x-real-ip`/`x-forwarded-for` na Vercel ou com `TRUST_PROXY=1` (proxy reverso confiável à frente); fora disso, cai em um bucket compartilhado `local`.
+- Toda consulta e mutação filtra por `companyId` da sessão — IDs enviados pelo navegador nunca definem a empresa. Escritas usam `updateMany({ where: { id, companyId } })` ou condição equivalente.
 - Perfis: `PROPRIETARIO` (completo), `ADMINISTRADOR` (operação e gestão de funcionários) e `FUNCIONARIO` (apenas módulos liberados individualmente). Só o proprietário cria ou altera administradores; ninguém altera o próprio acesso pela tela de equipe.
 - Módulos desligados pela empresa bloqueiam o acesso inclusive do proprietário.
 - A assinatura é checada no servidor antes de cada módulo; suspensão e vencimento redirecionam para `/assinatura`.
+- O `/api/health` é público e devolve apenas `{"status":"ok"}` ou `{"status":"degraded"}` (503), sem expor variáveis, ambiente ou versão.
+- **Limite conhecido (decisão de produto):** o cadastro responde “Este e-mail já possui uma conta” quando o endereço está em uso. Isso permite descobrir se um e-mail está cadastrado; o risco é mitigado pelo rate limit e pela ausência de outros dados. Recuperação de senha e redefinição usam resposta genérica.
 
 ---
 
-## Pix
+## Pagamentos
 
-O código Pix do plano está em `src/lib/config.ts` (`PIX_CODE`) e é copiado exatamente como recebido. A imagem do QR Code deve ser o **arquivo original** do recebedor em `public/pix/pix-manageone.png`.
+O plano único custa **R$ 49,90/mês**. A cobrança é feita exclusivamente pelo **Mercado Pago**:
 
-Enquanto a imagem não for adicionada, a página de assinatura mostra apenas o código copia-e-cola e um aviso de que a imagem oficial não foi configurada — nenhum QR alternativo é gerado. Leia `public/pix/LEIA-ME.txt`.
-
-A confirmação do pagamento é manual, feita em `/admin/empresas/[id]` pelo administrador global, e fica registrada na auditoria.
+- **Pix pela Orders API** e **cartão de crédito recorrente pela API de Assinaturas**, com webhook assinado (`x-signature`), consulta autenticada ao provedor e conciliação agendada (cron diário no `vercel.json`; agendador externo horário é opcional).
+- Fica **desligada por padrão** — as flags `MERCADOPAGO_*_ENABLED` ausentes valem `false` e, sem `MERCADOPAGO_ENV` válido, nenhuma cobrança acontece. Enquanto estiver desligada, a tela de assinatura informa que o pagamento está indisponível; não há QR estático nem confirmação manual no admin.
+- Guia operacional completo, incluindo ordem segura de ativação e sandbox, em [docs/PAGAMENTOS.md](docs/PAGAMENTOS.md).
 
 ---
 
@@ -161,7 +167,7 @@ npm run typecheck
 npm run build
 ```
 
-Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de perfil e módulos, proteção contra redirecionamento aberto, escape de CSV, intervalos de relatório, schemas de validação e limite mensal da IA. Detalhes em [docs/TESTES.md](docs/TESTES.md).
+A suíte tem 37 arquivos: 452 testes na `sandbox/mercadopago` (`f91a9cf`) e 457 no branch da PR #24 (correção da regra de acesso no login, validada em Preview isolada). Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de perfil e módulos, proteção contra redirecionamento aberto, IP confiável, escape de CSV, intervalos de relatório, schemas de validação, limite mensal da IA, regras de transição de agendamento, paginação e valores monetários, regras puras de pagamento (status, ambiente, webhook, recorrência, conciliação), criptografia do token Gmail e regras de verificação LGPD. Detalhes em [docs/TESTES.md](docs/TESTES.md).
 
 ---
 
@@ -170,12 +176,21 @@ Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de
 - [Arquitetura e modelo de dados](docs/ARQUITETURA.md)
 - [Implantação em produção](docs/IMPLANTACAO.md)
 - [Testes](docs/TESTES.md)
+- [Pagamentos — Mercado Pago](docs/PAGAMENTOS.md)
+- [Preview isolada (sandbox)](docs/PREVIEW.md)
+- [Validação funcional da Preview (15/12/2026)](docs/VALIDACAO-FUNCIONAL-PREVIEW.md)
+- [Pendências operacionais e decisões humanas (OP-01…OP-18)](docs/PENDENCIAS-OPERACIONAIS.md)
+- [Checklist de lançamento](docs/LANCAMENTO.md)
+- [Caixa Gmail central — procedimento operacional](docs/GMAIL.md)
+- [Backup e recuperação](docs/BACKUP-RECUPERACAO.md)
 
 ## Antes de publicar
 
+Checklist detalhado de pendências humanas: [docs/PENDENCIAS-OPERACIONAIS.md](docs/PENDENCIAS-OPERACIONAIS.md).
+
 1. Preencher `LEGAL_*` com os dados reais da empresa (as páginas legais exibem avisos enquanto estiverem vazios).
-2. Configurar `SMTP_*` e `SUPPORT_EMAIL`.
-3. Adicionar a imagem original do QR Code Pix.
+2. Configurar `SMTP_*` e/ou conectar a caixa Gmail central em `/admin/email` (procedimento em [docs/GMAIL.md](docs/GMAIL.md)); configurar `SUPPORT_EMAIL`.
+3. Confirmar no painel do Mercado Pago as credenciais/webhook/flags `MERCADOPAGO_*_ENABLED` e validar a cobrança em sandbox antes de depender de produção.
 4. Configurar a IA (opcional) e revisar o limite mensal por empresa.
-5. Usar um PostgreSQL gerenciado, rodar `prisma migrate deploy` e criar o administrador global.
+5. Usar um PostgreSQL gerenciado, conferir `npx prisma migrate status` (sem migrações pendentes antes do deploy que usa os campos novos), rodar `npx prisma migrate deploy`, definir a rotina de backup/restauração de [docs/BACKUP-RECUPERACAO.md](docs/BACKUP-RECUPERACAO.md) e criar o administrador global.
 6. Revisar os textos legais com apoio jurídico — o conteúdo atual é um modelo, não uma consultoria.
