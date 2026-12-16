@@ -33,13 +33,11 @@ Regras aplicadas em `src/lib/payments/billing-rules.ts`:
 - `hasActiveAccess`: bloqueia `CANCELADA`/`SUSPENSA` e exige período não
   vencido, com tolerância opcional de `SUBSCRIPTION_GRACE_DAYS` (0–30). `0`
   mantém o comportamento histórico: bloqueia exatamente no vencimento.
-- `hasModuleAccess` (introduzida na PR #24, aberta): regra única usada pelo
-  login, por `requireActiveSubscription`, pelo shell, pela tela `/assinatura` e
-  pela tela admin da empresa — exige `status === "ATIVA"` **e**
-  `hasActiveAccess(subscription, now, graceDays)`. Evita que o login mande o
-  cliente para `/assinatura` durante a carência enquanto os módulos já estão
-  liberados, e que a tela `/assinatura` mostre acesso ativo para assinatura
-  `VENCIDA` ainda dentro da tolerância.
+- `requireActiveSubscription` (`src/lib/auth/session.ts`) exige
+  `status === "ATIVA"` **e** `hasActiveAccess(subscription, now, graceDays)`.
+  O shell, a tela `/assinatura` e a tela admin da empresa usam
+  `hasActiveAccess` diretamente. A regra unificada `hasModuleAccess` continua
+  proposta na PR #24 (aberta, ainda não presente na `main`).
 - `isRecurringActive`: exige `billingMode = CARD_RECURRING`,
   `providerPreapprovalId` e `providerStatus = authorized`.
 
@@ -362,13 +360,18 @@ rode o agendador a cada hora e evite disparar manualmente em paralelo.
 - **Sem lock global:** duas execuções simultâneas (ex.: cron + disparo manual)
   podem consultar o provedor em paralelo; a ativação idempotente impede
   extensão dupla de período, mas não impede leituras duplicadas.
-- **Expiração de Pix:** orders `PENDENTE` só são marcadas `RECUSADO` quando
-  `processWebhook` retorna `pedido_pendente` e `pixExpiresAt + 2 h < now`.
-- **Cobertura:** a rota está coberta por 19 testes com mocks em
-  `tests/cron-payments-route.test.ts` (PR #27, `711672f` — auth por
-  `CRON_SECRET`/`x-cron-secret`, `503`/`401`, lote/cursor, compare-and-set,
-  concorrência, falhas do provedor, expiração e auditoria); branch com
-  **471 testes**. Nenhum teste chama o Mercado Pago real.
+- **Expiração de Pix:** orders `PENDENTE` vencidas (`pixExpiresAt + 2 h < now`)
+  são marcadas `RECUSADO` quando `processWebhook` retorna `pedido_pending` ou
+  `pedido_unknown`. Resultados como `pedido_review` ou `ignorado_*` não expiram
+  automaticamente (exigem conferência).
+- **Data de pagamento em Orders:** a Orders API não expõe data de aprovação;
+  `processOrder` grava `paidAt` com o instante do processamento. O vencimento é
+  calculado por `now` na ativação, e a recorrência usa `date_approved` de
+  `/v1/payments/{id}`.
+- **Cobertura:** a rota está coberta com mocks em
+  `tests/payments-cron-route.test.ts` (auth por `CRON_SECRET`/`x-cron-secret`,
+  gate R5, lote/cursor, falhas do provedor, expiração e auditoria). Nenhum
+  teste chama o Mercado Pago real.
 
 ### Agendador
 
@@ -542,13 +545,14 @@ npm run build
 ```
 
 - `tests/payments-billing.test.ts`: renovação mensal (fim de mês, bissexto),
-  tolerância, exclusividade de modo, próxima cobrança e `hasModuleAccess`
-  (regressão da carência no login/sessão/shell e na tela `/assinatura`,
-  inclusive `VENCIDA` dentro da tolerância; PR #24 — 457 testes no branch).
+  tolerância, exclusividade de modo, próxima cobrança e `hasActiveAccess`
+  (carência por `SUBSCRIPTION_GRACE_DAYS`).
 - `tests/payments-subscriptions.test.ts`: criar/cancelar/aplicar/reconciliar com
   banco e provedor simulados — inclusive recusa de `processed` sem pagamento
-  aprovado, proteção contra cobrança dupla, **gate R5** (`billingReady=false` não
-  toca no provedor) e **simulação R7** (`preview_sim_*` local).
+  aprovado, proteção contra cobrança dupla, escrita condicionada (cancelamento
+  não sobrescreve período renovado concorrentemente), **gate R5**
+  (`billingReady=false` não toca no provedor) e **simulação R7**
+  (`preview_sim_*` local).
 - `tests/payments-environment.test.ts` e
   `tests/payments-environment-matrix.test.ts`: separação
   **Production × Preview × Sandbox** (`MERCADOPAGO_ENV` declarado, fail-closed,
@@ -559,24 +563,23 @@ npm run build
   `integracao_desativada` sem `WebhookEvent`, dedupe, falhas 404/502/500) e
   processamento autenticado dos tópicos Order/Pagamentos/Planos e assinaturas
   (incluindo `preview_sim_*` ignorado).
-- `tests/payments-cron-route.test.ts`: auth do cron e gate de Preview/ambiente/
-  flags, exclusão de `preview_sim_*` e auditoria do resumo.
+- `tests/payments-cron-route.test.ts`: auth do cron, gate de Preview/ambiente/
+  flags, exclusão de `preview_sim_*`, cursor Pix, expiração, falhas e auditoria
+  do resumo.
 - `tests/billing-actions-checkout.test.ts` e
   `tests/tenant-financial-isolation.test.ts`: R5/R7 nas Server Actions do cliente
   e do suporte (bloqueio sem `billingReady`, simulação local sem provedor).
 - `tests/payments-api.test.ts`, `tests/payments-status.test.ts`,
   `tests/payments-client-unconfigured.test.ts`: corpo da Orders API, mapeamento e
   cliente sem credencial.
-- `tests/cron-payments-route.test.ts` (PR #27, 19 testes): autenticação da
-  rota do cron, recorrência, cursor Pix, expiração, concorrência, falhas e
-  auditoria `payments.reconciliation_run` — com o provedor e o banco simulados.
-- `tests/ai-service.test.ts` (PR #28, 32 testes): não é de pagamento, mas cobre
-  a guarda de saída que impede a IA de confirmar ações financeiras.
+- `tests/ai-*.test.ts`: não é de pagamento, mas cobre a guarda de saída que
+  impede a IA de confirmar ações financeiras.
 - Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais.
   Todos os valores usados nos testes são fictícios.
 
-Estado em 16/12/2026: **537 testes em 41 arquivos** aprovados (`vitest run`),
-`tsc --noEmit` e `eslint` sem erros.
+Estado em 16/12/2026 (branch `fix/mp-full-audit-20261216`): **543 testes em
+41 arquivos** aprovados (`vitest run`), `tsc --noEmit`, `eslint`, `prisma
+validate` e build de produção sem erros.
 
 ## 9. Rollback
 
