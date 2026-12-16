@@ -20,7 +20,7 @@ credenciais foi feita nesta etapa.
 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | Ausentes em Production; páginas legais exibem marcadores e aviso de rascunho | Responsável + revisão jurídica |
 | Cobrança Mercado Pago validada em sandbox/real | Código e testes com mocks aprovados; variáveis `MERCADOPAGO_*` existem em Production por nome (valores não lidos; flags não validadas nesta missão); falta validação ponta a ponta com credenciais de teste e decisão humana (OP-06/OP-17) | Responsável |
 | Plano da Vercel | Hobby é para uso não comercial; produto pago exige plano compatível | Responsável |
-| Backup/monitoramento do Neon e alertas de erro | Retenção nativa do Neon = 6h; existem branches pontuais `backup-prod-20261215`/`backup-sandbox-20261215`, mas não há dump automático fora do Neon — ver [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) | Responsável |
+| Backup/monitoramento do Neon e alertas de erro | Retenção nativa do Neon = 6h; existem branches pontuais `backup-prod-20261215`/`backup-sandbox-20261215`; a rotina de restauração foi validada tecnicamente em branch descartável em 16/12/2026 (sem Production) e os scripts da VPS foram corrigidos (PR #26), mas **não há dump automático de Production para fora do Neon** — ver [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) | Responsável |
 | `SUPPORT_EMAIL` / `SUPPORT_WHATSAPP` reais | `SUPPORT_EMAIL` ausente em Production; `SUPPORT_WHATSAPP` ausente | Responsável |
 | Revisão jurídica dos textos e da política de privacidade/cancelamento | Textos refletem o produto atual; revisão humana pendente | Responsável / jurídico |
 
@@ -196,6 +196,13 @@ de cobrar de verdade:
   `pv20261215.*` preservados e bypass temporário revogado (0 bypasses, SSO
   ativo). Registro completo no `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` do branch
   da PR #24.
+- Backup/restauração (16/12/2026): teste técnico com o Neon sandbox e branch
+  descartável — 31 tabelas, 336 linhas, 67 FKs, 114 índices, 0 linhas órfãs,
+  hashes idênticos, criptografia AES-256-GCM rejeitando adulteração/senha
+  errada, restauração total em ~2,5 s; branch descartável e dump temporário
+  removidos; Production não envolvida. Scripts da VPS corrigidos na PR #26
+  (log sem credencial, `read_env`/`prune` com `pipefail`, limpeza do banco de
+  teste). Detalhes em [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) §7.
 - Vercel Production: deployment `dpl_4bCeYsaRAUNjBmzQvbuTw9MkhmRd`
   (`https://manageone-six.vercel.app`) permanece Ready; variáveis do escopo
   Production apenas conferidas por nome/escopo (valores não lidos) e não
@@ -218,7 +225,9 @@ de cobrar de verdade:
   responsável e, no caso de cobrança, são proibidos nesta missão (OP-16/OP-17).
 - Validação real do cron e da IA em Production (variáveis existem por nome):
   conferir logs do cron e testar IA com conta de teste (OP-03/OP-05).
-- Backup de longo prazo e teste de restauração: plano em
-  [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md); executar o primeiro
-  dump e o teste trimestral depende da responsável (OP-13).
+- Backup de longo prazo: o teste técnico de restauração foi executado em
+  16/12/2026 (branch descartável, dados fictícios; ver
+  [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) §7), mas o dump
+  periódico de Production para guarda externa e o teste trimestral continuam
+  dependendo da responsável (OP-13).
 - Revisão jurídica e preenchimento de dados empresariais/fiscais (OP-07/OP-08).

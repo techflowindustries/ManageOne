@@ -2,7 +2,8 @@
 
 Plano gratuito de backup lógico e restauração para o banco PostgreSQL do
 ManageOne no Neon, sem contratar nenhum serviço pago. Estado de referência:
-**15/12/2026**.
+**16/12/2026** (teste técnico de restauração em branch descartável registrado
+na §7).
 
 > **Regra de segurança:** nunca colar connection string, senha ou chave de
 > criptografia em arquivos do repositório, issues, prints ou chat. Os comandos
@@ -140,7 +141,52 @@ diário privado (não no Git).
 Realizar o teste **a cada 3 meses** ou após mudança de versão do PostgreSQL /
 do schema. O teste de restauração é o que comprova que o backup funciona.
 
-## 7. Recuperação real (incidente)
+## 7. Teste técnico executado em 16/12/2026 (branch descartável, dados fictícios)
+
+A rotina foi comprovada ponta a ponta **sem tocar em Production** e sem
+`pg_dump` (ausente na máquina usada): exportação lógica em JSON das tabelas
+públicas do Neon sandbox (`green-cloud-51888815`, branch `production` — apenas
+dados de teste/fixtures), cifragem, restauração em uma **branch descartável**
+(`restore-test-20261216`) do mesmo projeto, criada a partir do sandbox,
+zerada (`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`) e migrada com
+`prisma migrate deploy`, e validação de integridade. A branch descartável e o
+dump temporário foram removidos ao final.
+
+| Etapa | Resultado |
+| --- | --- |
+| Exportação lógica (somente leitura) | 31 tabelas da aplicação, 336 linhas, 67 FKs, 114 índices, 0 constraints não validadas |
+| Dump | JSON 128.437 B → gzip 29.329 B → arquivo cifrado 29.378 B |
+| Criptografia | AES-256-GCM com chave derivada por scrypt (senha aleatória só em memória, nunca gravada/imprimida) + SHA-256 do arquivo (`46c86fa8…09924`); adulteração de 1 byte rejeitada e senha errada rejeitada |
+| Destino descartável | 16 migrações aplicadas (`_prisma_migrations = 16`), 32 tabelas públicas (31 da aplicação + `_prisma_migrations`) |
+| Restauração | 336 linhas inseridas em ordem topológica de FKs, em transação; contagem e hash canônico (`row_to_json` ordenado) idênticos aos da origem nas 31 tabelas |
+| Integridade referencial | 67 FKs verificadas: **0 linhas órfãs**; 0 constraints não validadas; 114 índices |
+| Tempos medidos (ambiente de teste) | branch 2,0 s; exportação 1,0 s; cifragem 0,1 s; migrações 4,2 s; decifragem 0,1 s; restauração 0,8 s; validação 1,7 s; **restauração total (decifrar → validar) 2,5 s**; ciclo completo 16,2 s |
+| Limpeza | branch descartável removida; branches do sandbox restauradas ao estado anterior (`production` e `backup-sandbox-20261215`); arquivos temporários apagados |
+
+Observações:
+
+- O tempo acima é o **RTO técnico medido para o volume atual** (~tenants de
+  teste); o RTO real inclui decisão humana, criação de destino, apontar
+  `DATABASE_URL` e validar a aplicação (meta de 1–2 h continua adequada).
+- O **RPO** segue dependente da frequência do dump guardado fora do Neon: o
+  PITR nativo cobre só 6 horas.
+- `pg_dump`/`pg_restore` da versão 18 continuam sendo o caminho recomendado
+  quando disponíveis (seções 4–6). A exportação lógica via Node/`pg` foi usada
+  como alternativa para este teste; ela não substitui o dump binário para
+  operação diária sem um script próprio versionado.
+- Os scripts da VPS (`deploy/backup-manageone.sh` e `deploy/restore-test.sh`)
+  foram revisados e corrigidos em separado (PR #26): log sem credencial,
+  `read_env` tolerante a chave opcional ausente, retenção funcionando com
+  arquivos `.dump.enc` e limpeza do banco de teste em caso de falha.
+- O `openssl enc -aes-256-cbc` dos scripts da VPS não é AEAD (sem tag de
+  autenticação); recomenda-se migrar para `age`/`gpg` ou conferir o SHA-256
+  após decifrar. O teste acima usou AES-256-GCM (autenticado).
+- **O que ainda depende de armazenamento externo/decisão humana:** executar o
+  dump periódico de Production, cifrá-lo e guardá-lo em dois locais privados
+  fora do Neon/repositório, manter a senha em cofre separado e repetir o teste
+  de restauração trimestralmente (OP-13).
+
+## 8. Recuperação real (incidente)
 
 1. **Falha recente (até 6 horas):** usar o PITR/branch do Neon a partir do
    painel, criando uma branch no ponto anterior ao incidente; nunca apagar a
@@ -156,7 +202,7 @@ do schema. O teste de restauração é o que comprova que o backup funciona.
    --force-reset`, `DROP DATABASE`, exclusão de branches de backup sem cópia
    verificada e exclusão de dados de clientes.
 
-## 8. Checklist rápida
+## 9. Checklist rápida
 
 - [ ] Fazer dump diário de Production (e do sandbox quando houver mudança relevante).
 - [ ] Cifrar e apagar o arquivo em texto claro.
@@ -166,7 +212,7 @@ do schema. O teste de restauração é o que comprova que o backup funciona.
 - [ ] Manter as branches `backup-prod-20261215` e `backup-sandbox-20261215` até existir dump verificado.
 - [ ] Revisar se o PITR de 6h do Neon é suficiente; ampliar retenção é decisão humana (pode ter custo).
 
-## 9. Relacionados
+## 10. Relacionados
 
 - [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md) — OP-13 (backup), OP-14 (rede) e OP-15 (fixtures preservadas)
 - [`docs/IMPLANTACAO.md`](IMPLANTACAO.md) §7 — backup e operação em instalação própria

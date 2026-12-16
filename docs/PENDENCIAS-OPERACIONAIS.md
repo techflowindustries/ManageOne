@@ -280,6 +280,14 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   unidade externa), com teste de restauração trimestral. Procedimento
   completo, RPO/RTO e comandos em
   [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md).
+- **Teste técnico executado em 16/12/2026 (sem tocar Production):** exportação
+  lógica do Neon sandbox (31 tabelas, 336 linhas, 67 FKs, 114 índices) cifrada
+  com AES-256-GCM + SHA-256, restaurada em branch descartável migrada
+  (16 migrações) com 0 linhas órfãs, contagens e hashes idênticos, rejeição de
+  adulteração/senha errada e restauração total em ~2,5 s; branch e dump
+  temporários removidos. Detalhes em
+  [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) §7. Os scripts da VPS
+  também foram corrigidos (PR #26).
 - **Decisão humana:** frequência do dump, local de guarda e se vale contratar
   retenção maior no Neon no futuro.
 
@@ -364,6 +372,12 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   aplicadas; índices de `Payment` (8), `Subscription` (6), `WebhookEvent` (5),
   `PaymentReconciliationCursor` (1) e `Session` (4) presentes; 0 constraints
   não validadas. Nenhuma migration, escrita ou exclusão foi executada.
+- **Backup/restauração (16/12/2026):** rotina técnica validada com dados
+  fictícios/sandbox e branch descartável (ver
+  [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) §7): 31 tabelas,
+  336 linhas, 67 FKs, 0 órfãos, hashes idênticos, criptografia autenticada
+  rejeitando adulteração/senha errada, restauração total em ~2,5 s; sem
+  envolver Production. Correções nos scripts da VPS na PR #26.
 - **Produção intocada:** o deployment de Production permanece
   `dpl_4bCeYsaRAUNjBmzQvbuTw9MkhmRd` (`https://manageone-six.vercel.app`,
   Ready). Nenhum deploy em Production, nenhuma alteração de env de Production
