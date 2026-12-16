@@ -13,6 +13,10 @@ import {
   type BillingState,
 } from "@/app/(app)/assinatura/billing-actions";
 import { formatCurrency } from "@/lib/format";
+import {
+  readDeviceIdentifiers,
+  waitForDeviceIdentifiers,
+} from "@/lib/payments/device-id";
 
 /**
  * Assinatura recorrente no cartão.
@@ -101,6 +105,11 @@ export function CardSubscriptionForm({
     if (!enabled || !publicKey) return;
     let cancelled = false;
 
+    // Coleta os identificadores de dispositivo do Mercado Pago em paralelo ao
+    // SDK. São lidos no envio e repassados ao servidor nos headers da criação
+    // da assinatura (recomendação oficial para aprovação/antifraude).
+    void waitForDeviceIdentifiers(5000);
+
     loadSdk()
       .then(() => {
         if (cancelled || !window.MercadoPago) return;
@@ -175,6 +184,10 @@ export function CardSubscriptionForm({
               formData.set("paymentMethodId", data.paymentMethodId ?? "");
               formData.set("cardBrand", data.paymentMethodId ?? "");
               formData.set("cardLast4", data.lastFourDigits ?? "");
+              // Identificadores de sessão do dispositivo (nunca dados do cartão).
+              const device = readDeviceIdentifiers();
+              if (device.deviceId) formData.set("deviceId", device.deviceId);
+              if (device.deviceSessionId) formData.set("deviceSessionId", device.deviceSessionId);
               action(formData);
             },
             onError: () => {

@@ -118,8 +118,9 @@ describe("createPixOrder", () => {
     expect(body.total_amount).toBe("49.90");
     expect(body.payer.email).toBe("cliente@exemplo.com");
     expect(body.transactions.payments[0].amount).toBe("49.90");
-    // A validade real é pedida ao provedor (30 min); o banco não inventa 24h.
-    expect(body.transactions.payments[0].expiration_time).toBe("PT30M");
+    // A validade real é pedida ao provedor (60 min, acima do mínimo de 30 min);
+    // o banco não inventa 24h.
+    expect(body.transactions.payments[0].expiration_time).toBe("PT60M");
     expect(body.transactions.payments[0].payment_method).toEqual({
       id: "pix",
       type: "bank_transfer",
@@ -148,6 +149,28 @@ describe("createPixOrder", () => {
         },
       ],
     });
+  });
+
+  it("envia o Device ID em X-Meli-Session-Id quando informado e descarta valor inválido", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(ordemPix, 201));
+    await createPixOrder({
+      paymentId: "pay_1",
+      amountCents: 4990,
+      payerEmail: "cliente@exemplo.com",
+      deviceId: "device_abc123456789",
+    });
+    expect(captured(0).init.headers?.["X-Meli-Session-Id"]).toBe("device_abc123456789");
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(ordemPix, 201));
+    await createPixOrder({
+      paymentId: "pay_2",
+      amountCents: 4990,
+      payerEmail: "cliente@exemplo.com",
+      deviceId: "valor inválido\r\nX-Injected: 1",
+    });
+    const headers = captured(1).init.headers ?? {};
+    expect(headers["X-Meli-Session-Id"]).toBeUndefined();
+    expect(headers["X-Injected"]).toBeUndefined();
   });
 });
 
@@ -284,6 +307,62 @@ describe("createPreapproval", () => {
 
     const body = JSON.parse(captured().init.body ?? "{}");
     expect(body.notification_url).toBe("https://manageone.example/api/webhooks/mercadopago");
+  });
+
+  it("envia os identificadores de dispositivo nos headers recomendados pelo provedor", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ id: "pre_device", status: "authorized", external_reference: "company_1" }, 201),
+    );
+
+    await createPreapproval({
+      externalReference: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "card-token",
+      amountCents: 4990,
+      reason: "ManageOne mensal",
+      backUrl: "https://manageone.example/assinatura",
+      deviceId: "device_abc123456789",
+      deviceSessionId: "session_xyz987654321",
+    });
+
+    const headers = captured().init.headers ?? {};
+    expect(headers["X-Meli-Session-Id"]).toBe("device_abc123456789");
+    expect(headers["X-Device-Session-Id"]).toBe("session_xyz987654321");
+  });
+
+  it("omite e descarta identificadores de dispositivo ausentes ou inválidos", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ id: "pre_no_device", status: "authorized", external_reference: "company_1" }, 201),
+    );
+    await createPreapproval({
+      externalReference: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "card-token",
+      amountCents: 4990,
+      reason: "ManageOne mensal",
+      backUrl: "https://manageone.example/assinatura",
+    });
+    let headers = captured(0).init.headers ?? {};
+    expect(headers["X-Meli-Session-Id"]).toBeUndefined();
+    expect(headers["X-Device-Session-Id"]).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ id: "pre_bad_device", status: "authorized", external_reference: "company_1" }, 201),
+    );
+    await createPreapproval({
+      externalReference: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "card-token",
+      amountCents: 4990,
+      reason: "ManageOne mensal",
+      backUrl: "https://manageone.example/assinatura",
+      deviceId: "inválido com espaço",
+      deviceSessionId: "valor\r\nX-Injected: 1",
+    });
+    headers = captured(1).init.headers ?? {};
+    expect(headers["X-Meli-Session-Id"]).toBeUndefined();
+    expect(headers["X-Device-Session-Id"]).toBeUndefined();
+    expect(headers["X-Injected"]).toBeUndefined();
   });
 });
 

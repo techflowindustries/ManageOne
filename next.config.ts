@@ -10,6 +10,8 @@ import type { NextConfig } from "next";
  * - `https://*.mercadopago.com` em `script-src`: o MercadoPago.js v2 é servido
  *   por `sdk.mercadopago.com` e pode carregar complementos do domínio do país
  *   (`www.mercadopago.com.br`);
+ * - `https://www.mercadolibre.com` em `script-src`/`connect-src`: host oficial
+ *   do widget injetado pelo `security.js` (coleta do Device ID antifraude);
  * - `https://*.mercadopago.com` em `frame-src`: os campos PCI (número, validade
  *   e CVV) são iframes do provedor — sem isso o CardForm não monta;
  * - `https://*.mercadopago.com` em `connect-src`: tokenização, eventos e
@@ -30,11 +32,20 @@ function buildContentSecurityPolicy(): string {
     "form-action": ["'self'"],
     // Equivalente ao X-Frame-Options: DENY, mantido para navegadores modernos.
     "frame-ancestors": ["'none'"],
-    "script-src": ["'self'", "'unsafe-inline'", "https://*.mercadopago.com"],
+    "script-src": [
+      "'self'",
+      "'unsafe-inline'",
+      "https://*.mercadopago.com",
+      "https://www.mercadolibre.com",
+    ],
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "data:", "blob:", "https://*.mercadopago.com"],
     "font-src": ["'self'", "data:"],
-    "connect-src": ["'self'", "https://*.mercadopago.com"],
+    "connect-src": [
+      "'self'",
+      "https://*.mercadopago.com",
+      "https://www.mercadolibre.com",
+    ],
     "frame-src": ["'self'", "https://*.mercadopago.com"],
     "manifest-src": ["'self'"],
     "media-src": ["'self'"],

@@ -164,6 +164,9 @@ export async function startRecurringSubscription(input: {
   cardBrand?: string | null;
   cardLast4?: string | null;
   actorUserId: string;
+  /** Identificadores de dispositivo do navegador (opcionais; nunca logar). */
+  deviceId?: string | null;
+  deviceSessionId?: string | null;
 }): Promise<RecurringActionResult> {
   const subscription = await db.subscription.findUnique({ where: { companyId: input.companyId } });
   if (!subscription) return { ok: false, reason: "Assinatura não encontrada para esta empresa." };
@@ -258,6 +261,8 @@ export async function startRecurringSubscription(input: {
       ? { notificationUrl: MERCADOPAGO_WEBHOOK_URL }
       : {}),
     idempotencyKey: `preapproval-${input.companyId}-${tokenFingerprint(input.cardTokenId)}`,
+    ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+    ...(input.deviceSessionId ? { deviceSessionId: input.deviceSessionId } : {}),
   });
 
   if (!preapproval.id) {

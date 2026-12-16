@@ -33,8 +33,14 @@ export type OrderPaymentInfo = {
   expiresAt: string | null;
 };
 
-/** Validade da order Pix criada por esta integração (o provedor aceita ISO 8601). */
-export const PIX_ORDER_EXPIRY_MINUTES = 30;
+/**
+ * Validade da order Pix criada por esta integração (o provedor aceita ISO 8601).
+ *
+ * O Mercado Pago exige no mínimo 30 minutos a partir da criação. Usar 60 min
+ * evita que a order nasça no limite mínimo (uma pequena diferença de relógio
+ * ou latência a deixaria inválida no instante da criação).
+ */
+export const PIX_ORDER_EXPIRY_MINUTES = 60;
 /** Valor fixo exigido pelo cenário oficial de teste Pix da Orders API. */
 export const PIX_TEST_ORDER_AMOUNT_CENTS = 5000;
 
@@ -104,12 +110,17 @@ function normalizeOrder(raw: RawOrder): OrderSnapshot {
 }
 
 /** Chave de idempotência: o id do `Payment` local. Curta, única e sem PII. */
-function orderRequest(idempotencyKey: string, body: unknown): MercadoPagoRequest {
+function orderRequest(
+  idempotencyKey: string,
+  body: unknown,
+  deviceId?: string,
+): MercadoPagoRequest {
   return {
     method: "POST",
     path: "/v1/orders",
     body,
     idempotencyKey,
+    ...(deviceId ? { deviceId } : {}),
   };
 }
 
@@ -119,6 +130,8 @@ export type CreatePixOrderInput = {
   amountCents: number;
   payerEmail: string;
   description?: string;
+  /** Device ID do navegador (`X-Meli-Session-Id`), opcional. */
+  deviceId?: string;
 };
 
 /** Cria uma order Pix. O QR só aparece depois que o provedor responde. */
@@ -141,15 +154,16 @@ export async function createPixOrder(input: CreatePixOrderInput): Promise<OrderS
         payments: [
           {
             amount,
-            // A Orders API aceita `expiration_time` em ISO 8601 para Pix.
-            // Sem isso o provedor escolhe o prazo (cerca de 30 min) e o banco
-            // mostraria uma validade diferente da real.
+            // A Orders API aceita `expiration_time` em ISO 8601 no nível da
+            // transação Pix (mínimo 30 min, máximo 30 dias). Enviamos 60 min
+            // para não ficar no limite mínimo e mantemos a mesma validade que
+            // o banco mostra enquanto o provedor não devolve a data real.
             expiration_time: `PT${PIX_ORDER_EXPIRY_MINUTES}M`,
             payment_method: { id: "pix", type: "bank_transfer" },
           },
         ],
       },
-    }),
+    }, input.deviceId),
   );
   return normalizeOrder(raw);
 }
