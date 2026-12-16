@@ -26,6 +26,10 @@ export type MercadoPagoRequest = {
   /** Obrigatório na criação de order; reutilizar a mesma chave evita duplicidade. */
   idempotencyKey?: string;
   timeoutMs?: number;
+  /** Device ID do security.js (vai como `X-Meli-Session-Id`). Nunca logar. */
+  deviceId?: string;
+  /** Session ID do security.js (vai como `X-Device-Session-Id`). Nunca logar. */
+  deviceSessionId?: string;
 };
 
 export class MercadoPagoError extends Error {
@@ -54,6 +58,14 @@ function buildUrl(path: string, query?: MercadoPagoRequest["query"]): string {
     url.searchParams.set(key, String(value));
   }
   return url.toString();
+}
+
+/** Aceita apenas identificadores simples (letras, números, `.`, `_`, `:`, `-`). */
+function safeHeaderIdentifier(value: string | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!/^[A-Za-z0-9._:-]{1,200}$/.test(trimmed)) return null;
+  return trimmed;
 }
 
 /** Mensagem curta e sem credenciais, a partir do corpo de erro do provedor. */
@@ -88,6 +100,12 @@ export async function mercadopagoRequest<T = unknown>(request: MercadoPagoReques
   };
   if (request.body !== undefined) headers["Content-Type"] = "application/json";
   if (request.idempotencyKey) headers["X-Idempotency-Key"] = request.idempotencyKey.slice(0, 128);
+  // Identificadores de dispositivo (telemetria antifraude do provedor).
+  // Só entram valores em formato seguro, para nunca injetar cabeçalho.
+  const deviceId = safeHeaderIdentifier(request.deviceId);
+  const deviceSessionId = safeHeaderIdentifier(request.deviceSessionId);
+  if (deviceId) headers["X-Meli-Session-Id"] = deviceId;
+  if (deviceSessionId) headers["X-Device-Session-Id"] = deviceSessionId;
 
   let response: Response;
   try {

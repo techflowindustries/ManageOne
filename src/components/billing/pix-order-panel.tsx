@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { ExternalLink, QrCode, RefreshCw } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import {
   type BillingState,
 } from "@/app/(app)/assinatura/billing-actions";
 import { formatCurrency } from "@/lib/format";
+import { waitForDeviceIdentifiers } from "@/lib/payments/device-id";
 
 export type BillingPixCharge = {
   pixCode: string;
@@ -61,6 +62,20 @@ export function PixOrderPanel({
     refreshPixOrderAction,
     {} as BillingState,
   );
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+
+  // Device ID do Mercado Pago (security.js): enviado como X-Meli-Session-Id na
+  // criação da order Pix, conforme recomendação do provedor.
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void waitForDeviceIdentifiers(4000).then((identifiers) => {
+      if (!cancelled && identifiers.deviceId) setDeviceId(identifiers.deviceId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
 
   const expires = formatExpiry(charge?.expiresAt ?? null);
   const expired = charge?.expiresAt ? new Date(charge.expiresAt).getTime() <= Date.now() : false;
@@ -177,6 +192,7 @@ export function PixOrderPanel({
               </p>
             ) : null}
             <form action={createAction}>
+              {deviceId ? <input type="hidden" name="deviceId" value={deviceId} /> : null}
               <Button type="submit" size="md" disabled={creating} className="w-full sm:w-auto">
                 <QrCode size={15} aria-hidden />
                 {creating ? "Gerando teste..." : expired ? (testMode ? "Iniciar novo teste Pix" : "Gerar nova cobrança Pix") : (testMode ? "Iniciar teste Pix" : "Gerar cobrança Pix")}

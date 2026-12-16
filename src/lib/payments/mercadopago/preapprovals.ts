@@ -116,6 +116,14 @@ export type CreatePreapprovalInput = {
    * Padrão: `preapproval-<external_reference>`.
    */
   idempotencyKey?: string;
+  /**
+   * Identificadores de dispositivo coletados pelo security.js no navegador.
+   * O provedor recomenda enviá-los nos headers `X-Meli-Session-Id` e
+   * `X-Device-Session-Id` ao criar a assinatura. Opcionais: sem eles a chamada
+   * continua válida, apenas com menos sinais antifraude.
+   */
+  deviceId?: string | null;
+  deviceSessionId?: string | null;
 };
 
 export async function createPreapproval(
@@ -153,6 +161,8 @@ export async function createPreapproval(
     // Chave estável: repetir a chamada devolve a mesma assinatura em vez de
     // criar uma segunda cobrança recorrente para a empresa.
     idempotencyKey: input.idempotencyKey ?? `preapproval-${input.externalReference}`,
+    ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+    ...(input.deviceSessionId ? { deviceSessionId: input.deviceSessionId } : {}),
   };
 
   const raw = await mercadopagoRequest<RawPreapproval>(request);

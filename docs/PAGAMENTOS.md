@@ -71,6 +71,12 @@ Payment CONFIRMADO + Subscription ATIVA + notificação + auditoria
 - `providerOrderId` é **único** no banco; repetir a criação não duplica a order.
 - A Orders API **não aceita `notification_url` no corpo** — o webhook é
   configurado no painel da aplicação (tópico `order`/`orders`).
+- O Pix pede validade de **60 minutos** (`PT60M`) no nível da transação — o
+  provedor exige no mínimo 30 min; 60 min evita nascer no limite mínimo. A
+  validade real devolvida pelo provedor (`date_of_expiration`) prevalece.
+- O painel Pix carrega o `security.js` do Mercado Pago e envia o Device ID
+  (`window.MP_DEVICE_SESSION_ID`) como header `X-Meli-Session-Id` na criação
+  da order. Sem o script, a cobrança segue normalmente sem o header.
 - Status mapeados em `src/lib/payments/status.ts`:
 
 | Status do provedor | Estado interno |
@@ -113,6 +119,21 @@ Decisões que não podem ser afrouxadas:
   Divergência não ativa nada; o evento fica auditado.
 - **Nada de cartão no servidor**: não há coluna para PAN, CVV ou token. O token
   do CardForm é de uso único, vale 7 dias e não é persistido.
+- **Identificadores de dispositivo**: o formulário carrega
+  `https://www.mercadopago.com/v2/security.js` (atributo `view="checkout"`) e
+  envia `window.MP_DEVICE_SESSION_ID` e
+  `window.MELI_SESSION_ID.meli_session_id` como os headers `X-Meli-Session-Id`
+  e `X-Device-Session-Id` no `POST /preapproval` — recomendação oficial para
+  aprovação/antifraude de Assinaturas. São opcionais, validados por formato
+  (`[A-Za-z0-9._:-]{8,200}`) e nunca gravados em log. Se o script for bloqueado,
+  a assinatura é criada sem os headers.
+- **Recusa de validação do cartão (`CC_VAL_433`, HTTP 400)**: o provedor não
+  detalha o motivo (dado incorreto, recusa do emissor ou antifraude). A tela
+  orienta revisar os dados do cartão, tentar novamente (o CardForm gera novo
+  token a cada envio) e, se persistir, usar outro cartão ou falar com o suporte.
+  O log `[billing] falha ao criar assinatura` registra status, código, mensagem
+  do provedor, `x-request-id` e se os headers de dispositivo foram enviados
+  (nunca os valores nem o token).
 - **Sem parcelamento**: a cobrança recorrente é sempre à vista (fatura cheia).
 - **Débito não é oferecido** como recorrência: Assinaturas só opera crédito.
 
@@ -452,13 +473,14 @@ escopos de ambiente (`npx vercel env ls`).
 ## 6.1 Content Security Policy
 
 A CSP é gerada em `next.config.ts`, por ambiente, e enviada em **todas** as
-respostas. Libera apenas o escopo do provedor (`https://*.mercadopago.com`):
+respostas. Libera apenas o escopo do provedor (`https://*.mercadopago.com`) e o
+host exato do widget oficial do `security.js` (`https://www.mercadolibre.com`):
 
 | Diretiva | Origens | Por quê |
 | --- | --- | --- |
-| `script-src` | `'self'`, `'unsafe-inline'`, `https://*.mercadopago.com` | `sdk.mercadopago.com` (MercadoPago.js) e complementos do domínio do país |
+| `script-src` | `'self'`, `'unsafe-inline'`, `https://*.mercadopago.com`, `https://www.mercadolibre.com` | `sdk.mercadopago.com` (MercadoPago.js), complementos do domínio do país e widget do `security.js` (Device ID) |
 | `frame-src` | `'self'`, `https://*.mercadopago.com` | campos PCI (número, validade, CVV) são iframes do provedor |
-| `connect-src` | `'self'`, `https://*.mercadopago.com` | tokenização, eventos e consultas do SDK |
+| `connect-src` | `'self'`, `https://*.mercadopago.com`, `https://www.mercadolibre.com` | tokenização, eventos e consultas do SDK e do `security.js` |
 | `img-src` | `'self'`, `data:`, `blob:`, `https://*.mercadopago.com` | ícones/bandeiras e QR do provedor |
 
 Mantidas as defesas anteriores: `frame-ancestors 'none'`, `object-src 'none'`,
@@ -633,6 +655,8 @@ Estado em 16/12/2026: **537 testes em 41 arquivos** aprovados (`vitest run`),
 | Webhook retorna `preview_simulation_ignorada` | esperado para vínculo `preview_sim_*`; em `subscription_preapproval` não há consulta; em `subscription_authorized_payment`/`payment` pode ocorrer GET inicial do recurso notificado para identificar a assinatura, mas não há consulta da preapproval, busca de cobranças nem aplicação de pagamento após reconhecer a simulação |
 | Cartão não carrega | CSP, `MERCADOPAGO_PUBLIC_KEY`, bloqueador de script |
 | `POST /preapproval` recusado | conta sem aprovação de Assinaturas, token inválido/expirado, chave de teste em produção |
+| Tela do cartão diz “não aprovou a validação do cartão” | log `[billing] falha ao criar assinatura` com `providerMessage: CC_VAL_433...`; conferir `deviceIdSent`/`deviceSessionIdSent`, CSP do `security.js` e orientar o cliente a revisar os dados e tentar outro cartão (seção 3) |
+| Tela do Pix diz “não conseguiu processar a transação. Referência de suporte: …” | HTTP 402 do Mercado Pago com order criada e transação `processing_error`; o `Payment` fica `RECUSADO` com os IDs do provedor. Conferir a order no painel do MP com a referência (`x-request-id`) e acionar o suporte do provedor se persistir |
 | Pix bloqueado | recorrência autorizada — cancelar antes (`canStartPix`) |
 | Acesso caiu no vencimento | `SUBSCRIPTION_GRACE_DAYS = 0` ou pagamento não confirmado |
 

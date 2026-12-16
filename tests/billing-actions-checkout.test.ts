@@ -74,7 +74,7 @@ vi.mock("@/lib/payments/mercadopago/client", () => ({
 }));
 vi.mock("@/lib/payments/mercadopago/orders", () => ({
   createPixOrder: mocks.createPixOrder,
-  PIX_ORDER_EXPIRY_MINUTES: 30,
+  PIX_ORDER_EXPIRY_MINUTES: 60,
   PIX_TEST_ORDER_AMOUNT_CENTS: 5000,
 }));
 vi.mock("@/lib/payments/subscriptions", () => ({
@@ -224,6 +224,22 @@ describe("checkout Pix (Orders API)", () => {
     );
   });
 
+  it("repassa o Device ID válido do formulário e ignora valor inválido", async () => {
+    mocks.config.MP_PIX_ORDERS_ENABLED = true;
+
+    const withDevice = new FormData();
+    withDevice.set("deviceId", "device_abc123456789");
+    await createPixOrderAction({}, withDevice);
+    expect(mocks.createPixOrder.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ deviceId: "device_abc123456789" }),
+    );
+
+    const withInvalid = new FormData();
+    withInvalid.set("deviceId", "valor com espaço");
+    await createPixOrderAction({}, withInvalid);
+    expect(mocks.createPixOrder.mock.calls[1][0]).not.toHaveProperty("deviceId");
+  });
+
   it("preserva order e transação retornadas junto de HTTP 402 para conciliação", async () => {
     mocks.config.MP_PIX_ORDERS_ENABLED = true;
     mocks.createPixOrder.mockRejectedValue(
@@ -370,6 +386,62 @@ describe("checkout cartão recorrente (Assinaturas)", () => {
     expect(result.error).toMatch(/não está habilitada/i);
     expect(mocks.consumeRateLimit).not.toHaveBeenCalled();
     expect(mocks.startRecurringSubscription).not.toHaveBeenCalled();
+  });
+
+  it("repassa os identificadores de dispositivo válidos e descarta valores inválidos", async () => {
+    mocks.config.MP_CARD_RECURRING_ENABLED = true;
+
+    await subscribeWithCardAction(
+      {},
+      cardForm({ deviceId: "device_abc123456789", deviceSessionId: "session_xyz987654321" }),
+    );
+    expect(mocks.startRecurringSubscription.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        deviceId: "device_abc123456789",
+        deviceSessionId: "session_xyz987654321",
+      }),
+    );
+
+    await subscribeWithCardAction(
+      {},
+      cardForm({ deviceId: "curto", deviceSessionId: "tem espaço e inválido" }),
+    );
+    const input = mocks.startRecurringSubscription.mock.calls[1][0];
+    expect(input).not.toHaveProperty("deviceId");
+    expect(input).not.toHaveProperty("deviceSessionId");
+  });
+
+  it("traduz CC_VAL_433 em orientação clara e registra diagnóstico sem expor token ou Device ID", async () => {
+    mocks.config.MP_CARD_RECURRING_ENABLED = true;
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      mocks.startRecurringSubscription.mockRejectedValueOnce(
+        new MercadoPagoError(
+          "CC_VAL_433 Credit card validation has failed",
+          400,
+          "provider_error",
+          "mp-req-card-1",
+          { message: "CC_VAL_433 Credit card validation has failed", code: "rejected", status: 400 },
+        ),
+      );
+
+      const result = await subscribeWithCardAction(
+        {},
+        cardForm({ deviceId: "device_secret123456", deviceSessionId: "session_secret123456" }),
+      );
+
+      expect(result.error).toMatch(/não aprovou a validação do cartão/i);
+      expect(result.error).toMatch(/outro cartão/i);
+      expect(result.error).not.toMatch(/CC_VAL_433/);
+      const logged = errorSpy.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+      expect(logged).toContain("mp-req-card-1");
+      expect(logged).toContain("CC_VAL_433");
+      expect(logged).not.toContain("device_secret123456");
+      expect(logged).not.toContain("session_secret123456");
+      expect(logged).not.toContain("tok_test_12345678");
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 

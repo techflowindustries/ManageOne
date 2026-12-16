@@ -101,6 +101,51 @@ function extractProviderPixFailure(error: MercadoPagoError): {
   return { orderId, paymentId, statusDetail };
 }
 
+/** Identificadores de dispositivo aceitos: simples e com tamanho de sessão real. */
+const DEVICE_IDENTIFIER_PATTERN = /^[A-Za-z0-9._:-]{8,200}$/;
+
+function deviceIdentifierFromForm(value: FormDataEntryValue | null): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return DEVICE_IDENTIFIER_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+/** Código e mensagem do provedor, sem nunca incluir credenciais ou token do cartão. */
+function providerErrorInfo(error: MercadoPagoError): { code: string | null; message: string } {
+  const body = error.responseBody;
+  if (body && typeof body === "object") {
+    const record = body as { code?: unknown; message?: unknown };
+    return {
+      code: typeof record.code === "string" ? record.code : null,
+      message: typeof record.message === "string" ? record.message : error.message,
+    };
+  }
+  return { code: null, message: error.message };
+}
+
+/**
+ * Mensagem específica para falha ao criar a assinatura no cartão.
+ *
+ * O Mercado Pago devolve `400` com `CC_VAL_433 Credit card validation has failed`
+ * quando a validação do cartão falha na criação da assinatura, sem detalhar o
+ * motivo (dado incorreto, recusa do emissor ou prevenção a fraude). A orientação
+ * útil é revisar os dados, tentar de novo (o SDK gera um novo token de uso
+ * único) e, se persistir, usar outro cartão ou falar com o suporte.
+ */
+function describeCardSubscriptionError(error: unknown): string {
+  if (error instanceof MercadoPagoError) {
+    const info = providerErrorInfo(error);
+    const cardValidationFailed =
+      /CC_VAL_\d+/i.test(info.message) ||
+      /credit card validation/i.test(info.message) ||
+      info.code?.toLowerCase() === "rejected";
+    if (cardValidationFailed) {
+      return "O Mercado Pago não aprovou a validação do cartão. Confira número, validade, código de segurança, nome e documento do titular e tente novamente. Se a recusa continuar, tente outro cartão ou fale com o suporte.";
+    }
+  }
+  return describeProviderError(error);
+}
+
 function describeProviderError(error: unknown): string {
   if (error instanceof MercadoPagoError) {
     if (error.status === 401 || error.status === 403) {
@@ -146,7 +191,7 @@ function revalidateBilling() {
  */
 export async function createPixOrderAction(
   _prev: BillingState,
-  _formData: FormData,
+  formData: FormData,
 ): Promise<BillingState> {
   const { session, companyId, isManager } = await currentCompany();
   if (!isManager) return { error: NOT_MANAGER };
@@ -239,12 +284,15 @@ export async function createPixOrderAction(
     },
   });
 
+  const deviceId = deviceIdentifierFromForm(formData.get("deviceId"));
+
   try {
     const order = await createPixOrder({
       paymentId: payment.id,
       amountCents,
       payerEmail: session.user.email,
       description: `${PLAN_NAME} - mensalidade`,
+      ...(deviceId ? { deviceId } : {}),
     });
 
     const pix = order.payments.find((item) => item.qrCode || item.ticketUrl) ?? order.payments[0] ?? null;
@@ -449,6 +497,9 @@ export async function subscribeWithCardAction(
   const paymentMethodId = String(formData.get("paymentMethodId") ?? "").trim().slice(0, 40);
   const cardBrand = String(formData.get("cardBrand") ?? "").trim().slice(0, 40) || paymentMethodId || null;
   const last4Raw = String(formData.get("cardLast4") ?? "").replace(/\D/g, "").slice(-4);
+  // Sinais antifraude coletados no navegador (opcionais; nunca vão para log).
+  const deviceId = deviceIdentifierFromForm(formData.get("deviceId"));
+  const deviceSessionId = deviceIdentifierFromForm(formData.get("deviceSessionId"));
 
   if (!cardToken) {
     return { error: "O cartão não foi tokenizado corretamente. Preencha os dados novamente." };
@@ -471,6 +522,8 @@ export async function subscribeWithCardAction(
       cardBrand,
       cardLast4: validLast4(last4Raw),
       actorUserId: session.user.id,
+      ...(deviceId ? { deviceId } : {}),
+      ...(deviceSessionId ? { deviceSessionId } : {}),
     });
 
     if (!created.ok) return { error: created.reason };
@@ -488,8 +541,20 @@ export async function subscribeWithCardAction(
         "Cartão cadastrado. A cobrança recorrente foi criada no Mercado Pago; o acesso é liberado assim que o pagamento for aprovado.",
     };
   } catch (error) {
-    console.error("[billing] falha ao criar assinatura", error instanceof Error ? error.message : "erro");
-    return { error: describeProviderError(error) };
+    const providerInfo =
+      error instanceof MercadoPagoError ? providerErrorInfo(error) : null;
+    console.error(
+      "[billing] falha ao criar assinatura",
+      JSON.stringify({
+        httpStatus: error instanceof MercadoPagoError ? error.status : null,
+        providerCode: providerInfo?.code ?? null,
+        providerMessage: (providerInfo?.message ?? (error instanceof Error ? error.message : "erro")).slice(0, 200),
+        providerRequestId: error instanceof MercadoPagoError ? error.requestId : null,
+        deviceIdSent: Boolean(deviceId),
+        deviceSessionIdSent: Boolean(deviceSessionId),
+      }),
+    );
+    return { error: describeCardSubscriptionError(error) };
   }
 }
 
