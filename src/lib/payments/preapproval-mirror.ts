@@ -13,8 +13,10 @@ import type { PreapprovalState } from "@/lib/payments/status";
  * calcularia `closeNow` com o período antigo e apagaria o acesso recém-pago.
  *
  * Por isso toda escrita usa `updateMany` condicionado ao estado lido
- * (`currentPeriodEnd` e `cancelledAt`). Se a linha mudou, relê e recalcula uma
- * vez; se a linha sumiu ou trocou de preapproval, não sobrescreve nada.
+ * (`currentPeriodEnd`, `providerStatus`, `cancelAtPeriodEnd` e `cancelledAt`).
+ * Assim, uma sincronização baseada em estado antigo não reverte cancelamento
+ * ou reativação concorrente. Se a linha mudou, relê e recalcula uma vez; se a
+ * linha sumiu ou trocou de preapproval, não sobrescreve nada.
  */
 
 export type MirrorSubscription = Pick<
