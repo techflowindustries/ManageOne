@@ -322,7 +322,7 @@ export async function createPixOrderAction(
             providerOrderId: providerFailure.orderId,
             providerPaymentId: providerFailure.paymentId,
             providerStatus: "failed",
-            providerStatusDetail: providerFailure.statusDetail ?? "processing_error",
+            providerStatusDetail: providerFailure.statusDetail,
             notes: "Order Pix retornada com falha de processamento; consultar no Mercado Pago antes de nova tentativa.",
           },
         })
