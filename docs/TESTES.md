@@ -3,7 +3,7 @@
 ## Automatizados
 
 ```bash
-npm test          # Vitest: 41 arquivos / 543 testes (branch fix/mp-full-audit-20261216)
+npm test          # Vitest: 42 arquivos / 545 testes (CI #222, branch fix/mp-full-audit-20261216)
 npm run checklist:launch  # checklist automatizado de lançamento (PR #29; ver abaixo)
 npm run typecheck # tsc --noEmit
 npm run lint      # ESLint 9 (flat config em eslint.config.mjs)
@@ -52,7 +52,7 @@ O workflow `.github/workflows/preview-quality-checks.yml` roda a cada push/PR pa
 
 Resultados por branch/PR (todos sem merge; a `main` segue em `ff36a21`). A base é a `sandbox/mercadopago` (`f91a9cf`).
 
-> **Registro histórico da missão 2.** Estado atual da auditoria completa do Mercado Pago (branch `fix/mp-full-audit-20261216`, aberta sobre a `main` `732b4c7`, sem merge/deploy): `vitest run` **41 arquivos / 543 testes** aprovados; `tsc --noEmit`, `eslint .`, `prisma validate`, `prisma generate` e `next build` com exit 0. Nenhuma migration nova foi necessária.
+> **Registro histórico da missão 2.** Estado atual da auditoria completa do Mercado Pago (branch `fix/mp-full-audit-20261216`, aberta sobre a `main` `732b4c7`, sem merge/deploy): CI #222 — `vitest run` **42 arquivos / 545 testes** aprovados; `tsc --noEmit`, `eslint .`, `prisma validate`, `prisma generate` e `next build` com exit 0. Nenhuma migration nova foi necessária.
 
 - `npx vitest run`: 37 arquivos / **452 testes** na `sandbox/mercadopago` (`f91a9cf`); 37 arquivos / **457 testes** no branch `fix/login-grace-access-rule` (`74ffb30`, PR #24), com `hasModuleAccess`, a regressão de `VENCIDA` dentro da carência e a verificação de que a tela `/assinatura` usa a regra única; 38 arquivos / **471 testes** no branch `test/cron-reconciliation-coverage` (`711672f`, PR #27), com 19 testes novos da rota de cron; 38 arquivos / **484 testes** no branch `test/ai-service-coverage` (`bba6656`, PR #28), com 32 testes novos de `ai.ts` (mocks, sem chamadas pagas). No branch `feat/launch-checklist` (`5f9348a`, PR #29) a base de 452 testes permanece e o script `.mjs` é validado separadamente.
 - `npx tsc --noEmit`: sem erros (nos branches das PRs #24, #27, #28 e #29).
