@@ -64,11 +64,6 @@ jobs:
                   "Check Vercel deployment health and Neon connectivity. This issue is automatically closed after a successful health check."
                 ].join("\n")
               });
-            } else if (failed && incident) {
-              await github.rest.issues.createComment({
-                owner, repo, issue_number: incident.number,
-                body: `Health check still failing. HTTP status: ${process.env.HEALTH_STATUS || "unknown"}. Workflow: ${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
-              });
             } else if (!failed && incident) {
               await github.rest.issues.createComment({
                 owner, repo, issue_number: incident.number,
