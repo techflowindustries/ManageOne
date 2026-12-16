@@ -239,23 +239,30 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 
 ### OP-10 — Revisão/merge de PRs (`PENDENTE DE DECISÃO HUMANA`)
 
-| PR | Estado em 16/12/2026 | Ação humana |
-| --- | --- | --- |
-| #22 `main` ← `sandbox/mercadopago` (release) | ABERTA, `CLEAN`, 188 arquivos/100 commits | Revisar e fazer o merge quando aprovado; **não foi mergeada nesta missão** |
-| #23 `docs/validacao-funcional-preview-20261215` → `sandbox/mercadopago` | **MERGEADA** em `f91a9cf`; checks verdes | nada a fazer |
-| #24 `fix/login-grace-access-rule` → `sandbox/mercadopago` | ABERTA (`0993b94`, `CLEAN`); 10 arquivos; `validate`, CodeQL e Analyze verdes; validada em Preview isolada em 16/12/2026 — 49/49 asserções, com correção da tela `/assinatura` (`74ffb30`) e registro em `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` no próprio branch | Revisar e mergear quando aprovado; **não foi mergeada nesta missão** |
-| #25 `docs/pendencias-operacionais-20261215` → `sandbox/mercadopago` | ABERTA (`6c4adf0`, `CLEAN`); `validate`, CodeQL e Analyze verdes; consolida pendências, Gmail, backup, validação da PR #24 e teste de restauração; só markdown | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #26 `fix/backup-scripts-vps` → `sandbox/mercadopago` | ABERTA (`cf7b543`, `CLEAN`); `validate`, CodeQL e Analyze verdes; corrige scripts de backup/restauração da VPS (redação de credencial no log, `read_env` tolerante a chave ausente, prune com `.dump.enc`, limpeza do banco de teste) | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #27 `test/cron-reconciliation-coverage` → `sandbox/mercadopago` | ABERTA (`711672f`, `CLEAN`); checks verdes; 19 testes novos da rota de cron/conciliação (auth, idempotência, lote/cursor, concorrência, falhas) — branch com **471 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #28 `test/ai-service-coverage` → `sandbox/mercadopago` | ABERTA (`bba6656`, `CLEAN`); checks verdes; 32 testes novos de `ai.ts` com mocks (sem chamadas pagas) — branch com **484 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #29 `feat/launch-checklist` → `sandbox/mercadopago` | ABERTA (`5f9348a`, `CLEAN`); `scripts/launch-checklist.mjs` + `npm run checklist:launch`; validado com env fictício/servidor mock/banco sandbox e `--tests --build`; ajuste de alerta CodeQL de clear-text logging | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #30 `docs/relatorio-missao2-20261216` → `sandbox/mercadopago` | ABERTA; documentação desta missão (este arquivo, relatório, TESTES, LANCAMENTO, PAGAMENTOS, GMAIL e BACKUP-RECUPERACAO); só markdown; inclui os commits da PR #25 (branch empilhada) | Revisar e mergear quando aprovado; **não foi mergeada** |
+Estado consultado no GitHub em 16/12/2026. A `main` está no commit
+`732b4c7`; a PR #22 foi **mergeada** e publicada em Production com deployment
+READY. A PR #39 é a única PR aberta diretamente contra `main` nesta revisão.
 
-- A `main` local/remota permanece em `ff36a21` — **não foi modificada**.
-- Após o merge da #22, a `main` passa a ter `nodemailer ^10.6.7`,
-  `postcss 8.5.35` e `next 15.5.29` com `npm audit` limpo.
-- Nenhuma das PRs abertas foi mergeada e nenhuma foi fechada; as branches
-  continuam disponíveis para revisão.
+| PR | Estado atual | Ação |
+| --- | --- | --- |
+| #22 release para `main` | **MERGEADA**; commit `732b4c7` | Nenhuma; release já publicada |
+| #24 correção de login/carência | ABERTA contra `sandbox/mercadopago` | Revisão humana antes de merge |
+| #26 scripts de backup/restore | ABERTA contra `sandbox/mercadopago` | Revisão humana; não executar em Production sem plano |
+| #27 testes de cron/conciliação | ABERTA contra `sandbox/mercadopago` | Revisão humana |
+| #28 testes da IA | ABERTA contra `sandbox/mercadopago` | Revisão humana |
+| #39 auditoria Mercado Pago | ABERTA contra `main`; 12 commits, 12 arquivos; CI da última atualização em execução | Revisar diff e aguardar CI verde; **não mergear automaticamente** |
+| #23, #25, #29, #30 e #31 | **MERGEADAS** em `sandbox/mercadopago` | Nenhuma ação de merge pendente para essas PRs |
+
+A PR #39 teve uma execução CI anterior com 543 testes aprovados e uma
+asserção desatualizada reprovada; a expectativa foi corrigida no commit
+`17dbf98`. A nova execução precisa concluir sem falhas. Não há reviews
+formais nem threads de revisão registradas na PR #39 nesta consulta.
+
+- Não fazer merge da PR #39 até a CI ficar verde e a revisão final ser aprovada.
+- A PR #24/#26/#27/#28 tem como base `sandbox/mercadopago`; não presumir que
+  seus commits estejam na `main` apenas por estarem abertos.
+- A publicação Production atual continua sendo o commit `732b4c7`; esta
+  revisão não fez merge nem deploy.
 
 ### OP-11 — PRs Dependabot #14 e #15 (`PENDENTE DE DECISÃO HUMANA`)
 
