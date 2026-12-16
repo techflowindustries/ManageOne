@@ -21,7 +21,10 @@ de gravar/cobrar em produção.
    exigem `MERCADOPAGO_BILLING_READY` (`src/lib/payments/environment.ts`), o cron
    é sempre ignorado em Preview (`200 {"ok":true,"skipped":"preview"}`, sem tocar
    banco/provedor/auditoria) e assinaturas simuladas com prefixo `preview_sim_*`
-   são tratadas localmente, sem nenhuma chamada ao Mercado Pago.
+   são tratadas localmente. Nos webhooks de `subscription_authorized_payment` e
+   `payment`, pode haver GET inicial do recurso notificado para identificar o
+   vínculo; depois de reconhecer a simulação, nenhuma preapproval ou cobrança
+   adicional é consultada/aplicada.
 
 ---
 
@@ -131,15 +134,21 @@ assinatura recebe `providerPreapprovalId = preview_sim_<subscriptionId>` e os
 pagamentos usam `provider = preview_simulation`.
 
 O prefixo é reconhecido pelo helper `src/lib/payments/preview-simulation.ts`
-antes de qualquer chamada ao provedor (R7):
+antes de qualquer operação financeira com esse identificador (R7). A ordem
+depende do tópico recebido:
 
 - cancelar a simulação é local, mantém a regra de acesso até o fim do período
   pago simulado e audita `subscription.preview_simulation_cancelled` (ou
   `_by_admin`);
 - sincronizar devolve o espelho local (`simulated: true`) sem `GET /preapproval`;
 - conciliar devolve `checked: 0` sem consultar o provedor;
-- webhook de `subscription_preapproval`, `subscription_authorized_payment` ou
-  `payment` para esse vínculo retorna `preview_simulation_ignorada`;
+- webhook de `subscription_preapproval` identifica o prefixo no próprio
+  recurso e retorna `preview_simulation_ignorada` sem consulta ao provedor;
+- nos webhooks de `subscription_authorized_payment` e `payment`, o handler
+  consulta primeiro o recurso externo da notificação para descobrir a
+  preapproval/empresa vinculada; ao encontrar o vínculo local `preview_sim_*`,
+  retorna `preview_simulation_ignorada` sem consultar a preapproval, pesquisar
+  outras cobranças ou aplicar pagamento;
 - o cron exclui `preview_sim_*` da query e do loop, mesmo em ambiente apto.
 
 As ações de simulação continuam funcionando localmente mesmo com
@@ -198,7 +207,7 @@ relatórios ou Git.
 | Cron chamado na Preview (mesmo autenticado) | `200 {"ok":true,"skipped":"preview"}`; sem banco, provedor ou auditoria |
 | Webhook na Preview com todas as flags efetivas desligadas | `200 {"ok":true,"ignored":"integracao_desativada"}` sem `WebhookEvent`; log `[mp/webhook] notificação ignorada: integração desativada` |
 | Webhook na Preview sem `MERCADOPAGO_WEBHOOK_SECRET` | `503`; com HMAC inválido, `401`; nada é gravado |
-| `preview_sim_*` em cancelar/sincronizar/conciliar/webhook | Ação local ou ignorada (`preview_simulation_ignorada`); nenhuma URL do provedor é montada |
+| `preview_sim_*` em cancelar/sincronizar/conciliar/webhook | Cancelar/sincronizar/conciliar são locais; em webhooks de `subscription_authorized_payment`/`payment` pode ocorrer GET inicial do recurso notificado para identificar o vínculo, mas o ID simulado nunca é enviado ao provedor e nenhuma cobrança/preapproval adicional é consultada ou aplicada |
 | Produção | Sem mudança: o guard só age quando `VERCEL_ENV=preview`; o cron só concilia em ambiente apto e com as flags ligadas |
 
 Resultado da validação funcional realizada em 15/12/2026 (Preview do commit
