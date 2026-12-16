@@ -158,6 +158,10 @@ relatórios ou Git.
 | Preview com `MERCADOPAGO_ENV=production` | Cobrança automática desligada (`preview_requires_test`); a tela informa indisponibilidade (sem fallback manual) |
 | Produção | Sem mudança: o guard só age quando `VERCEL_ENV=preview` |
 
+Resultado da validação funcional realizada em 15/12/2026 (Preview do commit
+`10ab7c7`, perfis, isolamento, pagamentos/assinaturas e limpeza):
+[`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md).
+
 ## 6. Depois dos testes
 
 - Remover/limpar o banco de teste e as variáveis de Preview, se não forem mais

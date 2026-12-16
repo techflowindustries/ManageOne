@@ -55,7 +55,7 @@ O workflow `.github/workflows/preview-quality-checks.yml` roda a cada push/PR pa
 - `npm audit --audit-level=high`: 0 vulnerabilidades na `sandbox/mercadopago`.
 - `npm run build` (produção): compilação concluída com as rotas do App Router, incluindo `robots.txt` e `sitemap.xml`.
 - CI do PR #20 (merge em `sandbox/mercadopago`): workflow `Preview quality checks` (`validate`) verde e CodeQL sem alertas abertos (corrigido o `js/double-escaping` em `src/lib/services/gmail-inbox.ts`).
-- Preview da Vercel: as deployments estão protegidas por Vercel Authentication (redirecionam para SSO) e a última Preview pronta é de um commit anterior (`922fba3`). Por isso, nesta rodada não foi possível executar os fluxos autenticados por HTTP sem alterar a proteção do projeto ou fazer novo deploy; as verificações de sessão/perfil/isolamento seguem cobertas pelos testes automatizados multi-tenant e de cobrança com banco simulado.
+- Preview da Vercel: validação funcional executada no Preview do commit `10ab7c7` (`dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`, <https://manageone-jwvfl3yug-menu-flow1.vercel.app>) com banco Neon sandbox, SSO preservado e bypass temporário revogado ao final — matriz HTTP 152/152, UI 43/43 e fluxo completo do simulador de assinatura. Detalhes em [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md).
 - Verificações com banco/sessão real (HTTP) não são executadas pelos testes unitários; quando necessárias, devem ser feitas manualmente seguindo a lista acima, sempre em banco de teste — nunca no banco de produção.
 - Performance: as mudanças de consulta foram verificadas por revisão, typecheck, build e testes com banco simulado. Não foi executado benchmark nem teste de carga; o ganho real de latência não foi medido.
 
