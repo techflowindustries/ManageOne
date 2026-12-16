@@ -7,7 +7,7 @@ Atualização de 16/12/2026: a PR #24 foi validada em Preview isolada
 ver §7. Na missão 2 também foram concluídas as auditorias de segurança do
 GitHub, Neon (somente leitura), performance, IA, cron/conciliação,
 monitoramento e organização do repositório, além do checklist automatizado
-de lançamento; as PRs #25 a #29 estão abertas para revisão (não mergeadas).
+de lançamento; as PRs #25 a #30 estão abertas para revisão (não mergeadas).
 O consolidado está em
 [`docs/RELATORIO-PROGRESSO-MISSAO2.md`](RELATORIO-PROGRESSO-MISSAO2.md).
 Este documento reúne **apenas o que depende de pessoa, credencial, decisão
@@ -244,7 +244,7 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 | #27 `test/cron-reconciliation-coverage` → `sandbox/mercadopago` | ABERTA (`711672f`, `CLEAN`); checks verdes; 19 testes novos da rota de cron/conciliação (auth, idempotência, lote/cursor, concorrência, falhas) — branch com **471 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
 | #28 `test/ai-service-coverage` → `sandbox/mercadopago` | ABERTA (`bba6656`, `CLEAN`); checks verdes; 32 testes novos de `ai.ts` com mocks (sem chamadas pagas) — branch com **484 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
 | #29 `feat/launch-checklist` → `sandbox/mercadopago` | ABERTA (`5f9348a`, `CLEAN`); `scripts/launch-checklist.mjs` + `npm run checklist:launch`; validado com env fictício/servidor mock/banco sandbox e `--tests --build`; ajuste de alerta CodeQL de clear-text logging | Revisar e mergear quando aprovado; **não foi mergeada** |
-| Branch `docs/relatorio-missao2-20261216` → `sandbox/mercadopago` | Documentação desta missão (este arquivo, relatório, TESTES, LANCAMENTO, PAGAMENTOS e BACKUP-RECUPERACAO); só markdown; aberta como PR depois do commit | Revisar e mergear quando aprovado |
+| #30 `docs/relatorio-missao2-20261216` → `sandbox/mercadopago` | ABERTA; documentação desta missão (este arquivo, relatório, TESTES, LANCAMENTO, PAGAMENTOS, GMAIL e BACKUP-RECUPERACAO); só markdown; inclui os commits da PR #25 (branch empilhada) | Revisar e mergear quando aprovado; **não foi mergeada** |
 
 - A `main` local/remota permanece em `ff36a21` — **não foi modificada**.
 - Após o merge da #22, a `main` passa a ter `nodemailer ^10.6.7`,

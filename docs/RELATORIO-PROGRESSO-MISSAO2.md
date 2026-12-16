@@ -414,9 +414,10 @@ Nenhuma connection string, credencial ou dado de linha foi impresso.
   risco.
 - **Sem credenciais/decisões humanas:** tudo que depende de Gmail/SMTP,
   dados legais, suporte, conta Mercado Pago, plano Vercel, revisão/merge de
-  PRs, limpeza de branches, rotina externa de backup, restrição de rede do
-  Neon, fixtures e monitoramento externo ficou registrado em
-  [`PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md) (OP-01 a OP-19).
+  PRs (#22, #24 a #30), limpeza de branches, rotina externa de backup,
+  restrição de rede do Neon, fixtures e monitoramento externo ficou
+  registrado em [`PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md)
+  (OP-01 a OP-19).
 - **Sem custo:** nenhuma chamada paga de IA, nenhuma cobrança real, nenhum
   serviço/plano contratado.
 - **Produção intocada:** nenhum deploy, alteração de env, migration ou dado em
@@ -434,7 +435,7 @@ Nenhuma connection string, credencial ou dado de linha foi impresso.
 | #27 | `test/cron-reconciliation-coverage` | `711672f` | Aberta, `CLEAN`, checks verdes; 471 testes no branch |
 | #28 | `test/ai-service-coverage` | `bba6656` | Aberta, `CLEAN`, checks verdes; 484 testes no branch |
 | #29 | `feat/launch-checklist` | `252e9da`, `5f9348a` (fix CodeQL) | Aberta, `CLEAN`, checks verdes |
-| — | `docs/relatorio-missao2-20261216` (esta documentação) | commit desta branch | Aberta como PR para `sandbox/mercadopago`; só markdown |
+| #30 | `docs/relatorio-missao2-20261216` (esta documentação) | `9297186` + ajuste de referência | Aberta para `sandbox/mercadopago`; só markdown; inclui os commits da PR #25 |
 | #14 / #15 | Dependabot | `15a2b73`, `599f3c1` | Abertas contra `main`; superseded pela #22; não alteradas |
 | #23 | `docs/validacao-funcional-preview-20261215` | merge em `f91a9cf` | Mergeada anteriormente |
 
