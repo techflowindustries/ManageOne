@@ -1,4 +1,5 @@
 import { evaluateMercadoPagoEnvironment } from "@/lib/payments/environment";
+import { resolveAiRuntimeConfig } from "@/lib/ai/core/config";
 
 export const APP_NAME = "ManageOne";
 export const APP_TAGLINE = "Sua empresa sob controle. Em um só lugar.";
@@ -161,21 +162,11 @@ export const LEGAL = {
   dpoEmail: process.env.LEGAL_DPO_EMAIL?.trim() || LEGAL_CONTACT_EMAIL,
 };
 
-const aiApiKeyConfigured = Boolean(process.env.AI_API_KEY?.trim() || process.env.GROQ_API_KEY?.trim());
-export const AI_BASE_URL =
-  process.env.AI_BASE_URL?.trim() ||
-  process.env.GROQ_BASE_URL?.trim() ||
-  (process.env.GROQ_API_KEY?.trim() ? "https://api.groq.com/openai/v1" : "");
-export const AI_MODEL =
-  process.env.AI_MODEL?.trim() ||
-  process.env.GROQ_MODEL?.trim() ||
-  (process.env.GROQ_API_KEY?.trim() ? "llama-3.3-70b-versatile" : "");
-export const AI_CONFIGURED = Boolean(aiApiKeyConfigured && AI_BASE_URL && AI_MODEL);
-
-/** Tempo máximo de espera da IA, em ms. Aceita apenas valores plausíveis. */
-const parsedAiTimeout = Number(process.env.GROQ_TIMEOUT_MS || process.env.AI_TIMEOUT_MS);
-export const AI_TIMEOUT_MS =
-  Number.isFinite(parsedAiTimeout) && parsedAiTimeout >= 5_000 && parsedAiTimeout <= 120_000 ? parsedAiTimeout : 45_000;
+const resolvedAiConfig = resolveAiRuntimeConfig();
+export const AI_BASE_URL = resolvedAiConfig.baseUrl;
+export const AI_MODEL = resolvedAiConfig.model;
+export const AI_CONFIGURED = resolvedAiConfig.configured;
+export const AI_TIMEOUT_MS = resolvedAiConfig.timeoutMs;
 export const AI_MONTHLY_DEFAULT_LIMIT = 100;
 
 /**

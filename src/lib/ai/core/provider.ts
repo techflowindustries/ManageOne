@@ -1,5 +1,9 @@
 import "server-only";
-import { resolveAiRuntimeConfig, type AiRuntimeConfig } from "@/lib/ai/core/config";
+import {
+  resolveAiRuntimeConfig,
+  validateAiBaseUrl,
+  type AiRuntimeConfig,
+} from "@/lib/ai/core/config";
 import type {
   AiCompletionParams,
   AiCompletionResult,
@@ -80,7 +84,8 @@ export class GroqProviderAdapter implements AiProviderAdapter {
     const maxTokens = params.maxTokens ?? this.config.maxTokens;
     const timeoutMs = params.timeoutMs ?? this.config.timeoutMs;
 
-    if (!this.config.configured || !this.config.apiKey || !this.config.baseUrl || !model) {
+    const validatedUrl = validateAiBaseUrl(this.config.baseUrl);
+    if (!this.config.configured || !this.config.apiKey || !validatedUrl.ok || !model) {
       return {
         ok: false,
         provider: this.id,
@@ -91,7 +96,7 @@ export class GroqProviderAdapter implements AiProviderAdapter {
       };
     }
 
-    const endpoint = `${this.config.baseUrl.replace(/\/$/, "")}/chat/completions`;
+    const endpoint = `${validatedUrl.normalizedBaseUrl}/chat/completions`;
 
     try {
       const response = await this.fetchImpl(endpoint, {

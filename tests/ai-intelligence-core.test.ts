@@ -6,7 +6,9 @@ import {
   getAiPublicConfig,
   GROQ_DEFAULT_BASE_URL,
   GROQ_DEFAULT_MODEL,
+  isOfficialGroqUrl,
   resolveAiRuntimeConfig,
+  validateAiBaseUrl,
 } from "@/lib/ai/core/config";
 import { GroqProviderAdapter } from "@/lib/ai/core/provider";
 import { AgentRegistry } from "@/lib/ai/core/agent-registry";
@@ -85,6 +87,101 @@ describe("configuração do Manage One Intelligence Core", () => {
     expect(runtime.baseUrl).toBe(GROQ_DEFAULT_BASE_URL);
     expect(runtime.model).toBe(GROQ_DEFAULT_MODEL);
     expect(runtime.timeoutMs).toBe(18_000);
+  });
+
+  it("prioriza variáveis AI_* existentes sobre GROQ_* e usa apenas o objeto env fornecido", () => {
+    const previousProvider = process.env.AI_PROVIDER;
+    process.env.AI_PROVIDER = "groq";
+
+    try {
+      const env = {
+        AI_API_KEY: "legacy_key_123",
+        GROQ_API_KEY: "groq_key_456",
+        AI_BASE_URL: "https://api.openai.com/v1",
+        GROQ_BASE_URL: "https://api.groq.com/openai/v1",
+        AI_MODEL: "gpt-4o-mini",
+        GROQ_MODEL: "llama-3.3-70b-versatile",
+        AI_TIMEOUT_MS: "22000",
+        GROQ_TIMEOUT_MS: "15000",
+      } as unknown as NodeJS.ProcessEnv;
+
+      const runtime = resolveAiRuntimeConfig(env);
+      expect(runtime.configured).toBe(true);
+      expect(runtime.apiKey).toBe("legacy_key_123");
+      expect(runtime.baseUrl).toBe("https://api.openai.com/v1");
+      expect(runtime.model).toBe("gpt-4o-mini");
+      expect(runtime.timeoutMs).toBe(22_000);
+      // Não deve herdar process.env.AI_PROVIDER="groq" quando env alternativo foi passado
+      expect(runtime.provider).toBe("openai-compatible");
+    } finally {
+      if (previousProvider === undefined) delete process.env.AI_PROVIDER;
+      else process.env.AI_PROVIDER = previousProvider;
+    }
+  });
+
+  it("identifica apenas api.groq.com exato como Groq e rejeita falsificações ou subdomínios não autorizados", () => {
+    const official = validateAiBaseUrl("https://api.groq.com/openai/v1");
+    expect(official.ok).toBe(true);
+    if (official.ok) expect(isOfficialGroqUrl(official.url)).toBe(true);
+
+    const nonGroqHosts = [
+      "https://groq.com.evil.example/openai/v1",
+      "https://evil-groq.com/openai/v1",
+      "https://evil.example/groq.com/v1",
+      "https://beta.groq.com/openai/v1",
+      "https://fake.api.groq.com/openai/v1",
+      "https://groq.com/openai/v1",
+      "https://api.openai.com/v1",
+    ];
+
+    for (const candidate of nonGroqHosts) {
+      const runtime = resolveAiRuntimeConfig({
+        AI_API_KEY: "test_key",
+        AI_BASE_URL: candidate,
+        AI_MODEL: "model-x",
+      } as unknown as NodeJS.ProcessEnv);
+
+      expect(runtime.configured, candidate).toBe(true);
+      expect(runtime.provider, candidate).toBe("openai-compatible");
+    }
+  });
+
+  it("bloqueia URLs HTTP, com credenciais embutidas, localhost, IPs privados e endpoints de metadata (anti-SSRF)", () => {
+    const unsafeUrls = [
+      "http://api.groq.com/openai/v1",
+      "http://api.openai.com/v1",
+      "https://user:pass@api.groq.com/openai/v1",
+      "https://token@api.groq.com/openai/v1",
+      "https://localhost/v1",
+      "https://sub.localhost/v1",
+      "https://127.0.0.1/v1",
+      "https://0.0.0.0/v1",
+      "https://10.0.0.1/v1",
+      "https://172.16.0.10/v1",
+      "https://192.168.1.50/v1",
+      "https://169.254.169.254/latest/meta-data",
+      "https://metadata.google.internal/computeMetadata/v1",
+      "https://[::1]/v1",
+      "https://[::ffff:127.0.0.1]/v1",
+      "https://[fd00::1]/v1",
+      "https://[fe80::1]/v1",
+      "https://api.groq.com/openai/v1?redirect=evil",
+      "not-a-valid-url",
+    ];
+
+    for (const unsafeUrl of unsafeUrls) {
+      const validation = validateAiBaseUrl(unsafeUrl);
+      expect(validation.ok, unsafeUrl).toBe(false);
+
+      const runtime = resolveAiRuntimeConfig({
+        AI_API_KEY: "test_key",
+        AI_BASE_URL: unsafeUrl,
+        AI_MODEL: "llama-3.3-70b-versatile",
+      } as unknown as NodeJS.ProcessEnv);
+
+      expect(runtime.configured, unsafeUrl).toBe(false);
+      expect(runtime.baseUrl, unsafeUrl).toBe("");
+    }
   });
 });
 
