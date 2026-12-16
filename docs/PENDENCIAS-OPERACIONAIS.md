@@ -4,7 +4,12 @@ Estado de referência: **16/12/2026** (horário de São Paulo), branch
 `sandbox/mercadopago` em `f91a9cf` (PR #23 mergeada), `main` em `ff36a21`.
 Atualização de 16/12/2026: a PR #24 foi validada em Preview isolada
 (49/49 asserções), com correção da tela `/assinatura` no commit `74ffb30`;
-ver §7.
+ver §7. Na missão 2 também foram concluídas as auditorias de segurança do
+GitHub, Neon (somente leitura), performance, IA, cron/conciliação,
+monitoramento e organização do repositório, além do checklist automatizado
+de lançamento; as PRs #25 a #29 estão abertas para revisão (não mergeadas).
+O consolidado está em
+[`docs/RELATORIO-PROGRESSO-MISSAO2.md`](RELATORIO-PROGRESSO-MISSAO2.md).
 Este documento reúne **apenas o que depende de pessoa, credencial, decisão
 humana ou serviço externo** — não é uma lista de tarefas de código.
 
@@ -28,22 +33,23 @@ humana ou serviço externo** — não é uma lista de tarefas de código.
 | --- | --- | --- | --- |
 | OP-01 | Caixa Gmail central em Production (`GMAIL_*` + OAuth) | `PENDENTE DE CREDENCIAL` | Responsável pela conta `manageone.servicess@gmail.com` |
 | OP-02 | SMTP alternativo em Production (fallback opcional) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
-| OP-03 | `CRON_SECRET` em Production (validar execução do cron) | `CONCLUÍDO, MAS NÃO VALIDADO EM AMBIENTE REAL` | Responsável |
+| OP-03 | `CRON_SECRET` em Production (validar execução do cron e decidir agendamento mais frequente) | `CONCLUÍDO, MAS NÃO VALIDADO EM AMBIENTE REAL` | Responsável |
 | OP-04 | `SUPPORT_EMAIL` / `SUPPORT_WHATSAPP` reais | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-05 | IA em Production (`AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`) | `CONCLUÍDO, MAS NÃO VALIDADO EM AMBIENTE REAL` | Responsável |
 | OP-06 | Credenciais/flags do Mercado Pago em Production e validação de cobrança | `PENDENTE DE DECISÃO HUMANA` | Responsável + conta Mercado Pago |
 | OP-07 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-08 | Revisão jurídica de termos, privacidade, cancelamento e LGPD | `PENDENTE DE DECISÃO HUMANA` | Responsável / jurídico |
 | OP-09 | Plano da Vercel (Hobby não permite uso comercial; cron 1x/dia) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
-| OP-10 | Revisão/merge das PRs #22 (release `main`) e #24 (fix do login) | `PENDENTE DE DECISÃO HUMANA` | Revisão humana |
+| OP-10 | Revisão/merge das PRs #22 (release `main`) e #24 a #29 (fix, docs, scripts, testes e checklist) | `PENDENTE DE DECISÃO HUMANA` | Revisão humana |
 | OP-11 | PRs Dependabot #14 e #15 (superseded pela PR #22) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
-| OP-12 | Limpeza de branches remotas antigas / `delete_branch_on_merge` | `PENDENTE DE DECISÃO HUMANA` | Responsável |
-| OP-13 | Backup de longo prazo e teste de restauração do Neon | `PENDENTE DE DECISÃO HUMANA` | Responsável |
+| OP-12 | Limpeza das branches remotas antigas (`delete_branch_on_merge` já ativado) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
+| OP-13 | Backup de longo prazo, teste de restauração e higiene de índices do Neon | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-14 | Restrição de rede do Neon (`allowed_ips` vazio) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-15 | Fixtures `pv20261215…` no Neon Sandbox | `PENDENTE DE DECISÃO HUMANA` (preservadas) | Responsável |
 | OP-16 | Validação real de e-mail em Production (após OP-01/OP-02) | `BLOQUEADO POR SEGURANÇA` até configurar provedor | Responsável |
 | OP-17 | Validação de cobrança real Mercado Pago (após OP-06) | `BLOQUEADO POR SEGURANÇA` (sem cobranças reais nesta missão) | Responsável |
-| OP-18 | Habilitar `secret_scanning_non_provider_patterns` / validity checks | `PENDENTE DE DECISÃO HUMANA` | Responsável |
+| OP-18 | Habilitar `secret_scanning_non_provider_patterns` / validity checks | `PENDENTE DE DECISÃO HUMANA` (limitação de conta/plano) | Responsável |
+| OP-19 | Monitoramento externo e alertas (uptime, cron, webhooks, e-mail) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 
 ## 2. Produção — credenciais e segredos
 
@@ -106,9 +112,19 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   externo horário com `Authorization: Bearer <CRON_SECRET>` (decisão humana —
   a rota precisa aceitar tráfego externo e o segredo fica no cofre do
   agendador). Não foi feita rotação de segredo nesta missão.
-- **Evidência:** `vercel env ls --environment production` (nomes/escopos),
-  `src/app/api/cron/payments/route.ts`, `vercel.json`,
+- **Limitações conhecidas da conciliação (auditadas em 16/12/2026, PR #27):**
+  com o cron nativo diário do Hobby, uma falha de conciliação pode levar até
+  ~24 h para ser corrigida; o cursor Pix só avança depois de concluir o lote
+  de 50 e usa compare-and-set; a varredura de assinaturas `CARD_RECURRING`
+  consulta no máximo 50 por `updatedAt asc`, sem paginação persistente; não
+  existe lock global — a ativação idempotente impede período duplicado, mas
+  execuções simultâneas podem repetir consultas ao provedor. A rota está
+  coberta por 19 testes com mocks (`tests/cron-payments-route.test.ts`,
+  PR #27) e as limitações estão detalhadas em
   [`docs/PAGAMENTOS.md`](PAGAMENTOS.md) §5.
+- **Evidência:** `vercel env ls --environment production` (nomes/escopos),
+  `src/app/api/cron/payments/route.ts`, `vercel.json`, PR #27
+  (`711672f`), [`docs/PAGAMENTOS.md`](PAGAMENTOS.md) §5.
 
 ### OP-04 — `SUPPORT_EMAIL` / `SUPPORT_WHATSAPP` reais (`PENDENTE DE DECISÃO HUMANA`)
 
@@ -123,7 +139,10 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   Production da Vercel (verificado somente por nome/escopo em 15/12/2026; os
   valores não foram lidos). Nesta missão a IA foi exercitada apenas com mocks,
   sem chamadas pagas, então não houve validação real de resposta/consumo em
-  Production.
+  Production. O comportamento de `src/lib/services/ai.ts` (política, limites,
+  reserva/estorno de cota, histórico, timeout, respostas inválidas e guarda de
+  saída) está coberto por 32 testes com mocks em `tests/ai-service.test.ts`
+  (PR #28, `bba6656`; branch com 484 testes).
 - **O que falta (validação humana):** confirmar em uma conta de teste que
   `/ia` responde citando apenas dados da própria empresa e que o consumo
   aparece na barra mensal, respeitando o limite por empresa em
@@ -220,10 +239,18 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 | #22 `main` ← `sandbox/mercadopago` (release) | ABERTA, `CLEAN`, 188 arquivos/100 commits | Revisar e fazer o merge quando aprovado; **não foi mergeada nesta missão** |
 | #23 `docs/validacao-funcional-preview-20261215` → `sandbox/mercadopago` | **MERGEADA** em `f91a9cf`; checks verdes | nada a fazer |
 | #24 `fix/login-grace-access-rule` → `sandbox/mercadopago` | ABERTA (`0993b94`, `CLEAN`); 10 arquivos; `validate`, CodeQL e Analyze verdes; validada em Preview isolada em 16/12/2026 — 49/49 asserções, com correção da tela `/assinatura` (`74ffb30`) e registro em `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` no próprio branch | Revisar e mergear quando aprovado; **não foi mergeada nesta missão** |
+| #25 `docs/pendencias-operacionais-20261215` → `sandbox/mercadopago` | ABERTA (`6c4adf0`, `CLEAN`); `validate`, CodeQL e Analyze verdes; consolida pendências, Gmail, backup, validação da PR #24 e teste de restauração; só markdown | Revisar e mergear quando aprovado; **não foi mergeada** |
+| #26 `fix/backup-scripts-vps` → `sandbox/mercadopago` | ABERTA (`cf7b543`, `CLEAN`); `validate`, CodeQL e Analyze verdes; corrige scripts de backup/restauração da VPS (redação de credencial no log, `read_env` tolerante a chave ausente, prune com `.dump.enc`, limpeza do banco de teste) | Revisar e mergear quando aprovado; **não foi mergeada** |
+| #27 `test/cron-reconciliation-coverage` → `sandbox/mercadopago` | ABERTA (`711672f`, `CLEAN`); checks verdes; 19 testes novos da rota de cron/conciliação (auth, idempotência, lote/cursor, concorrência, falhas) — branch com **471 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
+| #28 `test/ai-service-coverage` → `sandbox/mercadopago` | ABERTA (`bba6656`, `CLEAN`); checks verdes; 32 testes novos de `ai.ts` com mocks (sem chamadas pagas) — branch com **484 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
+| #29 `feat/launch-checklist` → `sandbox/mercadopago` | ABERTA (`5f9348a`, `CLEAN`); `scripts/launch-checklist.mjs` + `npm run checklist:launch`; validado com env fictício/servidor mock/banco sandbox e `--tests --build`; ajuste de alerta CodeQL de clear-text logging | Revisar e mergear quando aprovado; **não foi mergeada** |
+| Branch `docs/relatorio-missao2-20261216` → `sandbox/mercadopago` | Documentação desta missão (este arquivo, relatório, TESTES, LANCAMENTO, PAGAMENTOS e BACKUP-RECUPERACAO); só markdown; aberta como PR depois do commit | Revisar e mergear quando aprovado |
 
 - A `main` local/remota permanece em `ff36a21` — **não foi modificada**.
 - Após o merge da #22, a `main` passa a ter `nodemailer ^10.6.7`,
   `postcss 8.5.35` e `next 15.5.29` com `npm audit` limpo.
+- Nenhuma das PRs abertas foi mergeada e nenhuma foi fechada; as branches
+  continuam disponíveis para revisão.
 
 ### OP-11 — PRs Dependabot #14 e #15 (`PENDENTE DE DECISÃO HUMANA`)
 
@@ -237,25 +264,101 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 - Os 24 alertas Dependabot abertos no GitHub (17 medium, 6 high, 1 low;
   nodemailer 20, postcss 4) referem-se ao `package-lock.json` da `main` antiga
   e desaparecem com a atualização via PR #22; `npm audit --audit-level=high`
-  na `sandbox/mercadopago` retorna **0 vulnerabilidades**.
-- **CodeQL e secret scanning:** 0 alertas abertos em 15/12/2026; secret
-  scanning e push protection ativos.
+  na `sandbox/mercadopago` retorna **0 vulnerabilidades** (reconferido em
+  16/12/2026).
+- **CodeQL e secret scanning:** 0 alertas abertos em 16/12/2026; secret
+  scanning e push protection ativos. O novo script do checklist (PR #29)
+  gerou 1 alerta alto do CodeQL (`js/clear-text-logging`) por interpolar
+  campos de resposta HTTP no relatório; corrigido no commit `5f9348a` com
+  mensagens estáticas derivadas de booleanos.
 
 ### OP-12 — Higiene do repositório (`PENDENTE DE DECISÃO HUMANA`)
 
-- `delete_branch_on_merge` está `false`; há 18 branches remotas, incluindo
-  branches `fix/*`/`chore/*` antigas já incorporadas à `sandbox/mercadopago`.
-  Recomendação: revisar e apagar apenas as já mergeadas, e ativar a remoção
-  automática no GitHub. Nada foi alterado nesta missão.
+- **`delete_branch_on_merge` agora está `true`** no repositório
+  (aplicado em 16/12/2026; confirmado no GET do repositório). A mudança é de
+  baixo risco e **não apaga nada retroativamente**: só age nos merges futuros.
+  Ainda não houve merge de PR nesta missão.
+- **Branches remotas (24 no total em 16/12/2026, incluindo `main` e
+  `sandbox/mercadopago`; 22 além dessas, antes do push da branch desta
+  documentação):**
+  - **9 já incorporadas** (ancestrais de `sandbox/mercadopago`, seguro apagar
+    após revisão): `chore/ci-main-and-actions-hardening` (`3142daa`),
+    `chore/performance-and-eslint` (`355ac31`),
+    `feat/mercadopago-only-billing` (`f9b61c8`), `fix/auth-hardening`
+    (`8ca716e`), `fix/documents-and-support` (`c4d4f0c`),
+    `fix/legacy-pix-cancellation` (`c35df5d`), `fix/operations-integrity`
+    (`315ee87`), `fix/tenant-audit-hardening` (`9d6ef9b`) e
+    `fix/webhook-dedupe-stable-event-time` (`6f5bf32`).
+  - **5 de PRs antigas já resolvidas no histórico da sandbox** (merge commits
+    presentes, heads não são ancestrais por histórico ter sido reescrito):
+    `fix/payment-activation-row-lock` (PR #3 mergeada),
+    `fix/pix-reconciliation-cursor` (PR #5 mergeada),
+    `fix/honor-paid-recurring-before-cancel` (PR #6 mergeada),
+    `fix/preserve-cancellation-on-paid-reconcile` (PR #7 mergeada) e
+    `fix/cron-pix-reconciliation-fairness` (PR #4 **fechada sem merge**,
+    substituída pelo cursor persistente — conferir antes de apagar).
+  - **8 branches de PRs abertas:** `dependabot/npm_and_yarn/nodemailer-10.1.4`
+    (#14), `dependabot/npm_and_yarn/multi-0937978492` (#15),
+    `fix/login-grace-access-rule` (#24),
+    `docs/pendencias-operacionais-20261215` (#25),
+    `fix/backup-scripts-vps` (#26),
+    `test/cron-reconciliation-coverage` (#27),
+    `test/ai-service-coverage` (#28) e `feat/launch-checklist` (#29), além da
+    branch desta documentação (`docs/relatorio-missao2-20261216`).
+- **Recomendação:** depois de conferir o histórico, apagar as 14 branches
+  antigas já incorporadas/resolvidas listadas acima; **manter** as branches
+  das PRs abertas. Nenhuma branch foi apagada nesta missão.
 - Proteções atuais: `main` e `sandbox/mercadopago` exigem PR + check
-  `validate` (strict, enforce_admins, sem force push/deletion). Sem rulesets.
-  Manter.
+  `validate` (strict, enforce_admins, sem force push/deletion, reviews
+  obrigatórios = 0, dismiss_stale = true). Sem rulesets. Manter.
+- Configurações do repositório conferidas em 16/12/2026: repositório público,
+  `allow_auto_merge=false`, `allow_update_branch=false`,
+  `web_commit_signoff_required=false`, `has_discussions=false`.
 
 ### OP-18 — Endurecimento do GitHub (`PENDENTE DE DECISÃO HUMANA`)
 
-- `secret_scanning_non_provider_patterns` e `secret_scanning_validity_checks`
-  estão desabilitados. Avaliar habilitar (melhora detecção de padrões
-  genéricos/validação de segredos). Não alterado nesta missão.
+- **Estado atual (16/12/2026):** `secret_scanning=enabled`,
+  `push_protection=enabled`, `dependabot_security_updates=enabled`;
+  `secret_scanning_non_provider_patterns=disabled` e
+  `secret_scanning_validity_checks=disabled`.
+- **Tentativa nesta missão:** `PATCH` no repositório enviando as duas flags
+  como `enabled` retornou HTTP 200, mas o GET seguinte mostrou que ambas
+  **permaneceram `disabled`** — limitação da conta/plano (repositório público
+  de conta pessoal, `plan: null`). Não é possível habilitá-las por API nesta
+  conta. Registrado como pendência de decisão humana (verificar se o plano ou
+  uma organização permitiria; sem custo/contratação nesta missão).
+- **Actions:** habilitado, `allowed_actions=selected` (ações do GitHub e
+  verificadas; nenhum padrão de terceiros liberado), `sha_pinning_required=false`,
+  permissão padrão do workflow `read` e `can_approve_pull_request_reviews=false`.
+  Os workflows do repositório declaram `permissions: contents: read`.
+- **Recomendação futura (decisão humana):** avaliar `sha_pinning_required`;
+  revisar periodicamente alertas CodeQL/Dependabot/secret scanning.
+
+### OP-19 — Monitoramento externo e alertas (`PENDENTE DE DECISÃO HUMANA`)
+
+- **O que já existe no código (auditado em 16/12/2026):**
+  - `GET /api/health` público e mínimo (`{"status":"ok"}` ou
+    `{"status":"degraded"}`, HTTP 200/503, `no-store`), sem expor variáveis
+    ou configuração; verifica banco/conexão e devolve `503` se degradado.
+  - `audit()` grava `AuditLog` e nunca derruba a operação; há ações auditadas
+    para pagamentos (`payment.pix_order_created`, `payment.webhook_failed`,
+    `payments.reconciliation_run`), assinatura (`subscription.*`),
+    autenticação (`auth.*`) e IA (`ai.*`, envio, bloqueios, erro do provedor,
+    execução/recusa de ferramentas).
+  - Logs atuais são `console.error`/`console.warn` estruturados por prefixo
+    (`[cron/payments]`, `[mp/webhook]`, `[ai]`, `[billing]`, `[gmail/...]`,
+    `[forgot-password]`, `[health]`, `[app-error]`), com detalhes truncados e
+    sem tokens/senhas. O webhook audita falhas (`payment.webhook_failed` com
+    `topic`/`resourceId`/`transient`/`status`); o envio de e-mail loga
+    `[gmail/password-reset] envio recusado` com status/detalhe truncado.
+- **O que não existe:** logger/monitoramento dedicado, alertas automáticos
+  (e-mail/Slack/etc.), agregação de erros ou painel de status detalhado.
+  Com o plano Hobby, também não há alerta nativo de falha do cron.
+- **Decisão humana:** configurar um monitor de uptime externo (gratuito) em
+  `GET /api/health` com alerta em `503`, revisar periodicamente os logs da
+  Vercel (prefixos acima) e consultar `AuditLog` para `payment.webhook_failed`
+  em caso de cobrança não liberada. Nada foi contratado nem configurado nesta
+  missão.
 
 ## 5. Banco de dados, backup e dados de teste
 
@@ -290,12 +393,47 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   também foram corrigidos (PR #26).
 - **Decisão humana:** frequência do dump, local de guarda e se vale contratar
   retenção maior no Neon no futuro.
+- **Auditoria do Neon somente leitura (16/12/2026, sessão
+  `TRANSACTION READ ONLY`, nada alterado):**
+  - Production (`patient-dew-33597699`, branch `main`): PostgreSQL 18.7,
+    10,13 MB, 16 migrações ok, 32 tabelas, 67 FKs, 0 não validadas,
+    114 índices, 0 índices inválidos, 0 RLS, 1 conexão,
+    `max_connections=112`, extensão só `plpgsql`; papel atual
+    `rolsuper=false`, `rolcreatedb=true`, `rolcreaterole=true`,
+    `rolbypassrls=true`.
+  - Sandbox (`green-cloud-51888815`, branch `production`): PostgreSQL 18.7,
+    10,84 MB, 17 registros em `_prisma_migrations` (16 ok + 1 `rolled_back`
+    `20261214235000_gmail_mailbox`), 32 tabelas, 67 FKs, 114 índices,
+    `max_connections=901`.
+  - Ambos: **33 FKs sem índice de cobertura** (ex.: `Appointment(serviceId)`,
+    `Quote(customerId)`, `Payment(subscriptionId)→Subscription`,
+    `Payment(confirmedById)→User`), **0 grupos de índices duplicados**;
+    índices não-únicos com `idx_scan=0`: 43 em Production e 34 no sandbox
+    (estatísticas ainda novas); `current_setting('ssl')` reportou `"off"` na
+    sessão do `pg` (observação a confirmar com `sslmode=verify-full`; a
+    conexão não foi alterada).
+  - Projetos: `history_retention_seconds=21600` (6 h) nos dois,
+    `allowed_ips=[]`, `protected_branches_only=false`,
+    `block_public_connections=false`, `enable_logical_replication=false`,
+    `hipaa=false`; autoscaling de Production `0.25/0.25 CU`, sandbox
+    `0.25/2 CU`; `suspend_timeout_seconds=0`; branches principais
+    `protected=false`. Branches: Production `main`,
+    `preview-manageone-pr5-20261215`, `backup-prod-20261215`,
+    `verify-manageone-prod-migrations-20261215`; sandbox `production`,
+    `backup-sandbox-20261215`.
+  - **Avaliação:** índices sem cobertura e `idx_scan=0` são higiene de
+    performance (não bloqueiam backup nem lançamento); com o volume atual
+    (~336 linhas no sandbox) o benchmark não mostrou gargalo. Qualquer criação
+    ou remoção de índice exige migration e decisão humana; nada foi aplicado.
 
 ### OP-14 — Restrição de rede do Neon (`PENDENTE DE DECISÃO HUMANA`)
 
 - `allowed_ips` está vazio e `block_public_connections = false` nos dois
   projetos: qualquer cliente com a connection string pode conectar. A
   proteção principal continua sendo o segredo da connection string.
+- O papel atual tem `rolbypassrls=true` (padrão do Neon) e não há RLS nas
+  tabelas; o isolamento entre empresas depende do código da aplicação
+  (coberto por testes multi-tenant).
 - **Recomendação:** avaliar restrição de IP/private networking no Neon — em
   serverless (Vercel) isso exige configuração compatível; não foi alterado
   para não quebrar o acesso de Production/Preview.
@@ -338,19 +476,32 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 
 - **Código e testes locais (16/12/2026):** na `sandbox/mercadopago`
   (`f91a9cf`), `npm test` → 37 arquivos / **452 testes**; no branch da PR #24
-  (`fix/login-grace-access-rule`, commit `74ffb30`), `npm test` → 37 arquivos /
+  (`fix/login-grace-access-rule`, commit `74ffb30`), 37 arquivos /
   **457 testes** (novos testes de `hasModuleAccess`, da regressão `VENCIDA`
-  dentro da carência e da tela de assinatura), com `tsc --noEmit` e
-  `npm run lint` verdes. Ainda no branch da PR #24 (commit `66c4fa3`), também
-  foram verdes `npx prisma validate`, `npm run build` e
-  `npm audit --audit-level=high` (0 vulnerabilidades). Na `sandbox/mercadopago`,
-  a CI `validate` (audit, prisma validate, typecheck, lint e testes) e o CodeQL
-  estão verdes.
+  dentro da carência e da tela de assinatura); no branch da PR #27
+  (`test/cron-reconciliation-coverage`, `711672f`), 38 arquivos /
+  **471 testes** (19 testes novos do cron); no branch da PR #28
+  (`test/ai-service-coverage`, `bba6656`), 38 arquivos / **484 testes**
+  (32 testes novos da IA com mocks, sem chamadas pagas). `tsc --noEmit` e
+  `npm run lint` verdes em todos. Ainda no branch da PR #24 (commit `66c4fa3`),
+  também foram verdes `npx prisma validate`, `npm run build` e
+  `npm audit --audit-level=high` (0 vulnerabilidades). A PR #29
+  (`feat/launch-checklist`, `5f9348a`) mantém a base de 452 testes no branch
+  (o script `.mjs` do checklist é validado por `node --check`, harness e
+  `--tests --build`).
 - **CI:** PR #23 mergeada em `f91a9cf` com `validate`, CodeQL e Analyze verdes;
-  PR #24 (`0993b94`) com `validate`, CodeQL e Analyze verdes (aberta para
-  revisão, não mergeada).
-- **GitHub (15/12/2026):** CodeQL 0 abertos; secret scanning 0 abertos;
-  proteção de branch ativa em `main` e `sandbox/mercadopago`.
+  PRs #24 a #28 com `validate`, CodeQL e Analyze verdes (abertas para revisão,
+  não mergeadas); PR #29 com o alerta CodeQL de clear-text logging corrigido
+  em `5f9348a` e checks reconferidos após o push.
+- **GitHub (16/12/2026, auditoria somente leitura + endurecimentos
+  permitidos):** CodeQL 0 abertos; secret scanning 0 abertos; secret scanning
+  e push protection ativos; Dependabot + security updates ativos; 24 alertas
+  Dependabot abertos da `main` antiga (superseded pela PR #22);
+  `delete_branch_on_merge=true` aplicado; `allowed_actions=selected` (ações do
+  GitHub/verificadas), permissão padrão `read`; `main` e `sandbox/mercadopago`
+  protegidas com PR + `validate` strict + enforce_admins; flags de padrões
+  não-provedor/validity checks permanecem `disabled` (limitação de conta/plano
+  — ver OP-18).
 - **Preview:** validação funcional no commit `10ab7c7` (HTTP 152/152, UI
   43/43, fluxo do simulador de assinatura e limpeza) registrada em
   [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md);
@@ -368,16 +519,59 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   completo no `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` do branch da PR #24.
   Fixtures `pr24.*` removidas do sandbox (7 usuários `pv20261215.*`
   preservados) e bypass temporário revogado (0 bypasses; SSO mantido).
-- **Neon (somente leitura):** Production e sandbox com 16 migrações
-  aplicadas; índices de `Payment` (8), `Subscription` (6), `WebhookEvent` (5),
-  `PaymentReconciliationCursor` (1) e `Session` (4) presentes; 0 constraints
-  não validadas. Nenhuma migration, escrita ou exclusão foi executada.
+- **Neon (somente leitura, 15 e 16/12/2026):** Production e sandbox com 16
+  migrações aplicadas; índices de `Payment` (8), `Subscription` (6),
+  `WebhookEvent` (5), `PaymentReconciliationCursor` (1) e `Session` (4)
+  presentes; 0 constraints não validadas; 114 índices, 0 inválidos, 0 grupos
+  duplicados. A auditoria de 16/12/2026 (sessão `READ ONLY`) levantou 33 FKs
+  sem índice de cobertura, `idx_scan=0` em 43 (Production) e 34 (sandbox)
+  índices não-únicos, `history_retention_seconds=21600`, `allowed_ips` vazio,
+  `rolbypassrls=true` e `ssl` observado `off` na sessão do `pg` — detalhes na
+  OP-13. Nenhuma migration, escrita ou exclusão foi executada.
 - **Backup/restauração (16/12/2026):** rotina técnica validada com dados
   fictícios/sandbox e branch descartável (ver
   [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) §7): 31 tabelas,
   336 linhas, 67 FKs, 0 órfãos, hashes idênticos, criptografia autenticada
   rejeitando adulteração/senha errada, restauração total em ~2,5 s; sem
-  envolver Production. Correções nos scripts da VPS na PR #26.
+  envolver Production. Correções nos scripts da VPS na PR #26 (`cf7b543`,
+  checks verdes).
+- **Testes novos da missão 2:** `tests/cron-payments-route.test.ts` (19
+  testes; PR #27) cobre auth por `CRON_SECRET` (503 sem segredo, 401 com
+  credencial errada, Bearer/`x-cron-secret`), recorrência, cursor Pix
+  (avanço só após lote, compare-and-set), expiração e falhas; e
+  `tests/ai-service.test.ts` (32 testes; PR #28) cobre `askAi`, política
+  (prompt injection, cross-tenant, segredo), limites/cota, concorrência,
+  histórico, timeout, 429/5xx, JSON inválido, redação de segredos, guarda de
+  saída e isolamento — tudo com mocks, sem chamadas pagas.
+- **Performance (benchmark local isolado, 16/12/2026):** `EXPLAIN (ANALYZE,
+  BUFFERS)` + 5 execuções de 19 consultas representativas no Neon **sandbox**
+  somente leitura (`SELECT 1` ~13,9 ms de round-trip; planos de execução
+  0,03–1,73 ms; medianas 13,6–16,4 ms dominadas pela rede; planos usando
+  índice, com Seq Scan apenas em tabelas minúsculas). Volume atual: `AuditLog`
+  113, `CompanyModule` 56, `Session` 46, `Payment` 22. Build de produção
+  (`npm run build` na sandbox): `Compiled successfully in 7.6s`, First Load JS
+  compartilhado 103 kB, rotas dinâmicas ~103–121 kB (`/assinatura` 128 kB,
+  `/cadastro` e `/onboarding` 143–144 kB), único aviso `package.json#prisma`
+  depreciado (Prisma 7). **Nenhum gargalo comprovado no volume atual; nenhuma
+  correção de performance foi aplicada.**
+- **Checklist automatizado (PR #29, `5f9348a`):** `node
+  scripts/launch-checklist.mjs` (ou `npm run checklist:launch`) valida, sem
+  imprimir valores e sem alterar nada, variáveis obrigatórias (formato,
+  CNPJ/CPF, URL, segredo do cron etc.), provedor de e-mail, documentos
+  legais, banco/migrações/FKs, webhook, cron, health, higiene local de
+  segurança, testes (`--tests`) e build (`--build`); `--online` faz GET no
+  health, testa webhook sem assinatura e cron sem credencial (401), sem
+  chamar com segredo real. Estados `AUSENTE`/`PRESENTE`/`VALIDADO`/`FALHA`/
+  `PULADO`. Validado com env fictício + servidor HTTP mock + banco sandbox
+  somente leitura (`VAZAMENTOS=[]`), `--tests --build` (452 testes, typecheck,
+  lint e build; exit 0) e `--json`.
+- **Monitoramento (auditoria, sem alteração de código):** `/api/health`
+  mínimo, `AuditLog` via `audit()`, logs estruturados por prefixo; não há
+  logger dedicado nem alertas automáticos — decisão humana registrada na
+  OP-19.
+- **Organização do repositório:** 24 branches remotas (22 além de `main` e
+  `sandbox/mercadopago`): 9 já ancestrais + 5 de PRs antigas + 8 de PRs
+  abertas; `delete_branch_on_merge=true`; nada apagado — ver OP-12.
 - **Produção intocada:** o deployment de Production permanece
   `dpl_4bCeYsaRAUNjBmzQvbuTw9MkhmRd` (`https://manageone-six.vercel.app`,
   Ready). Nenhum deploy em Production, nenhuma alteração de env de Production
@@ -393,3 +587,4 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 - [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) — backup, restauração e RPO/RTO
 - [`docs/PREVIEW.md`](PREVIEW.md) — Preview isolada e proteção de acesso
 - [`docs/TESTES.md`](TESTES.md) — suíte automatizada e último resultado
+- [`docs/RELATORIO-PROGRESSO-MISSAO2.md`](RELATORIO-PROGRESSO-MISSAO2.md) — relatório consolidado da missão 2 (14 tópicos)

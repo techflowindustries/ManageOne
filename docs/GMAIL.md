@@ -151,6 +151,18 @@ Production nesta missão). Para conferir apenas nomes/escopos (sem valores):
 - Em caso de incidente (vazamento de credencial), revogar o cliente OAuth no
   Google Cloud, desconectar a caixa em `/admin/email`, trocar os segredos no
   painel da Vercel e reconectar — somente com autorização da responsável.
+- O checklist automatizado (`npm run checklist:launch`, PR #29) valida apenas
+  o **formato** das variáveis Gmail/SMTP (presença das 4 ou 5 variáveis,
+  `GMAIL_REDIRECT_URI` https terminando em `/api/admin/gmail/callback` e
+  `GMAIL_TOKEN_ENCRYPTION_KEY` com 32 bytes em Base64), sem enviar e-mail e
+  sem exibir valores; o envio real continua dependendo do teste manual da §6
+  (OP-16). A ausência de Gmail e SMTP aparece como item obrigatório
+  `AUSENTE` no checklist.
+- Falhas de envio pelo Gmail são registradas no log do servidor com o prefixo
+  `[gmail/password-reset] envio recusado` (status + detalhe truncado, sem
+  token); falhas de “Esqueci minha senha” também são logadas com o prefixo
+  `[forgot-password]` sem provedor/segredo. Não há alerta automático — ver
+  OP-19 em [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md).
 
 ## 10. Relacionados
 

@@ -29,6 +29,18 @@ na §7).
 - **Não há** rotina automática de dump para fora do Neon.
 - `allowed_ips` está vazio e `block_public_connections = false` nos dois
   projetos (ver OP-14 em [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md)).
+- **Auditoria somente leitura em 16/12/2026 (sessão `TRANSACTION READ ONLY`,
+  nada alterado):** Production com 10,13 MB, PostgreSQL 18.7, 16 migrações ok,
+  32 tabelas, 67 FKs (0 não validadas), 114 índices (0 inválidos, 0 grupos
+  duplicados), 0 RLS, 1 conexão, `max_connections=112`, papel atual
+  `rolsuper=false`/`rolcreatedb=true`/`rolcreaterole=true`/`rolbypassrls=true`;
+  sandbox com 10,84 MB, 17 registros em `_prisma_migrations` (16 ok + 1
+  `rolled_back`), 32 tabelas, 67 FKs, 114 índices, `max_connections=901`.
+  Em ambos: **33 FKs sem índice de cobertura** e índices não-únicos com
+  `idx_scan=0` (43 em Production, 34 no sandbox); `current_setting('ssl')`
+  reportou `"off"` na sessão do `pg` (observação a confirmar com
+  `sslmode=verify-full`). Esses pontos são higiene de performance/segurança e
+  não impedem o backup; as branches principais estão com `protected=false`.
 
 ## 2. Objetivo (RPO/RTO) — plano gratuito
 

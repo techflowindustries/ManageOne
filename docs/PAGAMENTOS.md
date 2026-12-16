@@ -240,6 +240,31 @@ mesma hora duas vezes, ou o webhook e o cron ao mesmo tempo, não soma período
 nem gera cobrança duplicada. Se precisar de garantia extra contra concorrência,
 rode o agendador a cada hora e evite disparar manualmente em paralelo.
 
+### Limitações conhecidas da conciliação (auditadas em 16/12/2026)
+
+- **Cadência diária no Hobby:** o cron nativo do `vercel.json` roda uma vez ao
+  dia (`0 6 * * *`, UTC). Uma falha de conciliação pode levar até ~24 h para
+  ser corrigida; para conciliar de hora em hora é necessário o agendador
+  externo descrito acima (decisão humana, OP-03).
+- **Cursor Pix:** o cursor persistente (`PaymentReconciliationCursor`) usa
+  keyset `(createdAt, id)`, lote de até 50 e `updateMany` compare-and-set; o
+  cursor **só avança depois de o lote ser concluído**. Falha no meio do lote
+  faz o próximo ciclo reprocessar a partir do mesmo ponto (idempotente, sem
+  duplicar período).
+- **Recorrência sem paginação persistente:** cada execução percorre até 50
+  assinaturas `CARD_RECURRING` por `updatedAt asc`; não há cursor nem
+  paginação entre execuções para essa varredura.
+- **Sem lock global:** duas execuções simultâneas (ex.: cron + disparo manual)
+  podem consultar o provedor em paralelo; a ativação idempotente impede
+  extensão dupla de período, mas não impede leituras duplicadas.
+- **Expiração de Pix:** orders `PENDENTE` só são marcadas `RECUSADO` quando
+  `processWebhook` retorna `pedido_pendente` e `pixExpiresAt + 2 h < now`.
+- **Cobertura:** a rota está coberta por 19 testes com mocks em
+  `tests/cron-payments-route.test.ts` (PR #27, `711672f` — auth por
+  `CRON_SECRET`/`x-cron-secret`, `503`/`401`, lote/cursor, compare-and-set,
+  concorrência, falhas do provedor, expiração e auditoria); branch com
+  **471 testes**. Nenhum teste chama o Mercado Pago real.
+
 ### Agendador
 
 O `vercel.json` já declara uma chamada diária à rota (`0 6 * * *`) — o plano
@@ -396,6 +421,11 @@ npm run build
   segredo).
 - `tests/payments-webhook.test.ts`, `tests/payments-api.test.ts`,
   `tests/payments-status.test.ts`: assinatura, corpo da Orders API e mapeamento.
+- `tests/cron-payments-route.test.ts` (PR #27, 19 testes): autenticação da
+  rota do cron, recorrência, cursor Pix, expiração, concorrência, falhas e
+  auditoria `payments.reconciliation_run` — com o provedor e o banco simulados.
+- `tests/ai-service.test.ts` (PR #28, 32 testes): não é de pagamento, mas cobre
+  a guarda de saída que impede a IA de confirmar ações financeiras.
 - Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais.
 
 ## 9. Rollback
@@ -419,6 +449,10 @@ npm run build
   ambiente — chave de teste com token de produção (ou o contrário) falha na
   tokenização.
 - Vercel Hobby é para uso não comercial; um produto pago exige plano compatível.
+- Conciliação: veja as limitações da seção 5 (cron diário pode atrasar a
+  correção de falha em até ~24 h; cursor Pix só avança após o lote; recorrência
+  sem paginação persistente; sem lock global — a idempotência protege contra
+  período duplicado).
 - Em 15/12/2026, no escopo Production da Vercel existem `MERCADOPAGO_ENV`,
   `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PUBLIC_KEY`,
   `MERCADOPAGO_WEBHOOK_SECRET`, `MERCADOPAGO_PIX_ORDERS_ENABLED` e
