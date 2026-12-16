@@ -9,6 +9,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const mocks = vi.hoisted(() => ({
+  config: {
+    APP_URL: "https://app.example",
+    IS_PREVIEW_DEPLOYMENT: false,
+    MERCADOPAGO_BILLING_READY: true,
+    MERCADOPAGO_WEBHOOK_URL: "https://app.example/api/webhooks/mercadopago",
+    MP_PREAPPROVAL_NOTIFICATION_URL_ENABLED: false,
+    PLAN_NAME: "ManageOne Completo",
+    MERCADOPAGO_ACCESS_TOKEN: "APP_USR-test-token",
+    MERCADOPAGO_API_BASE: "https://api.mercadopago.test",
+    MERCADOPAGO_TIMEOUT_MS: 5000,
+  },
   subscriptionFindUnique: vi.fn(),
   subscriptionUpdate: vi.fn(),
   subscriptionUpdateMany: vi.fn(),
@@ -26,6 +37,8 @@ const mocks = vi.hoisted(() => ({
   activatePayment: vi.fn(),
   updatePaymentProviderState: vi.fn(),
 }));
+
+vi.mock("@/lib/config", () => mocks.config);
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -67,6 +80,7 @@ const {
   cancelRecurringSubscription,
   reconcileRecurringSubscription,
   startRecurringSubscription,
+  syncPreapproval,
 } = await import("@/lib/payments/subscriptions");
 
 const NOW = new Date("2026-12-13T12:00:00.000Z");
@@ -92,6 +106,10 @@ function subscriptionRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  Object.assign(mocks.config, {
+    IS_PREVIEW_DEPLOYMENT: false,
+    MERCADOPAGO_BILLING_READY: true,
+  });
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   mocks.auditCreate.mockResolvedValue({});
@@ -328,6 +346,53 @@ describe("cancelRecurringSubscription", () => {
 
     expect(result.ok).toBe(false);
     expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+  });
+
+  it("não chama o provedor nem altera o banco quando o ambiente não está apto (R5)", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+      }),
+    );
+
+    const result = await cancelRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+  });
+
+  it("cancela localmente assinatura simulada do Preview sem chamar o provedor (R7)", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      subscriptionRow({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "preview_sim_sub_1",
+        providerStatus: "authorized",
+        currentPeriodEnd: inDays(15),
+      }),
+    );
+
+    const result = await cancelRecurringSubscription({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.updatePreapprovalStatus).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "subscription.preview_simulation_cancelled",
+        }),
+      }),
+    );
   });
 });
 
@@ -869,5 +934,100 @@ describe("reconcileRecurringSubscription", () => {
     expect(result.checked).toBe(1);
     expect(result.activated).toBe(1);
     expect(result.status).toBe("authorized");
+  });
+
+  it("não consulta o provedor quando o ambiente não está apto (R5)", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    const recurring = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+    });
+
+    const result = await reconcileRecurringSubscription(recurring as never);
+
+    expect(result).toEqual({ checked: 0, activated: 0, status: null });
+    expect(mocks.getPreapproval).not.toHaveBeenCalled();
+    expect(mocks.searchAuthorizedPayments).not.toHaveBeenCalled();
+  });
+
+  it("ignora assinatura simulada do Preview sem chamar o provedor (R7)", async () => {
+    const simulated = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "preview_sim_sub_1",
+      providerStatus: "authorized",
+    });
+
+    const result = await reconcileRecurringSubscription(simulated as never);
+
+    expect(result).toEqual({ checked: 0, activated: 0, status: "authorized" });
+    expect(mocks.getPreapproval).not.toHaveBeenCalled();
+    expect(mocks.searchAuthorizedPayments).not.toHaveBeenCalled();
+  });
+});
+
+describe("R5/R7: start, sync e apply não tocam no provedor indevidamente", () => {
+  it("start não busca nem cria preapproval quando o ambiente não está apto", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    mocks.subscriptionFindUnique.mockResolvedValue(subscriptionRow());
+
+    const result = await startRecurringSubscription({
+      companyId: "company_1",
+      payerEmail: "cliente@exemplo.com",
+      cardTokenId: "token-123456",
+      actorUserId: "user_1",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.searchPreapprovals).not.toHaveBeenCalled();
+    expect(mocks.createPreapproval).not.toHaveBeenCalled();
+  });
+
+  it("sync de assinatura simulada devolve o espelho local sem chamar o provedor", async () => {
+    const nextChargeAt = inDays(30);
+    const simulated = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "preview_sim_sub_1",
+      providerStatus: "authorized",
+      nextChargeAt,
+    });
+
+    const result = await syncPreapproval(simulated as never);
+
+    expect(result).toEqual({ status: "authorized", nextChargeAt, simulated: true });
+    expect(mocks.getPreapproval).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdate).not.toHaveBeenCalled();
+  });
+
+  it("sync de recorrência real é bloqueado quando o ambiente não está apto", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    const recurring = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "pre_1",
+      providerStatus: "authorized",
+    });
+
+    await expect(syncPreapproval(recurring as never)).rejects.toMatchObject({
+      code: "not_configured",
+    });
+    expect(mocks.getPreapproval).not.toHaveBeenCalled();
+  });
+
+  it("applyAuthorizedPayment ignora vínculo simulado antes de consultar o provedor", async () => {
+    const simulated = subscriptionRow({
+      billingMode: "CARD_RECURRING",
+      providerPreapprovalId: "preview_sim_sub_1",
+      providerStatus: "authorized",
+    });
+
+    const result = await applyAuthorizedPayment({
+      subscription: simulated as never,
+      authorizedPaymentId: "ap_1",
+      preapprovalStatus: "authorized",
+    });
+
+    expect(result).toEqual({ applied: false, reason: "preview_simulation" });
+    expect(mocks.getAuthorizedPayment).not.toHaveBeenCalled();
+    expect(mocks.activatePayment).not.toHaveBeenCalled();
   });
 });

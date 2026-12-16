@@ -105,7 +105,13 @@ export async function POST(request: NextRequest) {
   }
 
   // Credenciais existem (a assinatura já provou), mas nenhum recurso está ligado.
+  // Não grava `WebhookEvent` de propósito (a integração está desligada); o log
+  // abaixo é a única evidência de chegada para diagnóstico operacional.
   if (!MP_PIX_ORDERS_ENABLED && !MP_CARD_ONEOFF_ENABLED && !MP_CARD_RECURRING_ENABLED) {
+    console.warn(
+      "[mp/webhook] notificação ignorada: integração desativada",
+      normalizeTopic(type),
+    );
     return json({ ok: true, ignored: "integracao_desativada" });
   }
 

@@ -1,18 +1,15 @@
 # Checklist de lançamento — ManageOne
 
-Estado de referência: 16/12/2026 (horário de São Paulo), branch
-`sandbox/mercadopago` em `f91a9cf` (PR #23 mergeada), `main` ainda em `ff36a21`;
-PR #24 (correção da carência no login) aberta (`0993b94`), com checks verdes,
-validada em Preview isolada (49/49) e **não mergeada**. Após a missão 2, também
-estão abertas para revisão as PRs #25 (docs), #26 (scripts de backup da VPS),
-#27 (19 testes de cron), #28 (32 testes de IA) e #29 (checklist automatizado) —
-nenhuma foi mergeada. O consolidado da missão 2 está em
-[`docs/RELATORIO-PROGRESSO-MISSAO2.md`](RELATORIO-PROGRESSO-MISSAO2.md). Este documento lista o que foi verificado no
+Estado de referência: 16/12/2026 (horário de São Paulo). A branch
+`sandbox/mercadopago` está atualizada até `d63ec2a`: PRs #29 (checklist) e
+#30 (documentação da missão 2, incluindo o conteúdo da #25) foram integradas
+**somente à sandbox**. PR #31 (auditoria final do Mercado Pago) segue em revisão
+e ainda não foi integrada. A `main` permanece em `ff36a21`, com PR #22 aberta;
+PR #24 (correção da carência no login) também segue aberta. As PRs #26–#28
+continuam pendentes de revisão. Este documento lista o que foi verificado no
 código/infraestrutura e o que **depende de decisão ou ação humana** antes de
-abrir ao público. O checklist detalhado de pendências humanas está em
-[`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md). Nenhuma
-cobrança real, deploy em Production, migração em Production ou alteração de
-credenciais foi feita nesta etapa.
+abrir ao público. Nenhuma cobrança real, deploy em Production, migração em
+Production ou alteração de credenciais foi feita nesta etapa.
 
 ## 1. Bloqueadores para abrir ao público
 
@@ -20,10 +17,13 @@ credenciais foi feita nesta etapa.
 | --- | --- | --- |
 | Atualizar `main` com a `sandbox/mercadopago` | PR #22 aberta e `CLEAN` (188 arquivos/100 commits); **merge não autorizado nesta missão** | Responsável / revisão humana |
 | Revisar/mergear a PR #24 (correção da carência no login) | Aberta (`0993b94`, 10 arquivos), checks `validate`/CodeQL/Analyze verdes; validada em Preview isolada em 16/12/2026 (**49/49**) com a correção da tela `/assinatura` (`74ffb30`); não mergeada | Revisão humana |
-| Revisar/mergear as PRs #25 a #29 (docs, scripts de backup da VPS, testes de cron e de IA, checklist de lançamento) | Abertas e com checks verdes (`5f9348a` na #29 após corrigir alerta CodeQL); nenhuma mergeada | Revisão humana |
+| PRs #26–#28 (scripts de backup da VPS, testes de cron e IA) | Abertas; aguardam revisão | Revisão humana |
+| PR #31 (auditoria final Mercado Pago R5/R7) | Aberta; reconciliação documental e CI após atualização ainda pendentes | Revisão humana |
 | Recuperação de senha em Production (Gmail ou SMTP) | Nenhum provedor configurado em Production (`GMAIL_*`, `SMTP_*`, `SUPPORT_EMAIL` ausentes, verificado por nome em 15/12/2026) — “Esqueci minha senha” não envia e-mail; procedimento em [`docs/GMAIL.md`](GMAIL.md) | Responsável |
 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | Ausentes em Production; páginas legais exibem marcadores e aviso de rascunho | Responsável + revisão jurídica |
-| Cobrança Mercado Pago validada em sandbox/real | Código e testes com mocks aprovados; variáveis `MERCADOPAGO_*` existem em Production por nome (valores não lidos; flags não validadas nesta missão); falta validação ponta a ponta com credenciais de teste e decisão humana (OP-06/OP-17) | Responsável |
+| Cobrança Mercado Pago validada em sandbox/real | Preview funcional concluída; auditoria R5/R7 implementada na PR #31, ainda não integrada; nenhum pagamento real foi executado | Responsável |
+| Entrega do webhook de Production comprovada | Webhook cadastrado e segredo conferido; painel ainda sem entrega comprovada. Investigar aplicação/ambiente, URL, tópicos, evento e resultado de simulação/reenvio. Flags locais não explicam painel externo vazio | Responsável |
+| Conciliação diária comprovada em Production | Cron `0 6 * * *` configurado; falta comprovar execução `200` em Cron Jobs/logs e `AuditLog payments.reconciliation_run` | Responsável |
 | Plano da Vercel | Hobby é para uso não comercial; produto pago exige plano compatível | Responsável |
 | Backup/monitoramento do Neon e alertas de erro | Retenção nativa do Neon = 6h; existem branches pontuais `backup-prod-20261215`/`backup-sandbox-20261215`; a rotina de restauração foi validada tecnicamente em branch descartável em 16/12/2026 (sem Production) e os scripts da VPS foram corrigidos (PR #26), mas **não há dump automático de Production para fora do Neon** — ver [`docs/BACKUP-RECUPERACAO.md`](BACKUP-RECUPERACAO.md) | Responsável |
 | `SUPPORT_EMAIL` / `SUPPORT_WHATSAPP` reais | `SUPPORT_EMAIL` ausente em Production; `SUPPORT_WHATSAPP` ausente | Responsável |
@@ -263,11 +263,12 @@ de cobrar de verdade:
   foi validada em Preview própria em 16/12/2026 (49/49), mas os commits de
   documentação posteriores e este branch alteram somente markdown e não exigem
   novo deployment da aplicação.
-- Revisão/merge das PRs #22 (release `main`), #24 (fix do login) e #25 a #29
-  (docs, scripts de backup da VPS, testes de cron e IA, checklist) e decisão
-  sobre #14/#15 (superseded): ver
+- Revisão/merge da PR #22 (release para `main`), PR #24 (fix do login) e
+  PR #31 (auditoria final MP) ainda pendentes. PRs #29 e #30 foram integradas
+  somente à `sandbox/mercadopago`; a documentação da PR #25 foi incorporada
+  pela #30. PRs #26–#28 continuam abertas. As PRs #14/#15 permanecem
+  superseded e não foram alteradas. Ver
   [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md) OP-10/OP-11.
-  Nenhuma foi mergeada nem fechada.
 - Teste de carga real e benchmark em Production: o benchmark local de
   16/12/2026 foi executado apenas contra o Neon sandbox (somente leitura,
   dados fictícios) e o build foi local; não houve teste de carga nem medição
@@ -289,3 +290,24 @@ de cobrar de verdade:
   periódico de Production para guarda externa e o teste trimestral continuam
   dependendo da responsável (OP-13).
 - Revisão jurídica e preenchimento de dados empresariais/fiscais (OP-07/OP-08).
+
+
+## 7. Atualização da auditoria Mercado Pago — R5/R7 (16/12/2026)
+
+A PR #31 adiciona um gate único `MERCADOPAGO_BILLING_READY` para operações de
+provedor fora do checkout e no cron. Sem ambiente apto, cancelar, sincronizar,
+conciliar e iniciar recorrência não devem consultar nem alterar o provedor.
+O cron em Preview retorna `skipped: "preview"` sem acessar banco, provedor ou
+auditoria.
+
+As assinaturas simuladas `preview_sim_*` são tratadas localmente para cancelar,
+sincronizar e conciliar. Nos webhooks `subscription_authorized_payment` e
+`payment`, pode ocorrer um GET inicial do recurso notificado para identificar
+a assinatura; depois de reconhecer o vínculo simulado, não consulta
+preapproval, não busca cobranças adicionais e não aplica pagamento.
+
+A PR #31 reporta 537 testes aprovados, typecheck, ESLint, Prisma e build
+concluídos. A validação do CI precisa ser repetida após a reconciliação desta
+branch. Permanecem pendentes a comprovação das entregas do webhook e do cron em
+Production e qualquer teste financeiro real, que não foi autorizado nesta
+etapa. Nenhuma cobrança, deploy ou alteração em Production foi feita.

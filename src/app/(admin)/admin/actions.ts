@@ -8,6 +8,8 @@ import { audit } from "@/lib/audit";
 import { destroySession } from "@/lib/auth/manage-session";
 import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { notifyCompany } from "@/lib/services/notifications";
+import { MERCADOPAGO_BILLING_READY } from "@/lib/config";
+import { isPreviewSimulationId } from "@/lib/payments/preview-simulation";
 import {
   cancelNonRecurringSubscription,
   cancelRecurringSubscription,
@@ -19,6 +21,9 @@ import {
   isIdentityVerificationMethod,
   normalizeIdentityEvidence,
 } from "@/lib/privacy-identity";
+
+const PROVIDER_UNAVAILABLE_MESSAGE =
+  "A cobrança automática está indisponível por uma inconsistência na configuração do ambiente. Fale com o suporte.";
 
 /** Validade do link manual enviado pelo suporte (WhatsApp, telefone, etc.). */
 const MANUAL_RESET_TTL_HOURS = 24;
@@ -124,6 +129,11 @@ export async function adminCancelRecurringAction(
     return { error: "Esta empresa não possui cobrança recorrente." };
   }
 
+  const simulated = isPreviewSimulationId(subscription.providerPreapprovalId);
+  if (!simulated && !MERCADOPAGO_BILLING_READY) {
+    return { error: PROVIDER_UNAVAILABLE_MESSAGE };
+  }
+
   try {
     const result = await cancelRecurringSubscription({
       companyId,
@@ -132,24 +142,30 @@ export async function adminCancelRecurringAction(
     });
     if (!result.ok) return { error: result.reason };
 
-    await notifyCompany({
-      companyId,
-      type: "ASSINATURA",
-      title: "Cobrança automática cancelada",
-      message: subscription.currentPeriodEnd
-        ? `As cobranças futuras no cartão foram encerradas. Seu acesso continua até ${subscription.currentPeriodEnd.toLocaleDateString(
-            "pt-BR",
-            { timeZone: "America/Sao_Paulo" },
-          )}.`
-        : "As cobranças futuras no cartão foram encerradas.",
-      priority: "MEDIA",
-      link: "/assinatura",
-    });
+    if (!simulated) {
+      await notifyCompany({
+        companyId,
+        type: "ASSINATURA",
+        title: "Cobrança automática cancelada",
+        message: subscription.currentPeriodEnd
+          ? `As cobranças futuras no cartão foram encerradas. Seu acesso continua até ${subscription.currentPeriodEnd.toLocaleDateString(
+              "pt-BR",
+              { timeZone: "America/Sao_Paulo" },
+            )}.`
+          : "As cobranças futuras no cartão foram encerradas.",
+        priority: "MEDIA",
+        link: "/assinatura",
+      });
+    }
 
     revalidatePath("/admin");
     revalidatePath(`/admin/empresas/${companyId}`);
     revalidatePath("/assinatura");
-    return { success: "Cobrança recorrente cancelada. O acesso segue até o fim do período pago." };
+    return {
+      success: simulated
+        ? "Simulação local cancelada. Nenhuma cobrança foi enviada ao Mercado Pago."
+        : "Cobrança recorrente cancelada. O acesso segue até o fim do período pago.",
+    };
   } catch (error) {
     console.error(
       "[admin] falha ao cancelar recorrência",
@@ -229,10 +245,19 @@ export async function adminSyncRecurringAction(
     return { error: "Esta empresa não possui cobrança recorrente." };
   }
 
+  const simulated = isPreviewSimulationId(subscription.providerPreapprovalId);
+  if (!simulated && !MERCADOPAGO_BILLING_READY) {
+    return { error: PROVIDER_UNAVAILABLE_MESSAGE };
+  }
+
   try {
     const synced = await syncPreapproval(subscription);
     revalidatePath(`/admin/empresas/${companyId}`);
-    return { success: `Estado no provedor: ${synced.status ?? "desconhecido"}.` };
+    return {
+      success: synced.simulated
+        ? `Simulação local (sem provedor): ${synced.status ?? "desconhecido"}.`
+        : `Estado no provedor: ${synced.status ?? "desconhecido"}.`,
+    };
   } catch (error) {
     console.error("[admin] falha ao sincronizar recorrência", error instanceof Error ? error.message : "erro");
     return { error: "Não foi possível consultar o provedor agora." };
