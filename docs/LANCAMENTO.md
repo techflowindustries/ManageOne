@@ -1,9 +1,9 @@
 # Checklist de lançamento — ManageOne
 
-Estado de referência: 15/12/2026 (horário de São Paulo), branch
+Estado de referência: 16/12/2026 (horário de São Paulo), branch
 `sandbox/mercadopago` em `f91a9cf` (PR #23 mergeada), `main` ainda em `ff36a21`;
-PR #24 (correção da carência no login) aberta com checks verdes e **não
-mergeada**. Este documento lista o que foi verificado no
+PR #24 (correção da carência no login) aberta (`0993b94`), com checks verdes,
+validada em Preview isolada (49/49) e **não mergeada**. Este documento lista o que foi verificado no
 código/infraestrutura e o que **depende de decisão ou ação humana** antes de
 abrir ao público. O checklist detalhado de pendências humanas está em
 [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md). Nenhuma
@@ -15,7 +15,7 @@ credenciais foi feita nesta etapa.
 | Item | Estado | Quem resolve |
 | --- | --- | --- |
 | Atualizar `main` com a `sandbox/mercadopago` | PR #22 aberta e `CLEAN` (188 arquivos/100 commits); **merge não autorizado nesta missão** | Responsável / revisão humana |
-| Revisar/mergear a PR #24 (correção da carência no login) | Aberta, checks `validate`/CodeQL/Analyze verdes (6 arquivos); não mergeada | Revisão humana |
+| Revisar/mergear a PR #24 (correção da carência no login) | Aberta (`0993b94`, 10 arquivos), checks `validate`/CodeQL/Analyze verdes; validada em Preview isolada em 16/12/2026 (**49/49**) com a correção da tela `/assinatura` (`74ffb30`); não mergeada | Revisão humana |
 | Recuperação de senha em Production (Gmail ou SMTP) | Nenhum provedor configurado em Production (`GMAIL_*`, `SMTP_*`, `SUPPORT_EMAIL` ausentes, verificado por nome em 15/12/2026) — “Esqueci minha senha” não envia e-mail; procedimento em [`docs/GMAIL.md`](GMAIL.md) | Responsável |
 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | Ausentes em Production; páginas legais exibem marcadores e aviso de rascunho | Responsável + revisão jurídica |
 | Cobrança Mercado Pago validada em sandbox/real | Código e testes com mocks aprovados; variáveis `MERCADOPAGO_*` existem em Production por nome (valores não lidos; flags não validadas nesta missão); falta validação ponta a ponta com credenciais de teste e decisão humana (OP-06/OP-17) | Responsável |
@@ -37,9 +37,11 @@ credenciais foi feita nesta etapa.
   migrations em PostgreSQL descartável, constraints de vínculo por empresa, teste
   de concorrência de ativação, typecheck, lint e testes).
 - A PR #24 corrige a divergência do login (carência de
-  `SUBSCRIPTION_GRACE_DAYS`) centralizando a regra em `hasModuleAccess`; após o
-  merge, rodar novamente `npm test`/checks antes do deploy. Ela não foi mergeada
-  nesta missão.
+  `SUBSCRIPTION_GRACE_DAYS`) centralizando a regra em `hasModuleAccess`
+  (login, guards, shell, tela `/assinatura` e tela admin da empresa). Foi
+  validada em Preview isolada em 16/12/2026 (49/49 asserções, commit
+  `74ffb30`) e está aberta em `0993b94`; após o merge, rodar novamente
+  `npm test`/checks antes do deploy. Ela não foi mergeada nesta missão.
 - As 16 migrações **já estão aplicadas** no banco de produção e no sandbox
   (verificado em 15/12/2026: 16 aplicadas, 0 pendentes); ainda assim, conferir
   `npx prisma migrate status` antes do deploy.
@@ -141,16 +143,18 @@ de cobrar de verdade:
 ## 5. Verificações técnicas já executadas (15/12/2026)
 
 - `vitest run`: 37 arquivos / 452 testes aprovados na `sandbox/mercadopago`
-  (`f91a9cf`); 37 arquivos / **455 testes** no branch da PR #24
-  (`fix/login-grace-access-rule`, `66c4fa3`), com a regressão de
-  `hasModuleAccess`.
-- `tsc --noEmit`, `npm run lint`, `npx prisma validate`, `npx prisma generate` e
-  `npm run build`: OK no branch da PR #24 (`66c4fa3`); a CI `validate` da
-  `sandbox/mercadopago` cobre audit, Prisma validate, typecheck, lint e testes.
+  (`f91a9cf`); 37 arquivos / **457 testes** no branch da PR #24
+  (`fix/login-grace-access-rule`, `74ffb30`), com a regressão de
+  `hasModuleAccess`, o caso `VENCIDA` dentro da carência e a verificação da
+  tela de assinatura.
+- `tsc --noEmit` e `npm run lint`: OK no commit `74ffb30`; `npx prisma
+  validate`, `npx prisma generate` e `npm run build`: OK no commit `66c4fa3`.
+  A CI `validate` da `sandbox/mercadopago` cobre audit, Prisma validate,
+  typecheck, lint e testes.
 - `npm audit --audit-level=high`: 0 vulnerabilidades (sandbox e branch da PR
   #24).
 - CI: PR #23 mergeada em `f91a9cf` com `validate`, CodeQL e Analyze verdes;
-  PR #24 (aberta) com `validate`, CodeQL e Analyze verdes.
+  PR #24 (`0993b94`, aberta) com `validate`, CodeQL e Analyze verdes.
 - Neon (somente leitura, sem escrita/migração/exclusão):
   - Production `manageone` (`patient-dew-33597699`, branch `main`):
     PostgreSQL 18.7, 10 MB, 16 migrações aplicadas (0 pendentes), 32 tabelas,
@@ -180,8 +184,18 @@ de cobrar de verdade:
   (`dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`) — HTTP 152/152, UI 43/43 e fluxo do
   simulador — registrada em
   [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md);
-  bypass temporário revogado e proxy encerrado. Não houve novo deploy nesta
-  missão; a Preview continua nesse deployment.
+  bypass temporário revogado e proxy encerrado.
+- Preview da PR #24 (16/12/2026): dois deployments do branch
+  `fix/login-grace-access-rule` com `SUBSCRIPTION_GRACE_DAYS=5` apenas no
+  deployment — `dpl_83867ihHdHFJ51K1aQnUMtpF3Z4d` (`66c4fa3`) e
+  `dpl_D15u4jKZb9T5nPQaheVmYBZsrmgV` (`74ffb30`) — validados com fixtures
+  fictícias `pr24.*` no Neon sandbox: primeira execução 47/48, correção da
+  divergência de `VENCIDA` na tela `/assinatura` (`74ffb30`) e execução final
+  **49/49** (login, painel, `/assinatura`, guards de módulo, funcionário
+  restrito e `next` seguro). Fixtures `pr24.*` removidas, 7 usuários
+  `pv20261215.*` preservados e bypass temporário revogado (0 bypasses, SSO
+  ativo). Registro completo no `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` do branch
+  da PR #24.
 - Vercel Production: deployment `dpl_4bCeYsaRAUNjBmzQvbuTw9MkhmRd`
   (`https://manageone-six.vercel.app`) permanece Ready; variáveis do escopo
   Production apenas conferidas por nome/escopo (valores não lidos) e não
@@ -191,9 +205,10 @@ de cobrar de verdade:
 
 ## 6. Pendências que não puderam ser executadas nesta etapa
 
-- Validação em Preview dos commits posteriores a `10ab7c7`: a Preview segue no
-  deployment de `10ab7c7`; a PR #24 e os commits de documentação não foram
-  implantados nem revalidados em Preview (sem novo deploy nesta missão).
+- Validação em Preview do próprio branch de documentação (PR #25): a PR #24
+  foi validada em Preview própria em 16/12/2026 (49/49), mas os commits de
+  documentação posteriores e este branch alteram somente markdown e não exigem
+  novo deployment da aplicação.
 - Revisão/merge das PRs #22 (release `main`) e #24 (fix do login) e decisão
   sobre #14/#15 (superseded): ver
   [`docs/PENDENCIAS-OPERACIONAIS.md`](PENDENCIAS-OPERACIONAIS.md) OP-10/OP-11.

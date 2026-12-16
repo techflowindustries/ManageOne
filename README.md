@@ -167,7 +167,7 @@ npm run typecheck
 npm run build
 ```
 
-A suíte tem 37 arquivos: 452 testes na `sandbox/mercadopago` (`f91a9cf`) e 455 no branch da PR #24 (correção da regra de acesso no login). Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de perfil e módulos, proteção contra redirecionamento aberto, IP confiável, escape de CSV, intervalos de relatório, schemas de validação, limite mensal da IA, regras de transição de agendamento, paginação e valores monetários, regras puras de pagamento (status, ambiente, webhook, recorrência, conciliação), criptografia do token Gmail e regras de verificação LGPD. Detalhes em [docs/TESTES.md](docs/TESTES.md).
+A suíte tem 37 arquivos: 452 testes na `sandbox/mercadopago` (`f91a9cf`) e 457 no branch da PR #24 (correção da regra de acesso no login, validada em Preview isolada). Os testes cobrem formatação de dinheiro/datas no fuso de São Paulo, regras de perfil e módulos, proteção contra redirecionamento aberto, IP confiável, escape de CSV, intervalos de relatório, schemas de validação, limite mensal da IA, regras de transição de agendamento, paginação e valores monetários, regras puras de pagamento (status, ambiente, webhook, recorrência, conciliação), criptografia do token Gmail e regras de verificação LGPD. Detalhes em [docs/TESTES.md](docs/TESTES.md).
 
 ---
 

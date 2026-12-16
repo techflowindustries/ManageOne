@@ -34,10 +34,12 @@ Regras aplicadas em `src/lib/payments/billing-rules.ts`:
   vencido, com tolerância opcional de `SUBSCRIPTION_GRACE_DAYS` (0–30). `0`
   mantém o comportamento histórico: bloqueia exatamente no vencimento.
 - `hasModuleAccess` (introduzida na PR #24, aberta): regra única usada pelo
-  login, por `requireActiveSubscription` e pelo shell — exige
-  `status === "ATIVA"` **e** `hasActiveAccess(subscription, now, graceDays)`.
-  Evita que o login mande o cliente para `/assinatura` durante a carência
-  enquanto os módulos já estão liberados.
+  login, por `requireActiveSubscription`, pelo shell, pela tela `/assinatura` e
+  pela tela admin da empresa — exige `status === "ATIVA"` **e**
+  `hasActiveAccess(subscription, now, graceDays)`. Evita que o login mande o
+  cliente para `/assinatura` durante a carência enquanto os módulos já estão
+  liberados, e que a tela `/assinatura` mostre acesso ativo para assinatura
+  `VENCIDA` ainda dentro da tolerância.
 - `isRecurringActive`: exige `billingMode = CARD_RECURRING`,
   `providerPreapprovalId` e `providerStatus = authorized`.
 
@@ -384,7 +386,8 @@ npm run build
 
 - `tests/payments-billing.test.ts`: renovação mensal (fim de mês, bissexto),
   tolerância, exclusividade de modo, próxima cobrança e `hasModuleAccess`
-  (regressão da carência no login/sessão/shell; PR #24 — 455 testes no branch).
+  (regressão da carência no login/sessão/shell e na tela `/assinatura`,
+  inclusive `VENCIDA` dentro da tolerância; PR #24 — 457 testes no branch).
 - `tests/payments-subscriptions.test.ts`: criar/cancelar/aplicar/reconciliar com
   banco e provedor simulados — inclusive recusa de `processed` sem pagamento
   aprovado e proteção contra cobrança dupla.

@@ -1,7 +1,10 @@
 # Pendências operacionais — ManageOne
 
-Estado de referência: **15/12/2026** (horário de São Paulo), branch
+Estado de referência: **16/12/2026** (horário de São Paulo), branch
 `sandbox/mercadopago` em `f91a9cf` (PR #23 mergeada), `main` em `ff36a21`.
+Atualização de 16/12/2026: a PR #24 foi validada em Preview isolada
+(49/49 asserções), com correção da tela `/assinatura` no commit `74ffb30`;
+ver §7.
 Este documento reúne **apenas o que depende de pessoa, credencial, decisão
 humana ou serviço externo** — não é uma lista de tarefas de código.
 
@@ -212,11 +215,11 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 
 ### OP-10 — Revisão/merge de PRs (`PENDENTE DE DECISÃO HUMANA`)
 
-| PR | Estado em 15/12/2026 | Ação humana |
+| PR | Estado em 16/12/2026 | Ação humana |
 | --- | --- | --- |
 | #22 `main` ← `sandbox/mercadopago` (release) | ABERTA, `CLEAN`, 188 arquivos/100 commits | Revisar e fazer o merge quando aprovado; **não foi mergeada nesta missão** |
 | #23 `docs/validacao-funcional-preview-20261215` → `sandbox/mercadopago` | **MERGEADA** em `f91a9cf`; checks verdes | nada a fazer |
-| #24 `fix/login-grace-access-rule` → `sandbox/mercadopago` | ABERTA; `validate`, CodeQL e Analyze verdes; 6 arquivos | Revisar e mergear (corrige divergência da carência no login; ver detalhes na PR) |
+| #24 `fix/login-grace-access-rule` → `sandbox/mercadopago` | ABERTA (`0993b94`, `CLEAN`); 10 arquivos; `validate`, CodeQL e Analyze verdes; validada em Preview isolada em 16/12/2026 — 49/49 asserções, com correção da tela `/assinatura` (`74ffb30`) e registro em `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` no próprio branch | Revisar e mergear quando aprovado; **não foi mergeada nesta missão** |
 
 - A `main` local/remota permanece em `ff36a21` — **não foi modificada**.
 - Após o merge da #22, a `main` passa a ter `nodemailer ^10.6.7`,
@@ -325,25 +328,38 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 
 ## 7. O que já está concluído e validado (não é pendência)
 
-- **Código e testes locais (15/12/2026):** na `sandbox/mercadopago`
+- **Código e testes locais (16/12/2026):** na `sandbox/mercadopago`
   (`f91a9cf`), `npm test` → 37 arquivos / **452 testes**; no branch da PR #24
-  (`fix/login-grace-access-rule`, commit `66c4fa3`), `npm test` → 37 arquivos /
-  **455 testes** (novos testes de `hasModuleAccess`). No branch da PR #24,
-  também verdes: `tsc --noEmit`, `npm run lint`, `npx prisma validate`,
-  `npm run build` e `npm audit --audit-level=high` (0 vulnerabilidades). Na
-  `sandbox/mercadopago`, a CI `validate` (audit, prisma validate, typecheck,
-  lint e testes) e o CodeQL estão verdes.
+  (`fix/login-grace-access-rule`, commit `74ffb30`), `npm test` → 37 arquivos /
+  **457 testes** (novos testes de `hasModuleAccess`, da regressão `VENCIDA`
+  dentro da carência e da tela de assinatura), com `tsc --noEmit` e
+  `npm run lint` verdes. Ainda no branch da PR #24 (commit `66c4fa3`), também
+  foram verdes `npx prisma validate`, `npm run build` e
+  `npm audit --audit-level=high` (0 vulnerabilidades). Na `sandbox/mercadopago`,
+  a CI `validate` (audit, prisma validate, typecheck, lint e testes) e o CodeQL
+  estão verdes.
 - **CI:** PR #23 mergeada em `f91a9cf` com `validate`, CodeQL e Analyze verdes;
-  PR #24 com `validate`, CodeQL e Analyze verdes (aberta para revisão, não
-  mergeada).
+  PR #24 (`0993b94`) com `validate`, CodeQL e Analyze verdes (aberta para
+  revisão, não mergeada).
 - **GitHub (15/12/2026):** CodeQL 0 abertos; secret scanning 0 abertos;
   proteção de branch ativa em `main` e `sandbox/mercadopago`.
 - **Preview:** validação funcional no commit `10ab7c7` (HTTP 152/152, UI
   43/43, fluxo do simulador de assinatura e limpeza) registrada em
   [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md);
-  bypass temporário revogado e proxy encerrado. O commit `f91a9cf` é apenas
-  documentação posterior; a Preview permanece no deployment de `10ab7c7` e
-  não foi feito novo deploy.
+  bypass temporário revogado e proxy encerrado.
+- **Preview da PR #24 (16/12/2026):** o branch `fix/login-grace-access-rule`
+  foi implantado em Preview isolada com `SUBSCRIPTION_GRACE_DAYS=5` apenas no
+  deployment (`dpl_83867ihHdHFJ51K1aQnUMtpF3Z4d` em `66c4fa3` e
+  `dpl_D15u4jKZb9T5nPQaheVmYBZsrmgV` em `74ffb30`) e validado com dados
+  fictícios `pr24.*` no Neon sandbox: login, painel, `/assinatura` e guards de
+  módulo nos cenários ativa, carência, fora da carência, vencida, cancelada,
+  suspensa, pendente e sem período, além de funcionário com módulo restrito e
+  `next` seguro. A primeira execução (47/48) encontrou divergência na tela
+  `/assinatura` para `VENCIDA` dentro da carência; a correção `74ffb30` alinhou
+  a tela a `hasModuleAccess` e a execução final passou **49/49**. Registro
+  completo no `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` do branch da PR #24.
+  Fixtures `pr24.*` removidas do sandbox (7 usuários `pv20261215.*`
+  preservados) e bypass temporário revogado (0 bypasses; SSO mantido).
 - **Neon (somente leitura):** Production e sandbox com 16 migrações
   aplicadas; índices de `Payment` (8), `Subscription` (6), `WebhookEvent` (5),
   `PaymentReconciliationCursor` (1) e `Session` (4) presentes; 0 constraints

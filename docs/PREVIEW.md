@@ -149,6 +149,10 @@ comando; esse segredo persiste até ser revogado em **Settings → Deployment
 Protection**. Revogue-o quando terminar os testes e nunca o copie para issues,
 relatórios ou Git.
 
+Para testar uma variável diferente sem alterar o escopo Preview do projeto
+(ex.: `SUBSCRIPTION_GRACE_DAYS`), use `vercel deploy --env NOME=valor`: a
+variável vale somente naquele deployment e o escopo do projeto fica intacto.
+
 ## 5. O que acontece se algo estiver errado
 
 | Situação | Comportamento |
@@ -162,12 +166,25 @@ Resultado da validação funcional realizada em 15/12/2026 (Preview do commit
 `10ab7c7`, perfis, isolamento, pagamentos/assinaturas e limpeza):
 [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md).
 
-O deployment validado é `dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`
-(<https://manageone-jwvfl3yug-menu-flow1.vercel.app>). Em 15/12/2026 a
-`sandbox/mercadopago` avançou para `f91a9cf` apenas com documentação (PR #23) e
-a PR #24 (correção do login) está aberta; **nenhum novo deploy foi feito** e a
-Preview continua nesse deployment, com o bypass temporário revogado. Depois do
-merge da PR #24 será necessário novo deployment e nova validação.
+O deployment validado em 15/12/2026 é `dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`
+(<https://manageone-jwvfl3yug-menu-flow1.vercel.app>).
+
+Em 16/12/2026 o branch da PR #24 (`fix/login-grace-access-rule`) foi validado
+em Previews próprias com `SUBSCRIPTION_GRACE_DAYS=5` aplicada **somente ao
+deployment** (`vercel deploy --env SUBSCRIPTION_GRACE_DAYS=5`; o projeto não
+tem Git conectado, então não se usa `vercel env add --git-branch`):
+
+| Deployment | Commit | Resultado |
+| --- | --- | --- |
+| `dpl_83867ihHdHFJ51K1aQnUMtpF3Z4d` (<https://manageone-1ydbs1kor-menu-flow1.vercel.app>) | `66c4fa3` | 47/48 — revelou divergência de `VENCIDA` na tela `/assinatura` |
+| `dpl_D15u4jKZb9T5nPQaheVmYBZsrmgV` (<https://manageone-hysl73ln2-menu-flow1.vercel.app>) | `74ffb30` | **49/49** asserções, 0 falhas |
+
+O SSO permaneceu ativo nos dois deployments; o Protection Bypass for
+Automation temporário foi revogado ao final (0 bypasses) e as fixtures
+`pr24.*` foram removidas do Neon sandbox (os 7 usuários `pv20261215.*` foram
+preservados). O registro completo está no `docs/VALIDACAO-FUNCIONAL-PREVIEW.md`
+do branch da PR #24. Depois do merge da PR #24 será necessário novo deployment
+e nova validação no ambiente de destino.
 
 ## 6. Depois dos testes
 
