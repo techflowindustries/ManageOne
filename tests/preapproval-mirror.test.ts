@@ -34,16 +34,14 @@ describe("mirrorPreapprovalState compare-and-set", () => {
     vi.resetAllMocks();
   });
 
-  it("rele a assinatura quando status de provedor ou cancelamento muda concorrentemente", async () => {
+  it("não reaplica resposta antiga quando status ou cancelamento muda concorrentemente", async () => {
     const stale = subscription();
     const newer = subscription({
       providerStatus: "cancelled",
       cancelAtPeriodEnd: true,
       cancelledAt: new Date("2026-12-16T10:00:00.000Z"),
     });
-    mocks.updateMany
-      .mockResolvedValueOnce({ count: 0 })
-      .mockResolvedValueOnce({ count: 1 });
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
     mocks.findUnique.mockResolvedValueOnce(newer);
 
     const result = await mirrorPreapprovalState({
@@ -54,16 +52,12 @@ describe("mirrorPreapprovalState compare-and-set", () => {
       now: new Date("2026-12-16T12:00:00.000Z"),
     });
 
-    expect(result).toBe(true);
-    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(result).toBe(false);
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
     expect(mocks.updateMany.mock.calls[0][0].where).toMatchObject({
       providerStatus: "authorized",
       cancelAtPeriodEnd: false,
-    });
-    expect(mocks.updateMany.mock.calls[1][0].where).toMatchObject({
-      providerStatus: "cancelled",
-      cancelAtPeriodEnd: true,
-      cancelledAt: newer.cancelledAt,
+      cancelledAt: null,
     });
   });
 });
