@@ -19,7 +19,8 @@
     "admin:create": "tsx scripts/create-admin.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "checklist:launch": "node scripts/launch-checklist.mjs"
   },
   "prisma": {
     "seed": "tsx scripts/seed-demo.ts"
