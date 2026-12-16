@@ -54,11 +54,21 @@ vi.mock("@/lib/payments/mercadopago/client", () => ({
   MercadoPagoError: class MercadoPagoError extends Error {
     status: number | null;
     code: string | null;
-    constructor(message: string, status: number | null = null, code: string | null = null) {
+    requestId: string | null;
+    responseBody: unknown;
+    constructor(
+      message: string,
+      status: number | null = null,
+      code: string | null = null,
+      requestId: string | null = null,
+      responseBody: unknown = null,
+    ) {
       super(message);
       this.name = "MercadoPagoError";
       this.status = status;
       this.code = code;
+      this.requestId = requestId;
+      this.responseBody = responseBody;
     }
   },
 }));
@@ -76,6 +86,8 @@ vi.mock("@/lib/payments/subscriptions", () => ({
 }));
 vi.mock("@/lib/payments/webhook-processor", () => ({ processWebhook: mocks.processWebhook }));
 vi.mock("@/lib/payments/activate", () => ({ activatePayment: mocks.activatePayment }));
+
+const { MercadoPagoError } = await import("@/lib/payments/mercadopago/client");
 
 const {
   cancelNonRecurringAction,
@@ -210,6 +222,37 @@ describe("checkout Pix (Orders API)", () => {
         entityId: "pay_1",
       }),
     );
+  });
+
+  it("preserva order e transação retornadas junto de HTTP 402 para conciliação", async () => {
+    mocks.config.MP_PIX_ORDERS_ENABLED = true;
+    mocks.createPixOrder.mockRejectedValue(
+      new MercadoPagoError(
+        "The following transactions failed",
+        402,
+        "provider_error",
+        "mp-request-123",
+        {
+          errors: [{ code: "failed", details: ["PAY01M9ZWHPWZWHBJAZ5K002GKQXB: processing_error"] }],
+          data: { id: "ORD01M9ZWHPWPX1XJE9CM0SH7GQBV" },
+        },
+      ),
+    );
+
+    const result = await createPixOrderAction({}, new FormData());
+
+    expect(result.error).toContain("mp-request-123");
+    expect(mocks.paymentUpdate).toHaveBeenCalledWith({
+      where: { id: "pay_1" },
+      data: expect.objectContaining({
+        status: "RECUSADO",
+        providerOrderId: "ORD01M9ZWHPWPX1XJE9CM0SH7GQBV",
+        providerPaymentId: "PAY01M9ZWHPWZWHBJAZ5K002GKQXB",
+        providerStatus: "failed",
+        providerStatusDetail: "processing_error",
+      }),
+    });
+    expect(mocks.paymentDelete).not.toHaveBeenCalled();
   });
 
   it("recusa gerar Pix quando a empresa está no cartão recorrente ativo", async () => {

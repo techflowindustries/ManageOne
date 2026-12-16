@@ -70,13 +70,49 @@ function unavailableMessage(fallback: string): string {
     : fallback;
 }
 
+function extractProviderPixFailure(error: MercadoPagoError): {
+  orderId: string;
+  paymentId: string | null;
+  statusDetail: string | null;
+} | null {
+  if (error.status !== 402 || !error.responseBody || typeof error.responseBody !== "object") return null;
+  const body = error.responseBody as {
+    data?: { id?: unknown };
+    errors?: Array<{ details?: unknown[] }>;
+  };
+  const orderId = typeof body.data?.id === "string" ? body.data.id : null;
+  if (!orderId) return null;
+
+  let paymentId: string | null = null;
+  let statusDetail: string | null = null;
+  for (const providerError of body.errors ?? []) {
+    for (const detail of providerError.details ?? []) {
+      if (typeof detail !== "string") continue;
+      const match = detail.match(/^([A-Z0-9_-]+):\s*([a-z_]+)$/i);
+      if (match) {
+        paymentId = match[1];
+        statusDetail = match[2];
+        break;
+      }
+    }
+    if (paymentId) break;
+  }
+
+  return { orderId, paymentId, statusDetail };
+}
+
 function describeProviderError(error: unknown): string {
   if (error instanceof MercadoPagoError) {
     if (error.status === 401 || error.status === 403) {
       return "O provedor recusou a credencial do servidor. Fale com o suporte.";
     }
-    if (error.status === 400 || error.status === 402 || error.status === 422) {
-      return `O provedor recusou a solicitação: ${error.message}`;
+    if (error.status === 402) {
+      return error.requestId
+        ? `O Mercado Pago não conseguiu processar a transação. Referência de suporte: ${error.requestId}.`
+        : "O Mercado Pago não conseguiu processar a transação. Não gere outra cobrança antes de conferir o status no provedor.";
+    }
+    if (error.status === 400 || error.status === 422) {
+      return "O Mercado Pago recusou os dados enviados. Fale com o suporte antes de tentar novamente.";
     }
     if (error.code === "timeout") {
       return "O Mercado Pago não respondeu a tempo. Tente novamente em instantes.";
@@ -271,7 +307,27 @@ export async function createPixOrderAction(
       error instanceof MercadoPagoError &&
       (error.code === "timeout" || error.code === "network_error" || (error.status ?? 0) >= 500);
 
-    if (uncertain) {
+    const providerFailure =
+      error instanceof MercadoPagoError ? extractProviderPixFailure(error) : null;
+
+    if (providerFailure) {
+      // A API devolveu uma order e uma transação mesmo com HTTP 402.
+      // Preserva ambos os IDs para consulta posterior; apagar o Payment local
+      // faria a order ficar órfã e impediria a conciliação pelo webhook.
+      await db.payment
+        .update({
+          where: { id: payment.id },
+          data: {
+            status: "RECUSADO",
+            providerOrderId: providerFailure.orderId,
+            providerPaymentId: providerFailure.paymentId,
+            providerStatus: "failed",
+            providerStatusDetail: providerFailure.statusDetail,
+            notes: "Order Pix retornada com falha de processamento; consultar no Mercado Pago antes de nova tentativa.",
+          },
+        })
+        .catch(() => undefined);
+    } else if (uncertain) {
       await db.payment
         .update({
           where: { id: payment.id },
@@ -282,11 +338,23 @@ export async function createPixOrderAction(
       await db.payment.delete({ where: { id: payment.id } }).catch(() => undefined);
     }
 
-    console.error("[billing] falha ao criar order Pix", error instanceof Error ? error.message : "erro");
+    console.error(
+      "[billing] falha ao criar order Pix",
+      JSON.stringify({
+        httpStatus: error instanceof MercadoPagoError ? error.status : null,
+        providerOrderId: providerFailure?.orderId ?? null,
+        providerPaymentId: providerFailure?.paymentId ?? null,
+        providerStatusDetail: providerFailure?.statusDetail ?? null,
+        providerRequestId: error instanceof MercadoPagoError ? error.requestId : null,
+        uncertain,
+      }),
+    );
     return {
-      error: uncertain
-        ? "O Mercado Pago não confirmou a criação da cobrança. Aguarde alguns instantes e verifique antes de gerar outra — isso evita cobrança duplicada."
-        : describeProviderError(error),
+      error: providerFailure
+        ? describeProviderError(error)
+        : uncertain
+          ? "O Mercado Pago não confirmou a criação da cobrança. Aguarde alguns instantes e verifique antes de gerar outra — isso evita cobrança duplicada."
+          : describeProviderError(error),
     };
   }
 }
