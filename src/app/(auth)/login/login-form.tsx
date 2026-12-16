@@ -31,13 +31,14 @@ export function LoginForm({ next, notice }: { next?: string; notice?: string }) 
 
       <input type="hidden" name="next" value={next ?? ""} />
 
-      <Field label="E-mail" htmlFor="email" error={state.fieldErrors?.email}>
+      <Field label="E-mail ou usuário" htmlFor="email" error={state.fieldErrors?.email}>
         <Input
           id="email"
           name="email"
-          type="email"
-          autoComplete="email"
-          inputMode="email"
+          type="text"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
           placeholder="voce@empresa.com.br"
           required
           autoFocus

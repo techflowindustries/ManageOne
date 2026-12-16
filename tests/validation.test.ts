@@ -52,6 +52,21 @@ describe("loginSchema", () => {
     expect(parsed.success).toBe(false);
     expect(loginSchema.safeParse({ email: "ana@example.com", password: "a".repeat(200) }).success).toBe(true);
   });
+
+  it("aceita e-mail e também identificador simples de administrador", () => {
+    expect(loginSchema.safeParse({ email: "ana@example.com", password: "x" }).success).toBe(true);
+    expect(loginSchema.safeParse({ email: "adm", password: "x" }).success).toBe(true);
+    expect(loginSchema.safeParse({ email: "ADM", password: "x" })).toMatchObject({
+      success: true,
+      data: { email: "adm" },
+    });
+  });
+
+  it("rejeita identificadores com espaços ou caracteres inválidos", () => {
+    expect(loginSchema.safeParse({ email: "a b", password: "x" }).success).toBe(false);
+    expect(loginSchema.safeParse({ email: "adm!", password: "x" }).success).toBe(false);
+    expect(loginSchema.safeParse({ email: "", password: "x" }).success).toBe(false);
+  });
 });
 
 describe("forgotPasswordSchema", () => {

@@ -1,7 +1,24 @@
 import { z } from "zod";
 
+/**
+ * Identificador de login: e-mail (contas comuns) ou usuário simples
+ * (ex.: "adm"), usado apenas por contas administrativas criadas pelo servidor.
+ * Cadastro e recuperação de senha continuam exigindo e-mail válido.
+ */
+const loginIdentifierSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1, "Informe seu e-mail ou usuário.")
+  .max(200, "Identificador inválido.")
+  .refine(
+    (value) =>
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^[a-z0-9._-]{2,64}$/.test(value),
+    "Informe um e-mail ou usuário válido.",
+  );
+
 export const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Informe um e-mail válido."),
+  email: loginIdentifierSchema,
   // Limite máximo evita que payloads gigantes cheguem ao scrypt (custo de CPU/memória).
   password: z.string().min(1, "Informe sua senha.").max(200, "Senha inválida."),
 });
