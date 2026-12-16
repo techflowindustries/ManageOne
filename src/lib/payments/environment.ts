@@ -141,3 +141,50 @@ export function describeMercadoPagoEnvironment(status: MercadoPagoEnvironmentSta
   if (!status.environment) return "não declarado";
   return status.environment === "test" ? "sandbox (teste)" : "produção";
 }
+
+export type ProviderOperationBlockReason =
+  | "preview_blocked"
+  | "environment_not_ready"
+  | "feature_disabled";
+
+export type ProviderOperationGateInput = {
+  /** Ambiente declarado + credenciais + (não é Preview com credencial de produção). */
+  billingReady: boolean;
+  isPreviewDeployment: boolean;
+  /**
+   * Preview de teste pode cancelar/sincronizar uma assinatura real do sandbox;
+   * o cron de conciliação nunca roda em Preview (`false`/omitido).
+   */
+  allowInPreview?: boolean;
+  /** Quando informado, exige que a flag efetiva do recurso esteja ligada. */
+  featureEnabled?: boolean;
+};
+
+export type ProviderOperationGateResult =
+  | { allowed: true }
+  | { allowed: false; reason: ProviderOperationBlockReason };
+
+/**
+ * Portão único para operações que consultam ou alteram o provedor fora do
+ * checkout (cancelar, sincronizar, conciliar/cron).
+ *
+ * - Preview com credencial de produção já chega aqui com `billingReady=false`
+ *   (`preview_requires_test`); o cron ainda é bloqueado em qualquer Preview.
+ * - Sem `billingReady` (ambiente ausente/inválido ou credencial faltando),
+ *   nenhuma chamada ao provedor deve acontecer.
+ * - `featureEnabled=false` desliga a rotina daquele recurso.
+ */
+export function evaluateProviderOperationGate(
+  input: ProviderOperationGateInput,
+): ProviderOperationGateResult {
+  if (input.isPreviewDeployment && !input.allowInPreview) {
+    return { allowed: false, reason: "preview_blocked" };
+  }
+  if (!input.billingReady) {
+    return { allowed: false, reason: "environment_not_ready" };
+  }
+  if (input.featureEnabled === false) {
+    return { allowed: false, reason: "feature_disabled" };
+  }
+  return { allowed: true };
+}

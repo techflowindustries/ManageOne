@@ -17,6 +17,15 @@ produção.** Isso é garantido em duas camadas:
 Assim, mesmo que alguém esqueça de separar uma variável, a Preview para — em vez
 de gravar/cobrar em produção.
 
+3. **Operações fora do checkout (R5/R7):** start/cancelar/sincronizar/conciliar
+   exigem `MERCADOPAGO_BILLING_READY` (`src/lib/payments/environment.ts`), o cron
+   é sempre ignorado em Preview (`200 {"ok":true,"skipped":"preview"}`, sem tocar
+   banco/provedor/auditoria) e assinaturas simuladas com prefixo `preview_sim_*`
+   são tratadas localmente. Nos webhooks de `subscription_authorized_payment` e
+   `payment`, pode haver GET inicial do recurso notificado para identificar o
+   vínculo; depois de reconhecer a simulação, nenhuma preapproval ou cobrança
+   adicional é consultada/aplicada.
+
 ---
 
 ## 1. Criar o banco de teste isolado
@@ -77,6 +86,8 @@ Previews.
 | `MERCADOPAGO_PUBLIC_KEY` | produção | **Public Key de teste** | teste |
 | `MERCADOPAGO_WEBHOOK_SECRET` | produção | **secret do webhook de teste** | teste |
 | `MERCADOPAGO_*_ENABLED` | conforme o recurso liberado | só o que for testar | `false` |
+| `PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED` | — (ignorado) | opcional; `true` liga o simulador local | — (ignorado) |
+| `PREVIEW_ACCESS_OVERRIDE` | — (ignorado) | opcional; liberação temporária de teste | — (ignorado) |
 | `CRON_SECRET` | produção | opcional (não agende) | opcional |
 | `APP_URL` | domínio real | URL fixa da branch | `http://localhost:3000` |
 
@@ -109,7 +120,41 @@ Tópicos: `orders`, `payment`, `subscription_preapproval`,
 chave secreta para `MERCADOPAGO_WEBHOOK_SECRET` no escopo Preview.
 
 A Preview não deve receber o agendador horário; a conciliação roda só no
-domínio de produção.
+domínio de produção. Mesmo que alguém chame a rota na Preview com o
+`CRON_SECRET` correto, o gate de ambiente responde
+`200 {"ok":true,"skipped":"preview","checkedAt":"..."}` antes de qualquer
+consulta — não lê nem grava banco, não chama o Mercado Pago e não audita.
+
+### Simulador local de assinatura (`preview_sim_*`)
+
+Com `PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED=true` (somente em Preview; fora
+dela a flag é ignorada), a tela de assinatura ganha controles para simular
+primeira mensalidade, renovação aprovada e renovação recusada sem provedor. A
+assinatura recebe `providerPreapprovalId = preview_sim_<subscriptionId>` e os
+pagamentos usam `provider = preview_simulation`.
+
+O prefixo é reconhecido pelo helper `src/lib/payments/preview-simulation.ts`
+antes de qualquer operação financeira com esse identificador (R7). A ordem
+depende do tópico recebido:
+
+- cancelar a simulação é local, mantém a regra de acesso até o fim do período
+  pago simulado e audita `subscription.preview_simulation_cancelled` (ou
+  `_by_admin`);
+- sincronizar devolve o espelho local (`simulated: true`) sem `GET /preapproval`;
+- conciliar devolve `checked: 0` sem consultar o provedor;
+- webhook de `subscription_preapproval` identifica o prefixo no próprio
+  recurso e retorna `preview_simulation_ignorada` sem consulta ao provedor;
+- nos webhooks de `subscription_authorized_payment` e `payment`, o handler
+  consulta primeiro o recurso externo da notificação para descobrir a
+  preapproval/empresa vinculada; ao encontrar o vínculo local `preview_sim_*`,
+  retorna `preview_simulation_ignorada` sem consultar a preapproval, pesquisar
+  outras cobranças ou aplicar pagamento;
+- o cron exclui `preview_sim_*` da query e do loop, mesmo em ambiente apto.
+
+As ações de simulação continuam funcionando localmente mesmo com
+`MERCADOPAGO_BILLING_READY=false` (por exemplo, na Preview com credencial
+declarada de produção). Já start/cancelar/sincronizar uma recorrência **real**
+(externa ao simulador) ficam bloqueados nesse caso, sem tocar no provedor (R5).
 
 ## 4. Verificar que está isolada
 
@@ -134,7 +179,9 @@ Para confirmar a separação em si, olhe a configuração (não o endpoint):
   herdada por "All Environments";
 - a tela `/assinatura` na Preview mostra o aviso “Ambiente de teste (sandbox)”
   quando o checkout está ligado;
-- `GET /api/webhooks/mercadopago` → `{"ok":true}`; `POST` sem segredo → `503`.
+- `GET /api/webhooks/mercadopago` → `{"ok":true}`; `POST` sem segredo → `503`;
+- `GET /api/cron/payments` com o `CRON_SECRET` de Preview → `200 {"ok":true,"skipped":"preview","checkedAt":"..."}`
+  (sem `AuditLog` e sem consulta ao provedor).
 
 Se a Preview estiver **bloqueada de propósito** pelo guard, toda consulta ao
 banco lança erro até existir `PREVIEW_DATABASE_ISOLATED=true` no escopo Preview
@@ -149,42 +196,32 @@ comando; esse segredo persiste até ser revogado em **Settings → Deployment
 Protection**. Revogue-o quando terminar os testes e nunca o copie para issues,
 relatórios ou Git.
 
-Para testar uma variável diferente sem alterar o escopo Preview do projeto
-(ex.: `SUBSCRIPTION_GRACE_DAYS`), use `vercel deploy --env NOME=valor`: a
-variável vale somente naquele deployment e o escopo do projeto fica intacto.
-
 ## 5. O que acontece se algo estiver errado
 
 | Situação | Comportamento |
 | --- | --- |
 | Preview sem `PREVIEW_DATABASE_ISOLATED=true` | Toda consulta ao banco lança erro explícito; `/api/health` responde `503 {"status":"degraded"}` (sem detalhar o motivo, pois o endpoint é público). Nenhum dado é lido/gravado |
 | Preview sem `DATABASE_URL` | `PREVIEW_BANCO: missing_database_url`; mesma recusa |
-| Preview com `MERCADOPAGO_ENV=production` | Cobrança automática desligada (`preview_requires_test`); a tela informa indisponibilidade (sem fallback manual) |
-| Produção | Sem mudança: o guard só age quando `VERCEL_ENV=preview` |
+| Preview com `MERCADOPAGO_ENV=production` | Cobrança automática desligada (`preview_requires_test`); a tela informa indisponibilidade (sem fallback manual). Cancelar/sincronizar/A start de recorrência real são bloqueados localmente sem chamar o provedor; o simulador `preview_sim_*` continua local |
+| Preview sem `MERCADOPAGO_ENV` ou sem credencial | `billingReady=false`: operações reais de recorrência bloqueadas; cron segue `skipped: "preview"`; simulator `preview_sim_*` local |
+| Cron chamado na Preview (mesmo autenticado) | `200 {"ok":true,"skipped":"preview"}`; sem banco, provedor ou auditoria |
+| Webhook na Preview com todas as flags efetivas desligadas | `200 {"ok":true,"ignored":"integracao_desativada"}` sem `WebhookEvent`; log `[mp/webhook] notificação ignorada: integração desativada` |
+| Webhook na Preview sem `MERCADOPAGO_WEBHOOK_SECRET` | `503`; com HMAC inválido, `401`; nada é gravado |
+| `preview_sim_*` em cancelar/sincronizar/conciliar/webhook | Cancelar/sincronizar/conciliar são locais; em webhooks de `subscription_authorized_payment`/`payment` pode ocorrer GET inicial do recurso notificado para identificar o vínculo, mas o ID simulado nunca é enviado ao provedor e nenhuma cobrança/preapproval adicional é consultada ou aplicada |
+| Produção | Sem mudança: o guard só age quando `VERCEL_ENV=preview`; o cron só concilia em ambiente apto e com as flags ligadas |
 
 Resultado da validação funcional realizada em 15/12/2026 (Preview do commit
 `10ab7c7`, perfis, isolamento, pagamentos/assinaturas e limpeza):
 [`docs/VALIDACAO-FUNCIONAL-PREVIEW.md`](VALIDACAO-FUNCIONAL-PREVIEW.md).
 
-O deployment validado em 15/12/2026 é `dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`
+Na auditoria final de 16/12/2026 (branch `fix/mp-final-audit-20261216`), a
+Preview passou a ter gate explícito de ambiente/Preview em
+cancelar/sincronizar/cron, tratamento local de `preview_sim_*` e testes
+automatizados da matriz Production × Preview × Sandbox.
+
+O deployment validado em 15/12/2026 foi
+`dpl_98NLoBBXoDX6LnK4V3NfN4deieiT`
 (<https://manageone-jwvfl3yug-menu-flow1.vercel.app>).
-
-Em 16/12/2026 o branch da PR #24 (`fix/login-grace-access-rule`) foi validado
-em Previews próprias com `SUBSCRIPTION_GRACE_DAYS=5` aplicada **somente ao
-deployment** (`vercel deploy --env SUBSCRIPTION_GRACE_DAYS=5`; o projeto não
-tem Git conectado, então não se usa `vercel env add --git-branch`):
-
-| Deployment | Commit | Resultado |
-| --- | --- | --- |
-| `dpl_83867ihHdHFJ51K1aQnUMtpF3Z4d` (<https://manageone-1ydbs1kor-menu-flow1.vercel.app>) | `66c4fa3` | 47/48 — revelou divergência de `VENCIDA` na tela `/assinatura` |
-| `dpl_D15u4jKZb9T5nPQaheVmYBZsrmgV` (<https://manageone-hysl73ln2-menu-flow1.vercel.app>) | `74ffb30` | **49/49** asserções, 0 falhas |
-
-O SSO permaneceu ativo nos dois deployments; o Protection Bypass for
-Automation temporário foi revogado ao final (0 bypasses) e as fixtures
-`pr24.*` foram removidas do Neon sandbox (os 7 usuários `pv20261215.*` foram
-preservados). O registro completo está no `docs/VALIDACAO-FUNCIONAL-PREVIEW.md`
-do branch da PR #24. Depois do merge da PR #24 será necessário novo deployment
-e nova validação no ambiente de destino.
 
 ## 6. Depois dos testes
 

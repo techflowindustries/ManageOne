@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   config: {
     MERCADOPAGO_ENV_ISSUE_CODE: null as string | null,
+    MERCADOPAGO_BILLING_READY: true,
     MP_CARD_RECURRING_ENABLED: false,
     MP_PIX_ORDERS_ENABLED: false,
     IS_PREVIEW_DEPLOYMENT: false,
@@ -78,9 +79,11 @@ vi.mock("@/lib/payments/activate", () => ({ activatePayment: mocks.activatePayme
 
 const {
   cancelNonRecurringAction,
+  cancelRecurringAction,
   createPixOrderAction,
   refreshPixOrderAction,
   subscribeWithCardAction,
+  syncRecurringStatusAction,
 } = await import("@/app/(app)/assinatura/billing-actions");
 
 function baseSubscription(overrides: Record<string, unknown> = {}) {
@@ -126,6 +129,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   Object.assign(mocks.config, {
     MERCADOPAGO_ENV_ISSUE_CODE: null,
+    MERCADOPAGO_BILLING_READY: true,
     MP_CARD_RECURRING_ENABLED: false,
     MP_PIX_ORDERS_ENABLED: false,
     IS_PREVIEW_DEPLOYMENT: false,
@@ -364,6 +368,69 @@ describe("cancelamento de assinatura sem recorrência (Pix/legado)", () => {
 
     expect(result.error).toMatch(/Apenas o proprietário/i);
     expect(mocks.cancelNonRecurringSubscription).not.toHaveBeenCalled();
+  });
+
+  it("bloqueia cancelar/sincronizar recorrência real quando o ambiente não está apto (R5)", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      baseSubscription({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+      }),
+    );
+
+    const cancel = await cancelRecurringAction({}, new FormData());
+    expect(cancel.error).toMatch(/não está habilitada/i);
+    expect(mocks.cancelRecurringSubscription).not.toHaveBeenCalled();
+
+    const sync = await syncRecurringStatusAction({}, new FormData());
+    expect(sync.error).toMatch(/não está habilitada/i);
+    expect(mocks.syncPreapproval).not.toHaveBeenCalled();
+  });
+
+  it("cancela e sincroniza assinatura simulada do Preview localmente, sem provedor (R7)", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      baseSubscription({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "preview_sim_sub_1",
+        providerStatus: "authorized",
+      }),
+    );
+    mocks.cancelRecurringSubscription.mockResolvedValue({ ok: true, status: "cancelled" });
+    mocks.syncPreapproval.mockResolvedValue({
+      status: "authorized",
+      nextChargeAt: null,
+      simulated: true,
+    });
+
+    const cancel = await cancelRecurringAction({}, new FormData());
+    expect(cancel.success).toMatch(/Simulação local cancelada/);
+    expect(mocks.cancelRecurringSubscription).toHaveBeenCalledWith({
+      companyId: "company_1",
+      actorUserId: "user_1",
+    });
+
+    const sync = await syncRecurringStatusAction({}, new FormData());
+    expect(sync.info).toMatch(/Simulação local \(sem provedor\)/);
+    expect(mocks.syncPreapproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("sincroniza recorrência real quando o ambiente está apto", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = true;
+    mocks.subscriptionFindUnique.mockResolvedValue(
+      baseSubscription({
+        billingMode: "CARD_RECURRING",
+        providerPreapprovalId: "pre_1",
+        providerStatus: "authorized",
+      }),
+    );
+    mocks.syncPreapproval.mockResolvedValue({ status: "authorized", nextChargeAt: null });
+
+    const result = await syncRecurringStatusAction({}, new FormData());
+
+    expect(result.info).toBe("Estado atualizado no provedor: authorized.");
   });
 
   it("não usa o fluxo legado para assinatura recorrente no cartão", async () => {

@@ -6,6 +6,7 @@ import { requireMembership } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import {
+  MERCADOPAGO_BILLING_READY,
   MERCADOPAGO_ENV_ISSUE_CODE,
   MP_CARD_RECURRING_ENABLED,
   MP_PIX_ORDERS_ENABLED,
@@ -16,6 +17,10 @@ import {
   PIX_PROVIDER,
   PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED,
 } from "@/lib/config";
+import {
+  buildPreviewSimulationId,
+  isPreviewSimulationId,
+} from "@/lib/payments/preview-simulation";
 import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
 import { createPixOrder, PIX_ORDER_EXPIRY_MINUTES, PIX_TEST_ORDER_AMOUNT_CENTS } from "@/lib/payments/mercadopago/orders";
 import { canStartPix, canStartRecurring } from "@/lib/payments/billing-rules";
@@ -55,7 +60,8 @@ const CONFIG_INVALID =
  * Mensagem exibida quando o recurso está desligado.
  *
  * Diferencia "recurso não habilitado" de "ambiente mal configurado" sem expor
- * qual variável falta (detalhe fica no `/api/health`, para o operador).
+ * qual variável falta. O `/api/health` é público e mínimo: o detalhe fica nos
+ * testes automatizados e nos logs do servidor, nunca na resposta ao cliente.
  */
 function unavailableMessage(fallback: string): string {
   const code = MERCADOPAGO_ENV_ISSUE_CODE;
@@ -436,6 +442,13 @@ export async function cancelRecurringAction(
     return { error: "Esta empresa não possui assinatura recorrente para cancelar." };
   }
 
+  // R5/R7: assinatura simulada do Preview é cancelada localmente; qualquer
+  // outra exige ambiente apto (billingReady) antes de falar com o provedor.
+  const simulated = isPreviewSimulationId(subscription.providerPreapprovalId);
+  if (!simulated && !MERCADOPAGO_BILLING_READY) {
+    return { error: unavailableMessage(CARD_NOT_CONFIGURED) };
+  }
+
   try {
     const result = await cancelRecurringSubscription({
       companyId,
@@ -444,6 +457,9 @@ export async function cancelRecurringAction(
     if (!result.ok) return { error: result.reason };
 
     revalidateBilling();
+    if (simulated) {
+      return { success: "Simulação local cancelada. Nenhuma cobrança foi enviada ao Mercado Pago." };
+    }
     return {
       success: subscription.currentPeriodEnd
         ? `Cobranças futuras encerradas. Seu acesso continua até ${subscription.currentPeriodEnd.toLocaleDateString(
@@ -517,10 +533,19 @@ export async function syncRecurringStatusAction(
   const subscription = await db.subscription.findUnique({ where: { companyId } });
   if (!subscription?.providerPreapprovalId) return { info: "Nenhuma assinatura recorrente cadastrada." };
 
+  const simulated = isPreviewSimulationId(subscription.providerPreapprovalId);
+  if (!simulated && !MERCADOPAGO_BILLING_READY) {
+    return { error: unavailableMessage(CARD_NOT_CONFIGURED) };
+  }
+
   try {
     const synced = await syncPreapproval(subscription);
     revalidateBilling();
-    return { info: `Estado atualizado no provedor: ${synced.status ?? "desconhecido"}.` };
+    return {
+      info: synced.simulated
+        ? `Simulação local (sem provedor): ${synced.status ?? "desconhecido"}.`
+        : `Estado atualizado no provedor: ${synced.status ?? "desconhecido"}.`,
+    };
   } catch (error) {
     console.error("[billing] falha ao sincronizar", error instanceof Error ? error.message : "erro");
     return { error: describeProviderError(error) };
@@ -544,8 +569,8 @@ export async function startPreviewSubscriptionSimulationAction(): Promise<Billin
   const subscription = await db.subscription.findUnique({ where: { companyId } });
   if (!subscription) return { error: "Assinatura não encontrada." };
 
-  const simulatedId = `preview_sim_${subscription.id}`;
-  if (subscription.providerPreapprovalId?.startsWith("preview_sim_")) {
+  const simulatedId = buildPreviewSimulationId(subscription.id);
+  if (isPreviewSimulationId(subscription.providerPreapprovalId)) {
     return { info: "A simulação já está configurada. Use os controles abaixo para testar a renovação." };
   }
   if (subscription.providerPreapprovalId) {
@@ -610,7 +635,7 @@ export async function failPreviewSubscriptionRenewalAction(): Promise<BillingSta
   if (!isManager) return { error: NOT_MANAGER };
 
   const subscription = await db.subscription.findUnique({ where: { companyId } });
-  if (!subscription?.providerPreapprovalId?.startsWith("preview_sim_")) {
+  if (!subscription || !isPreviewSimulationId(subscription.providerPreapprovalId)) {
     return { error: "Inicie a simulação antes de testar uma renovação." };
   }
 
@@ -659,7 +684,7 @@ export async function approvePreviewSubscriptionRenewalAction(): Promise<Billing
   if (!isManager) return { error: NOT_MANAGER };
 
   const subscription = await db.subscription.findUnique({ where: { companyId } });
-  if (!subscription?.providerPreapprovalId?.startsWith("preview_sim_")) {
+  if (!subscription || !isPreviewSimulationId(subscription.providerPreapprovalId)) {
     return { error: "Inicie a simulação antes de testar uma renovação." };
   }
 
