@@ -65,6 +65,11 @@ describe("lançamento financeiro: somente Mercado Pago", () => {
     expect(subscriptionPage).not.toMatch(/confirmar\s+pagamento\s+manual/i);
   });
 
+  it("a tela de assinatura usa a mesma regra única de acesso dos módulos", () => {
+    expect(subscriptionPage).toContain("hasModuleAccess(subscription, now, SUBSCRIPTION_GRACE_DAYS)");
+    expect(subscriptionPage).not.toMatch(/\bhasActiveAccess\b/);
+  });
+
   it("mantém a exibição do histórico de pagamentos legados (inclusive MANUAL)", () => {
     expect(schema).toMatch(/enum PaymentMethod \{[^}]*\bMANUAL\b/s);
     expect(schema).toMatch(/model Payment \{[\s\S]*?provider\s+String\?/);

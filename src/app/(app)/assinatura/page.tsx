@@ -33,7 +33,7 @@ import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import {
   canStartPix,
-  hasActiveAccess,
+  hasModuleAccess,
   isNonRecurringSubscription,
   isRecurringActive,
   resolveNextChargeAt,
@@ -116,7 +116,11 @@ export default async function SubscriptionPage() {
     }),
   ]);
 
-  const active = hasActiveAccess(subscription, now, SUBSCRIPTION_GRACE_DAYS);
+  // Mesma regra única de acesso dos módulos (login, guards e shell): somente
+  // assinatura ATIVA com período vigente ou dentro da carência. Sem isso, uma
+  // assinatura VENCIDA dentro da tolerância aparecia como ativa aqui enquanto
+  // o painel e os módulos já estavam bloqueados.
+  const active = hasModuleAccess(subscription, now, SUBSCRIPTION_GRACE_DAYS);
   const daysLeft = subscription?.currentPeriodEnd
     ? Math.ceil((subscription.currentPeriodEnd.getTime() - now.getTime()) / 86_400_000)
     : null;
@@ -289,7 +293,9 @@ export default async function SubscriptionPage() {
             <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">Situação do período</p>
             <p className="mt-1 text-[15px] font-semibold text-ink">
               {active && daysLeft !== null
-                ? `${daysLeft} dia${daysLeft === 1 ? "" : "s"} restante${daysLeft === 1 ? "" : "s"}`
+                ? daysLeft >= 0
+                  ? `${daysLeft} dia${daysLeft === 1 ? "" : "s"} restante${daysLeft === 1 ? "" : "s"}`
+                  : `Em carência (venceu há ${Math.abs(daysLeft)} dia${Math.abs(daysLeft) === 1 ? "" : "s"})`
                 : "Acesso operacional bloqueado"}
             </p>
           </div>

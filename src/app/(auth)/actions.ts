@@ -10,7 +10,8 @@ import { createSession, destroySession } from "@/lib/auth/manage-session";
 import { loginSchema, registerSchema } from "@/lib/validation/auth";
 import { getClientIp, getUserAgent } from "@/lib/auth/session";
 import { safeNextPath } from "@/lib/permissions";
-import { APP_URL } from "@/lib/config";
+import { APP_URL, PREVIEW_ACCESS_OVERRIDE, SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
+import { hasModuleAccess } from "@/lib/payments/billing-rules";
 import { isSmtpConfigured, sendPasswordResetEmail } from "@/lib/email";
 import { isPlatformGmailSenderAvailable, sendPlatformGmailPasswordResetEmail } from "@/lib/services/gmail-mailer";
 import { redirect } from "next/navigation";
@@ -223,7 +224,9 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
 
   const sub = await db.subscription.findUnique({ where: { companyId: membership.companyId } });
   if (user.isPlatformAdmin) redirect(safeNextPath(next, "/admin"));
-  if (!sub || sub.status !== "ATIVA" || !sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() <= Date.now()) {
+  // Mesma regra de acesso usada por requireActiveSubscription/shell: assinatura
+  // ATIVA com período vigente ou dentro da tolerância (SUBSCRIPTION_GRACE_DAYS).
+  if (!PREVIEW_ACCESS_OVERRIDE && !hasModuleAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS)) {
     redirect("/assinatura");
   }
 

@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatCurrency, formatDate, formatDateTime, relativeTime } from "@/lib/format";
 import { roleLabel, subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
-import { hasActiveAccess } from "@/lib/payments/billing-rules";
+import { hasModuleAccess } from "@/lib/payments/billing-rules";
 import { SUBSCRIPTION_GRACE_DAYS } from "@/lib/config";
 import {
   AdminNonRecurringCancellation,
@@ -80,9 +80,7 @@ export default async function AdminCompanyPage({ params }: { params: Params }) {
 
   const pendingPayment = company.payments.find((payment) => payment.status === "PENDENTE");
   const now = new Date();
-  const subActive =
-    company.subscription?.status === "ATIVA" &&
-    hasActiveAccess(company.subscription, now, SUBSCRIPTION_GRACE_DAYS);
+  const subActive = hasModuleAccess(company.subscription, now, SUBSCRIPTION_GRACE_DAYS);
 
   return (
     <div className="space-y-4">

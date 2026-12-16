@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { SESSION_COOKIE, SUBSCRIPTION_GRACE_DAYS, PREVIEW_ACCESS_OVERRIDE } from "@/lib/config";
 import { hashToken } from "@/lib/auth/tokens";
 import { canAccessModule } from "@/lib/permissions";
-import { hasActiveAccess } from "@/lib/payments/billing-rules";
+import { hasModuleAccess } from "@/lib/payments/billing-rules";
 import { resolveClientIp } from "@/lib/security/client-ip";
 
 export type SessionMembership = Membership & {
@@ -108,7 +108,7 @@ export async function requirePlatformAdmin(): Promise<AuthSession> {
 export async function requireActiveSubscription(): Promise<AuthSession & { membership: SessionMembership; subscription: Subscription }> {
   const session = await requireMembership();
   const sub = session.subscription;
-  if (!PREVIEW_ACCESS_OVERRIDE && (!sub || sub.status !== "ATIVA" || !hasActiveAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS))) {
+  if (!PREVIEW_ACCESS_OVERRIDE && !hasModuleAccess(sub, new Date(), SUBSCRIPTION_GRACE_DAYS)) {
     redirect("/assinatura");
   }
   return session as AuthSession & { membership: SessionMembership; subscription: Subscription };
