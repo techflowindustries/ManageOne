@@ -288,7 +288,7 @@ async function processPreapproval(preapprovalId: string): Promise<string> {
     mapped,
     now: new Date(),
   });
-  if (!updated) return "assinatura_desconhecida";
+  if (!updated) return "preapproval_estado_concorrente";
 
   return `preapproval_${mapped}`;
 }
