@@ -3,7 +3,17 @@ import { createHash } from "node:crypto";
 import type { Subscription } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { APP_URL, MERCADOPAGO_WEBHOOK_URL, MP_PREAPPROVAL_NOTIFICATION_URL_ENABLED, PLAN_NAME } from "@/lib/config";
+import {
+  APP_URL,
+  IS_PREVIEW_DEPLOYMENT,
+  MERCADOPAGO_BILLING_READY,
+  MERCADOPAGO_WEBHOOK_URL,
+  MP_PREAPPROVAL_NOTIFICATION_URL_ENABLED,
+  PLAN_NAME,
+} from "@/lib/config";
+import { evaluateProviderOperationGate } from "@/lib/payments/environment";
+import { isPreviewSimulationId } from "@/lib/payments/preview-simulation";
+import { MercadoPagoError } from "@/lib/payments/mercadopago/client";
 import { activatePayment, updatePaymentProviderState } from "@/lib/payments/activate";
 import {
   canStartRecurring,
@@ -66,6 +76,25 @@ function parseDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+const PROVIDER_UNAVAILABLE_REASON =
+  "A cobrança automática está indisponível por uma inconsistência na configuração do ambiente. Fale com o suporte.";
+
+/**
+ * Gate das operações de recorrência que falam com o provedor (R5).
+ *
+ * `billingReady` já é `false` quando o `MERCADOPAGO_ENV` está ausente/inválido,
+ * faltam credenciais ou a Preview está com credencial declarada de produção.
+ * Cancelar/sincronizar no Preview de teste continua permitido porque usa
+ * credencial de teste e banco isolado; o cron tem portão próprio mais rígido.
+ */
+function recurringProviderGate() {
+  return evaluateProviderOperationGate({
+    billingReady: MERCADOPAGO_BILLING_READY,
+    isPreviewDeployment: IS_PREVIEW_DEPLOYMENT,
+    allowInPreview: true,
+  });
 }
 
 /**
@@ -143,6 +172,9 @@ export async function startRecurringSubscription(input: {
       ok: false,
       reason: "Já existe uma assinatura recorrente ativa. Cancele a atual antes de cadastrar outro cartão.",
     };
+  }
+  if (!recurringProviderGate().allowed) {
+    return { ok: false, reason: PROVIDER_UNAVAILABLE_REASON };
   }
 
   const recovery = await recoverAuthorizedPreapproval({
@@ -304,11 +336,18 @@ export async function cancelRecurringSubscription(input: {
     return { ok: false, reason: "Esta empresa não possui assinatura recorrente no provedor." };
   }
 
+  // R7: assinatura simulada do Preview não existe no Mercado Pago. O
+  // cancelamento é local e nunca monta `PUT /preapproval/preview_sim_...`.
+  const simulated = isPreviewSimulationId(subscription.providerPreapprovalId);
+  if (!simulated && !recurringProviderGate().allowed) {
+    return { ok: false, reason: PROVIDER_UNAVAILABLE_REASON };
+  }
+
   const now = new Date();
   const alreadyCancelled =
     (subscription.providerStatus ?? "").toLowerCase() === "cancelled" || subscription.cancelAtPeriodEnd;
 
-  if (!alreadyCancelled) {
+  if (!alreadyCancelled && !simulated) {
     await updatePreapprovalStatus(subscription.providerPreapprovalId, "cancelled");
   }
 
@@ -331,14 +370,19 @@ export async function cancelRecurringSubscription(input: {
   await audit({
     companyId: input.companyId,
     actorUserId: input.actorUserId,
-    action: input.byAdmin
-      ? "subscription.card_recurring_cancelled_by_admin"
-      : "subscription.card_recurring_cancelled",
+    action: simulated
+      ? input.byAdmin
+        ? "subscription.preview_simulation_cancelled_by_admin"
+        : "subscription.preview_simulation_cancelled"
+      : input.byAdmin
+        ? "subscription.card_recurring_cancelled_by_admin"
+        : "subscription.card_recurring_cancelled",
     entity: "Subscription",
     entityId: subscription.id,
     metadata: {
       providerPreapprovalId: subscription.providerPreapprovalId,
       keepAccessUntil: closeNow ? null : subscription.currentPeriodEnd?.toISOString() ?? null,
+      ...(simulated ? { previewSimulation: true } : {}),
     },
   });
 
@@ -441,8 +485,24 @@ export async function cancelNonRecurringSubscription(input: {
 export async function syncPreapproval(subscription: Subscription): Promise<{
   status: string | null;
   nextChargeAt: Date | null;
+  simulated?: boolean;
 }> {
   if (!subscription.providerPreapprovalId) return { status: null, nextChargeAt: null };
+
+  // R7: o identificador `preview_sim_*` é local; consultar o provedor geraria
+  // `GET /preapproval/preview_sim_...` e um 404 desnecessário. Devolve o
+  // espelho local sem tocar na rede nem regravar o banco.
+  if (isPreviewSimulationId(subscription.providerPreapprovalId)) {
+    return {
+      status: subscription.providerStatus,
+      nextChargeAt: subscription.nextChargeAt,
+      simulated: true,
+    };
+  }
+
+  if (!recurringProviderGate().allowed) {
+    throw new MercadoPagoError(PROVIDER_UNAVAILABLE_REASON, null, "not_configured");
+  }
 
   const preapproval = await getPreapproval(subscription.providerPreapprovalId);
   const nextChargeAt = parseDate(preapproval.nextPaymentDate);
@@ -484,6 +544,9 @@ export async function applyAuthorizedPayment(input: {
 }): Promise<ApplyChargeResult> {
   const { subscription } = input;
   if (!subscription.providerPreapprovalId) return { applied: false, reason: "sem_recorrencia" };
+  if (isPreviewSimulationId(subscription.providerPreapprovalId)) {
+    return { applied: false, reason: "preview_simulation" };
+  }
 
   const charge = await getAuthorizedPayment(input.authorizedPaymentId);
   if (charge.preapprovalId && charge.preapprovalId !== subscription.providerPreapprovalId) {
@@ -587,7 +650,13 @@ export async function reconcileRecurringSubscription(subscription: Subscription)
   activated: number;
   status: string | null;
 }> {
+  if (isPreviewSimulationId(subscription.providerPreapprovalId)) {
+    return { checked: 0, activated: 0, status: subscription.providerStatus };
+  }
   if (!isRecurringActive(subscription) && subscription.billingMode !== "CARD_RECURRING") {
+    return { checked: 0, activated: 0, status: null };
+  }
+  if (!recurringProviderGate().allowed) {
     return { checked: 0, activated: 0, status: null };
   }
 

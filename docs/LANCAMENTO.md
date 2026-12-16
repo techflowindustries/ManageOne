@@ -1,10 +1,11 @@
 # Checklist de lançamento — ManageOne
 
-Estado de referência: 15/12/2026, branch `sandbox/mercadopago` (`8568e0e` + PRs
-posteriores de documentação), `main` ainda em `ff36a21`. Este documento lista o
-que foi verificado no código/infraestrutura e o que **depende de decisão ou ação
-humana** antes de abrir ao público. Nenhuma cobrança real, deploy em Production,
-migração em Production ou alteração de credenciais foi feita nesta etapa.
+Estado de referência: 16/12/2026, branch `sandbox/mercadopago` + auditoria final
+na branch `fix/mp-final-audit-20261216` (PR em revisão, **sem merge**), `main`
+ainda em `ff36a21`. Este documento lista o que foi verificado no
+código/infraestrutura e o que **depende de decisão ou ação humana** antes de
+abrir ao público. Nenhuma cobrança real, deploy em Production, migração em
+Production ou alteração de credenciais/banco foi feita nesta etapa.
 
 ## 1. Bloqueadores para abrir ao público
 
@@ -13,7 +14,9 @@ migração em Production ou alteração de credenciais foi feita nesta etapa.
 | Atualizar `main` com a `sandbox/mercadopago` | PR de release aberto para revisão; **merge não autorizado** | Responsável / revisão humana |
 | Recuperação de senha em Production (Gmail ou SMTP) | Nenhum provedor configurado em Production (`GMAIL_*`, `SMTP_*`, `SUPPORT_EMAIL` ausentes) — “Esqueci minha senha” não envia e-mail | Responsável |
 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | Ausentes em Production; páginas legais exibem marcadores e aviso de rascunho | Responsável + revisão jurídica |
-| Cobrança Mercado Pago validada em sandbox/real | Código e testes com mocks aprovados; falta validação ponta a ponta com credenciais de teste e decisão de ligar flags | Responsável |
+| Cobrança Mercado Pago validada em sandbox/real | Testes funcionais do Preview (sandbox) concluídos e reportados em 16/12/2026; código e testes desta auditoria aprovados (R5/R7). Falta decidir/ligar as flags em Production com autorização e validar ponta a ponta sem cobrar valores reais | Responsável |
+| Entrega do webhook de Production comprovada | Webhook cadastrado com Order (Mercado Pago), Pagamentos e Planos e assinaturas; segredo conferido. Histórico de webhooks **sem entregas** até 16/12/2026: com todas as flags efetivas desligadas o endpoint confirma `200 ignored: "integracao_desativada"` sem gravar `WebhookEvent`. Conferir flags efetivas e logs `[mp/webhook]` antes de concluir falha de entrega | Responsável |
+| Conciliação diária comprovada em Production | `vercel.json` agenda `0 6 * * *` (`GET /api/cron/payments`), mas não há evidência registrada nesta etapa (Cron Jobs/logs da Vercel e `AuditLog payments.reconciliation_run`). Em Preview, flags desligadas ou sem `billingReady` retorna `skipped`/`503` sem auditar | Responsável |
 | Plano da Vercel | Hobby é para uso não comercial; produto pago exige plano compatível | Responsável |
 | Backup/monitoramento do Neon e alertas de erro | Verificar retenção de backup e configurar monitoramento | Responsável |
 | `SUPPORT_EMAIL` / `SUPPORT_WHATSAPP` reais | `SUPPORT_EMAIL` ausente em Production; `SUPPORT_WHATSAPP` ausente | Responsável |
@@ -92,17 +95,37 @@ resposta genérica e não envia nada (não há simulação).
 ## 4. Mercado Pago — ordem segura de ativação
 
 O banco de produção já tem as 16 migrações aplicadas e as credenciais/flag de
-webhook existem por nome no escopo Production. Antes de cobrar de verdade:
+webhook existem por nome no escopo Production. Na auditoria final de 16/12/2026
+foram corrigidos R5 (gate de ambiente em start/cancelar/sincronizar/conciliar e
+no cron) e R7 (`preview_sim_*` sempre local, sem chamar o provedor). Antes de
+cobrar de verdade:
 
 1. Confirmar `MERCADOPAGO_ENV=production`, `MERCADOPAGO_ACCESS_TOKEN`,
    `MERCADOPAGO_PUBLIC_KEY` e `MERCADOPAGO_WEBHOOK_SECRET` da **aplicação de
-   produção** (não misturar com a de teste).
-2. No painel do Mercado Pago, webhook `https://<DOMINIO>/api/webhooks/mercadopago`
-   com os quatro tópicos: `orders`, `payment`, `subscription_preapproval`,
-   `subscription_authorized_payment`.
-3. Confirmar `CRON_SECRET` em Production e a chamada diária do `vercel.json`
-   (`GET /api/cron/payments`); opcionalmente um agendador externo horário com
-   `Authorization: Bearer <CRON_SECRET>`.
+   produção** (não misturar com a de teste) e o valor **efetivo** das flags
+   (`MERCADOPAGO_BILLING_READY` precisa ser `true`). Conferir escopos apenas por
+   nomes (`npx vercel env ls`) e pela tela `/assinatura`; nunca registrar valores.
+2. Webhook de Production cadastrado em
+   `https://<DOMINIO>/api/webhooks/mercadopago` com os eventos **Order (Mercado
+   Pago)**, **Pagamentos** e **Planos e assinaturas**; chave secreta conferida.
+   **Pendência:** o histórico de webhooks não registrava entregas até
+   16/12/2026. Se todas as flags efetivas estiverem desligadas, cada entrega
+   responde `200 {"ok":true,"ignored":"integracao_desativada"}` **sem gravar
+   `WebhookEvent`**; procure nos logs da Vercel
+   `[mp/webhook] notificação ignorada: integração desativada` e confira as flags
+   efetivas antes de concluir falha de entrega. Com flags ligadas, reenviar uma
+   notificação pelo painel (somente com autorização) e confirmar `WebhookEvent`
+   + `AuditLog`. `subscription_preapproval_plan` (evento de plano) é ignorado com
+   `200 ignored: "topico"`; os tópicos de assinatura processados são
+   `subscription_preapproval` e `subscription_authorized_payment`.
+3. Cron: confirmar `CRON_SECRET` em Production e a chamada diária do `vercel.json`
+   (`0 6 * * *`, `GET /api/cron/payments`); opcionalmente um agendador externo
+   horário com `Authorization: Bearer <CRON_SECRET>`. **Como comprovar:** Vercel
+   → Cron Jobs/Logs com resposta `200` e resumo
+   `{"ok":true,"recurring":{...},"pix":{...},"checkedAt":"..."}`; `AuditLog`
+   `payments.reconciliation_run` (`entity: Payment`) recente com o mesmo resumo.
+   Em Preview, com flags desligadas ou sem `billingReady` a rota retorna
+   `skipped`/`503` sem auditar — a ausência de `AuditLog` nesses casos é esperada.
 4. Decidir `SUBSCRIPTION_GRACE_DAYS` (sugestão 3 dias; padrão 0) e se
    `MERCADOPAGO_PREAPPROVAL_NOTIFICATION_URL=true` é necessário para receber
    eventos de Assinaturas (validar em teste antes).
@@ -110,22 +133,38 @@ webhook existem por nome no escopo Production. Antes de cobrar de verdade:
    `MERCADOPAGO_PIX_ORDERS_ENABLED`, depois
    `MERCADOPAGO_CARD_RECURRING_ENABLED`. `MERCADOPAGO_CARD_ONEOFF_ENABLED` não
    existe em Production e só deve ser ligada se o cartão avulso for usado.
+   Nenhuma cobrança real foi feita nesta auditoria.
 6. Validar ponta a ponta (em ambiente de teste, nunca cobrando valores reais
    sem autorização): Pix gerado → pagamento → webhook → ativação; cartão
    recorrente → primeira cobrança aprovada → renovação; cancelamento mantendo
    acesso até o fim do período; recusa/expiração não libera acesso; reenvio de
    webhook não estende período duas vezes.
 7. A conta Mercado Pago precisa estar aprovada para **Assinaturas**.
-8. Rollback: desligar as flags interrompe novas cobranças; assinaturas já
-   criadas no provedor precisam ser canceladas em `/assinatura` ou no painel.
+8. Rollback: desligar as flags interrompe novas cobranças; o webhook passa a
+   responder `ignored: "integracao_desativada"` sem gravar eventos e o cron passa
+   a `skipped: "integracao_desativada"`; assinaturas já criadas no provedor
+   precisam ser canceladas em `/assinatura` ou no painel.
 
-## 5. Verificações técnicas já executadas (15/12/2026)
+## 5. Verificações técnicas já executadas
 
-- `vitest run`: 37 arquivos / 452 testes aprovados.
-- `tsc --noEmit`, `npm run lint`: sem erros.
+**Auditoria final do Mercado Pago — 16/12/2026 (branch `fix/mp-final-audit-20261216`):**
+
+- Gate R5 em start/cancelar/sincronizar/conciliar e no cron; tratamento local de
+  `preview_sim_*` (R7) em serviços, Server Actions, webhook e cron; log de
+  diagnóstico no webhook quando a integração está desativada.
+- `vitest run`: **41 arquivos / 537 testes aprovados** — inclui os 7 arquivos
+  novos/ajustados desta etapa (132 testes): matriz Production × Preview ×
+  Sandbox, handler HTTP do webhook, processador dos tópicos Order/Pagamentos/
+  Planos e assinaturas, rota do cron e R5/R7 nas ações do cliente e do suporte.
+- `tsc --noEmit` e `eslint .`: sem erros.
+- `prisma generate && next build`: compilação de produção concluída em
+  16/12/2026.
+- Nenhum teste usa credencial real, banco de produção ou chamada ao Mercado Pago.
+
+**Revisões anteriores (15/12/2026):**
+
 - `prisma validate` e `prisma generate`: OK.
 - `npm audit --audit-level=high`: 0 vulnerabilidades na sandbox.
-- `npm run build`: compilação de produção concluída.
 - CI do PR #20: `validate` verde e CodeQL sem alertas abertos (corrigido
   `js/double-escaping` em `src/lib/services/gmail-inbox.ts`).
 - Neon (somente leitura): sandbox e Production com as 16 migrações aplicadas;
@@ -138,10 +177,22 @@ webhook existem por nome no escopo Production. Antes de cobrar de verdade:
 
 ## 6. Pendências que não puderam ser executadas nesta etapa
 
-- Teste funcional autenticado no Preview: as deployments estão protegidas por
-  Vercel Authentication e a última Preview pronta é de commit anterior
-  (`922fba3`); não foi alterada a proteção nem feito novo deploy.
+- **Acesso humano aos logs/painel de Production:** não foi possível comprovar
+  nesta etapa as flags efetivas, eventuais entregas do webhook (logs
+  `[mp/webhook]`) ou a execução do cron (`AuditLog payments.reconciliation_run`
+  e Cron Jobs da Vercel). Nenhum endpoint financeiro de Production foi chamado e
+  nenhum secret foi lido.
+- **Cobrança real e ligação de flags:** dependem de autorização expressa da
+  responsável; esta etapa não fez cobranças, renovações ou cancelamentos
+  financeiros reais, nem deploy em Production.
+- **Preview/validação funcional:** os testes funcionais do Preview foram
+  concluídos e reportados pela responsável em 16/12/2026 (registro consolidado
+  no PR #30, `docs/VALIDACAO-FUNCIONAL-PREVIEW.md`); esta etapa não fez novo
+  deploy de Preview.
 - Benchmark/carga real: apenas revisão e testes com banco simulado.
-- Teste real de recebimento de e-mail em Production e cobrança real de Mercado
-  Pago: dependem das credenciais e da autorização da responsável.
 - Revisão jurídica e preenchimento de dados empresariais/fiscais.
+- **PRs relacionados:** #29 (checklist automatizado
+  `scripts/launch-checklist.mjs`) e #30 (documentação consolidada) continuam
+  abertos e não mergeados; o PR desta auditoria fica empilhado em
+  `sandbox/mercadopago` e atualiza os documentos existentes na base
+  (`docs/LANCAMENTO.md`, `docs/PAGAMENTOS.md`, `docs/PREVIEW.md`).

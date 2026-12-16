@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   config: {
     MERCADOPAGO_ENV_ISSUE_CODE: null as string | null,
+    MERCADOPAGO_BILLING_READY: true,
     MP_CARD_RECURRING_ENABLED: true,
     MP_PIX_ORDERS_ENABLED: true,
     IS_PREVIEW_DEPLOYMENT: false,
@@ -136,6 +137,7 @@ vi.mock("@/lib/privacy-identity", () => ({
 import {
   adminCancelRecurringAction,
   adminCancelNonRecurringAction,
+  adminSyncRecurringAction,
   setSubscriptionStatusAction,
 } from "@/app/(admin)/admin/actions";
 import {
@@ -179,6 +181,15 @@ function formData(entries: Record<string, string>): FormData {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  Object.assign(mocks.config, {
+    MERCADOPAGO_ENV_ISSUE_CODE: null,
+    MERCADOPAGO_BILLING_READY: true,
+    MP_CARD_RECURRING_ENABLED: true,
+    MP_PIX_ORDERS_ENABLED: true,
+    IS_PREVIEW_DEPLOYMENT: false,
+    MERCADOPAGO_ENV: "test",
+    PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED: false,
+  });
   mocks.requireMembership.mockResolvedValue(sessionOf("PROPRIETARIO"));
   mocks.requireModule.mockResolvedValue(sessionOf("PROPRIETARIO"));
   mocks.canManage.mockImplementation(
@@ -368,5 +379,70 @@ describe("ações administrativas: guarda de administrador da plataforma vem ant
     expect(mocks.subscriptionFindUnique).not.toHaveBeenCalled();
     expect(mocks.cancelRecurringSubscription).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+});
+
+describe("R5/R7: suporte não aciona o provedor sem ambiente apto nem para simulação local", () => {
+  beforeEach(() => {
+    mocks.requirePlatformAdmin.mockResolvedValue({ user: { id: "admin_1" } });
+    mocks.subscriptionFindUnique.mockResolvedValue({
+      id: "sub_a",
+      companyId: COMPANY_A,
+      providerPreapprovalId: "pre_1",
+      currentPeriodEnd: new Date("2027-01-12T12:00:00.000Z"),
+    });
+  });
+
+  it("bloqueia cancelar e sincronizar recorrência real quando billingReady é false", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+
+    const cancel = await adminCancelRecurringAction({}, formData({ companyId: COMPANY_A }));
+    expect(cancel.error).toMatch(/indisponível/i);
+    expect(mocks.cancelRecurringSubscription).not.toHaveBeenCalled();
+
+    const sync = await adminSyncRecurringAction({}, formData({ companyId: COMPANY_A }));
+    expect(sync.error).toMatch(/indisponível/i);
+    expect(mocks.syncPreapproval).not.toHaveBeenCalled();
+  });
+
+  it("cancela simulação local sem chamar o provedor", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    mocks.subscriptionFindUnique.mockResolvedValue({
+      id: "sub_sim",
+      companyId: COMPANY_A,
+      providerPreapprovalId: "preview_sim_sub_sim",
+      currentPeriodEnd: null,
+    });
+    mocks.cancelRecurringSubscription.mockResolvedValue({ ok: true });
+
+    const result = await adminCancelRecurringAction({}, formData({ companyId: COMPANY_A }));
+
+    expect(mocks.cancelRecurringSubscription).toHaveBeenCalledWith({
+      companyId: COMPANY_A,
+      actorUserId: "admin_1",
+      byAdmin: true,
+    });
+    expect(mocks.notifyCompany).not.toHaveBeenCalled();
+    expect(result.success).toMatch(/Simulação local cancelada/);
+  });
+
+  it("sincroniza simulação local informando que não houve chamada ao provedor", async () => {
+    mocks.config.MERCADOPAGO_BILLING_READY = false;
+    mocks.subscriptionFindUnique.mockResolvedValue({
+      id: "sub_sim",
+      companyId: COMPANY_A,
+      providerPreapprovalId: "preview_sim_sub_sim",
+      currentPeriodEnd: null,
+    });
+    mocks.syncPreapproval.mockResolvedValue({
+      status: "authorized",
+      nextChargeAt: null,
+      simulated: true,
+    });
+
+    const result = await adminSyncRecurringAction({}, formData({ companyId: COMPANY_A }));
+
+    expect(result.success).toMatch(/Simulação local \(sem provedor\)/);
+    expect(mocks.syncPreapproval).toHaveBeenCalledTimes(1);
   });
 });

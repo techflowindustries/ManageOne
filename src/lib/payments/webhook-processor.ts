@@ -8,6 +8,7 @@ import {
   mapPreapprovalStatus,
 } from "@/lib/payments/status";
 import { shouldCancelImmediately } from "@/lib/payments/billing-rules";
+import { isPreviewSimulationId } from "@/lib/payments/preview-simulation";
 import { applyAuthorizedPayment } from "@/lib/payments/subscriptions";
 import {
   getAuthorizedPayment,
@@ -245,6 +246,10 @@ async function processPayment(paymentId: string): Promise<string> {
     where: { companyId: providerPayment.externalReference },
   });
   if (!subscription?.providerPreapprovalId) return "assinatura_desconhecida";
+  // R7: vínculo simulado do Preview nunca é enviado ao provedor.
+  if (isPreviewSimulationId(subscription.providerPreapprovalId)) {
+    return "preview_simulation_ignorada";
+  }
 
   const charges = await searchAuthorizedPayments(subscription.providerPreapprovalId, 20);
   const charge = charges.find((item) => item.paymentId === providerPayment.id);
@@ -268,6 +273,7 @@ async function processPayment(paymentId: string): Promise<string> {
  * liberação exige pagamento aprovado e a preapproval correspondente.
  */
 async function processPreapproval(preapprovalId: string): Promise<string> {
+  if (isPreviewSimulationId(preapprovalId)) return "preview_simulation_ignorada";
   const preapproval = await getPreapproval(preapprovalId);
   const subscription = await db.subscription.findUnique({
     where: { providerPreapprovalId: preapprovalId },
@@ -304,6 +310,9 @@ async function processAuthorizedPayment(authorizedPaymentId: string): Promise<st
     where: { providerPreapprovalId: charge.preapprovalId },
   });
   if (!subscription) return "assinatura_desconhecida";
+  if (isPreviewSimulationId(subscription.providerPreapprovalId)) {
+    return "preview_simulation_ignorada";
+  }
 
   const preapproval = await getPreapproval(charge.preapprovalId);
   const result = await applyAuthorizedPayment({
