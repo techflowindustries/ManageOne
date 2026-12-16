@@ -577,9 +577,10 @@ npm run build
 - Nenhum teste toca o banco de produção, o Mercado Pago real ou credenciais.
   Todos os valores usados nos testes são fictícios.
 
-Estado em 16/12/2026 (branch `fix/mp-full-audit-20261216`): **543 testes em
-41 arquivos** aprovados (`vitest run`), `tsc --noEmit`, `eslint`, `prisma
-validate` e build de produção sem erros.
+Estado em 16/12/2026 (branch `fix/mp-full-audit-20261216`): CI #222 — **545 testes em
+42 arquivos** aprovados (`vitest run`), TypeScript, ESLint, Prisma validate,
+migrations em PostgreSQL descartável, constraints multi-tenant e auditoria de
+dependências (0 vulnerabilidades) sem erros.
 
 ## 9. Rollback
 
