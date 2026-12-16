@@ -84,6 +84,18 @@ export async function mirrorPreapprovalState(input: {
 
     const fresh = await db.subscription.findUnique({ where: { id: input.subscription.id } });
     if (!fresh || fresh.providerPreapprovalId !== expectedPreapprovalId) return false;
+
+    // A mudança de período pode ser uma renovação paga concorrente: relê e
+    // recalcula com o novo período. Já uma mudança de status/cancelamento
+    // significa que outra operação alterou a decisão de negócio; não reaplique
+    // uma resposta antiga do provedor sobre esse estado mais novo.
+    if (
+      fresh.providerStatus !== current.providerStatus ||
+      fresh.cancelAtPeriodEnd !== current.cancelAtPeriodEnd ||
+      (fresh.cancelledAt?.getTime() ?? null) !== (current.cancelledAt?.getTime() ?? null)
+    ) {
+      return false;
+    }
     current = fresh;
   }
 
