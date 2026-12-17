@@ -173,7 +173,42 @@ export type AiObservabilityEvent = {
   totalTokens?: number | null;
   errorCode?: string | null;
   errorMessage?: string | null;
+  /** Endpoint lógico de origem (ex.: chat, autonomous-task), sem URL ou dados sensíveis. */
+  endpoint?: string | null;
   metadata?: Record<string, unknown>;
+};
+
+export type AiProviderCircuitState = "closed" | "open" | "half-open";
+
+export type AiProviderCircuitSnapshot = {
+  model: string;
+  state: AiProviderCircuitState;
+  consecutiveFailures: number;
+  retryAfterSeconds: number;
+};
+
+export type AiProviderResilienceSnapshot = {
+  provider: AiProviderId;
+  configured: boolean;
+  maxRetries: number;
+  retryBaseDelayMs: number;
+  retryMaxDelayMs: number;
+  circuitFailureThreshold: number;
+  circuitCooldownMs: number;
+  maxConcurrentRequests: number;
+  inFlight: number;
+  queued: number;
+  circuits: AiProviderCircuitSnapshot[];
+};
+
+export type AiEstimatedCost = {
+  configured: boolean;
+  currency: "USD";
+  inputTokens: number;
+  outputTokens: number;
+  inputUsdPerMillion: number;
+  outputUsdPerMillion: number;
+  estimatedUsd: number | null;
 };
 
 export type AiMetricsSummary = {
@@ -186,6 +221,8 @@ export type AiMetricsSummary = {
   timeoutCount: number;
   errorRate: number;
   averageDurationMs: number;
+  p95DurationMs: number;
+  lastRequestAt: string | null;
   totalInputTokens: number;
   totalOutputTokens: number;
   totalTokens: number;
@@ -199,5 +236,123 @@ export type AiMetricsSummary = {
     model: string;
     requests: number;
     totalTokens: number;
+  }>;
+  errorsByAgent: Array<{
+    agentDomain: string;
+    requests: number;
+    errors: number;
+  }>;
+  errorsByEndpoint: Array<{
+    endpoint: string;
+    errors: number;
+  }>;
+  recentErrors: Array<{
+    createdAt: string;
+    status: string;
+    errorCode: string | null;
+    agentDomain: string;
+    endpoint: string | null;
+    durationMs: number;
+  }>;
+  providerFailures: {
+    total: number;
+    rateLimited: number;
+    timeout: number;
+    unavailable: number;
+    other: number;
+  };
+  estimatedCost: AiEstimatedCost;
+  quotas: {
+    period: string;
+    limit: number;
+    used: number;
+    remaining: number;
+    usagePercent: number;
+  };
+  autonomousOperations: {
+    totalTasks: number;
+    running: number;
+    waitingApproval: number;
+    completed: number;
+    failed: number;
+    partiallyCompleted: number;
+    scheduledActive: number;
+    schedulesDue: number;
+    failedSchedules: number;
+    staleLocks: number;
+    pendingApprovals: number;
+    overdueApprovals: number;
+    decidedApprovals: number;
+    rejectedApprovals: number;
+  };
+};
+
+export type AiHealthStatus = "OPERACIONAL" | "DEGRADADO" | "INDISPONIVEL";
+
+export type AiHealthComponent = {
+  status: AiHealthStatus;
+  detail: string;
+};
+
+export type AiHealthReport = {
+  generatedAt: string;
+  companyId: string;
+  periodDays: number;
+  status: AiHealthStatus;
+  components: {
+    database: AiHealthComponent;
+    provider: AiHealthComponent & {
+      provider: AiProviderId;
+      configured: boolean;
+      model: string | null;
+      circuitState: AiProviderCircuitState;
+      retryAfterSeconds: number;
+    };
+    agents: AiHealthComponent & {
+      total: number;
+      active: number;
+      available: number;
+    };
+    autonomousOperations: AiHealthComponent & {
+      enabled: boolean;
+      emergencyStop: boolean;
+      running: number;
+      waitingApproval: number;
+      failed: number;
+      recentlyFailed: number;
+    };
+    scheduler: AiHealthComponent & {
+      activeSchedules: number;
+      dueSchedules: number;
+      failedSchedules: number;
+      staleLocks: number;
+    };
+  };
+  metrics: {
+    totalRequests: number;
+    successCount: number;
+    errorCount: number;
+    blockedCount: number;
+    rateLimitedCount: number;
+    timeoutCount: number;
+    errorRate: number;
+    averageDurationMs: number;
+    p95DurationMs: number;
+    totalTokens: number;
+    quota: AiMetricsSummary["quotas"];
+    estimatedCost: AiEstimatedCost;
+    providerFailures: AiMetricsSummary["providerFailures"];
+    recentErrors: AiMetricsSummary["recentErrors"];
+    errorsByAgent: AiMetricsSummary["errorsByAgent"];
+    errorsByEndpoint: AiMetricsSummary["errorsByEndpoint"];
+    pendingApprovals: number;
+    overdueApprovals: number;
+  };
+  resilience: AiProviderResilienceSnapshot;
+  alerts: Array<{
+    kind: string;
+    severity: "MEDIA" | "ALTA";
+    title: string;
+    message: string;
   }>;
 };

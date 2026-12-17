@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ButtonLink } from "@/components/ui/button";
+import { StatTile } from "@/components/ui/page-header";
 import { RevenueBars, HorizontalBars } from "@/components/charts/simple-charts";
 import { cn } from "@/lib/cn";
 import {
@@ -52,8 +53,11 @@ export default async function DashboardPage() {
   const session = await requireActiveSubscription();
   const companyId = session.membership.companyId;
 
+  const canAccessFinance = canAccessModule(session.membership, "FINANCEIRO");
+  const canAccessCrm = canAccessModule(session.membership, "CRM");
+
   const [data, analysis, manager] = await Promise.all([
-    getDashboardData(companyId),
+    getDashboardData(companyId, { includeFinance: canAccessFinance, includeCrm: canAccessCrm }),
     analyzeCompany(companyId),
     db.membership.findUnique({
       where: { id: session.membership.id },
@@ -175,6 +179,41 @@ export default async function DashboardPage() {
           }
         />
       </section>
+
+      {data.finance || data.crm ? (
+        <section aria-label="Gestão empresarial" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {data.finance ? (
+            <>
+              <StatTile
+                label="A receber (pendente)"
+                value={formatCurrency(data.finance.receivableCents)}
+                hint="Contas a receber em aberto"
+                tone="success"
+              />
+              <StatTile
+                label="A pagar (pendente)"
+                value={formatCurrency(data.finance.payableCents)}
+                hint="Contas a pagar em aberto"
+                tone="warning"
+              />
+              <StatTile
+                label="Contas vencidas"
+                value={formatCurrency(data.finance.overdueCents)}
+                hint={`${data.finance.overdueCount} conta(s) em atraso`}
+                tone={data.finance.overdueCount > 0 ? "danger" : "success"}
+              />
+            </>
+          ) : null}
+          {data.crm ? (
+            <StatTile
+              label="Oportunidades abertas"
+              value={String(data.crm.openCount)}
+              hint={`${formatCurrency(data.crm.openValueCents)} em negociação`}
+              tone="brand"
+            />
+          ) : null}
+        </section>
+      ) : null}
 
       <div className="grid gap-4 [&>*]:min-w-0 xl:grid-cols-[1.45fr_1fr]">
         <Card>

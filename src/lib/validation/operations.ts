@@ -114,7 +114,24 @@ export const memberSchema = z.object({
   role: z.enum(["ADMINISTRADOR", "FUNCIONARIO"]),
   password: z.string().min(10, "A senha deve ter pelo menos 10 caracteres.").max(200),
   jobTitle: z.string().trim().max(80).optional().or(z.literal("")),
-  modules: z.array(z.enum(["AGENDA", "ORCAMENTOS", "CLIENTES", "ESTOQUE", "ORDENS", "RELATORIOS", "IA"])).default([]),
+  modules: z
+    .array(
+      z.enum([
+        "AGENDA",
+        "ORCAMENTOS",
+        "CLIENTES",
+        "ESTOQUE",
+        "ORDENS",
+        "RELATORIOS",
+        "IA",
+        "FINANCEIRO",
+        "CRM",
+        "COMPRAS",
+        "DOCUMENTOS",
+        "WHATSAPP",
+      ]),
+    )
+    .default([]),
 });
 
 export const companySettingsSchema = z.object({
