@@ -69,10 +69,13 @@ chaves (40), arrays (20 itens) e strings (500 caracteres).
 - **Sem repetir efeitos colaterais**: o provedor é usado apenas para leitura/geração
   de texto; operações autônomas com efeito colateral só repetem quando a operação
   é declaradamente idempotente e há tentativas restantes.
-- **Cache de instância**: `getAiProvider(config)` cacheia o adapter por impressão
-  digital (hash SHA-256 da chave + URL + modelo + parâmetros), preservando o
-  estado do circuit breaker/semáforo entre requisições. `clearAiProviderOverrides()`
-  limpa overrides e o cache (usado em testes).
+- **Cache de instância**: `getAiProvider(config)` cacheia o adapter por configuração
+  + impressão digital HMAC-SHA-256 da API key, preservando o estado do circuit
+  breaker/semáforo entre requisições. A impressão digital usa uma chave HMAC
+  aleatória de 32 bytes por processo (o cache é em memória, recriado a cada
+  processo), com a API key apenas como mensagem — nunca como hash simples nem em
+  texto puro — de modo que vazar a chave do cache não permite recuperar nem testar
+  a credencial. `clearAiProviderOverrides()` limpa overrides e o cache (usado em testes).
 - **Snapshot sem segredos**: `getAiResilienceSnapshot()` expõe provider, modelo,
   configuração booleana, limites, requisições em andamento/fila e estado dos
   circuitos — nunca a chave.

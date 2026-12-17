@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveAiRuntimeConfig } from "@/lib/ai/core/config";
 import {
+  buildProviderCacheKey,
   clearAiProviderOverrides,
+  computeProviderCacheFingerprint,
   getAiProvider,
   GroqProviderAdapter,
 } from "@/lib/ai/core/provider";
 
 const TEST_KEY = "gsk_resilience_test_key_never_leak_123456";
+const OTHER_TEST_KEY = "gsk_resilience_other_key_never_leak_987654";
 
 function makeConfig(overrides: Record<string, string> = {}) {
   return resolveAiRuntimeConfig({
@@ -240,5 +243,46 @@ describe("Etapa 4 — Resiliência do provedor Groq", () => {
     clearAiProviderOverrides();
     const fresh = getAiProvider(configA);
     expect(fresh).not.toBe(first);
+  });
+
+  it("troca de API key produz instância diferente do provedor (diferenciação de cache)", () => {
+    const configKeyA = makeConfig();
+    const configKeyB = makeConfig({ AI_API_KEY: OTHER_TEST_KEY });
+
+    const providerA = getAiProvider(configKeyA);
+    const providerB = getAiProvider(configKeyB);
+    const providerAAgain = getAiProvider(makeConfig());
+
+    expect(providerA).toBe(providerAAgain);
+    expect(providerB).not.toBe(providerA);
+  });
+
+  it("chave de cache e fingerprint não contêm a API key original em texto puro", () => {
+    const config = makeConfig();
+    const cacheKey = buildProviderCacheKey(config);
+    const fingerprint = computeProviderCacheFingerprint(TEST_KEY);
+
+    expect(cacheKey).not.toContain(TEST_KEY);
+    expect(fingerprint).not.toContain(TEST_KEY);
+    // Fingerprint HMAC-SHA-256 completo (64 hex), nunca a API key.
+    expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(fingerprint).not.toContain(TEST_KEY);
+    expect(cacheKey).toContain(fingerprint);
+
+    // A mesma chave gera o mesmo fingerprint no processo; chave diferente gera outro.
+    expect(computeProviderCacheFingerprint(TEST_KEY)).toBe(fingerprint);
+    expect(computeProviderCacheFingerprint(OTHER_TEST_KEY)).not.toBe(fingerprint);
+    expect(buildProviderCacheKey(makeConfig({ AI_API_KEY: OTHER_TEST_KEY }))).not.toBe(cacheKey);
+  });
+
+  it("getAiResilienceSnapshot não expõe a API key nem o fingerprint", () => {
+    const config = makeConfig();
+    const snapshot = getAiProvider(config).getResilienceSnapshot?.();
+    const serialized = JSON.stringify(snapshot);
+    const fingerprint = computeProviderCacheFingerprint(TEST_KEY);
+
+    expect(snapshot).toBeDefined();
+    expect(serialized).not.toContain(TEST_KEY);
+    expect(serialized).not.toContain(fingerprint);
   });
 });

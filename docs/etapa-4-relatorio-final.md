@@ -95,8 +95,8 @@ operacional, paginação e alguns detalhes de corrida/autorização.
 
 ## 8. Testes e resultados (local/CI)
 
-- **Suíte completa:** `npm test` → **50 arquivos, 660 testes passando** (eram 47/630;
-  +30 testes novos, nenhum removido).
+- **Suíte completa:** `npm test` → **50 arquivos, 663 testes passando** (eram 47/630;
+  +33 testes novos, nenhum removido).
 - **Novos testes:** resiliência Groq (9), recuperação/paginação/observabilidade/
   saúde/alertas (13), rotas `/api/ai/health` e cron (7) — estes incluem deduplicação,
   fail-closed de perfis, corrida de cancelamento, sanitização, custos, status
@@ -172,5 +172,20 @@ operacional, paginação e alguns detalhes de corrida/autorização.
 - Critérios atendidos: auditoria documentada; achados A1–A8 corrigidos; 12 agentes e
   operações autônomas cobertos pela suíte; multi-tenant comprovado por testes;
   Groq robusto; observabilidade, saúde e alertas funcionais/testados; recuperação
-  validada; 660 testes, typecheck, lint, prisma e build aprovados; Preview Vercel
+  validada; 663 testes, typecheck, lint, prisma e build aprovados; Preview Vercel
   publicado; documentação atualizada; sem migrations e sem regressões.
+
+### Correção pós-revisão — CodeQL (`js/insufficient-password-hash`)
+
+- **Arquivo:** `src/lib/ai/core/provider.ts` (alerta na antiga linha 488, `createHash("sha256")` sobre a API key).
+- **Solução:** a impressão digital usada na chave do cache passou a ser
+  HMAC-SHA-256 (`createHmac`) com chave aleatória de 32 bytes por processo
+  (`randomBytes`), contexto/domínio fixo e a API key apenas como mensagem. O cache
+  é em memória por processo, então a chave HMAC não precisa ser persistida;
+  vazar a chave do cache não permite recuperar nem testar a credencial.
+  `clearAiProviderOverrides()` continua limpando overrides e cache.
+- **Testes:** `tests/ai-provider-resilience.test.ts` ganhou casos para troca de
+  API key, ausência da chave em cache key/fingerprint, formato hex de 64
+  caracteres, snapshot sem segredo e limpeza do cache (663 testes no total).
+- **Estado do alerta:** somente o GitHub pode confirmar o fechamento; aguardar a
+  análise CodeQL após o push.

@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import {
   resolveAiRuntimeConfig,
   validateAiBaseUrl,
@@ -482,12 +482,36 @@ const providerOverrides = new Map<AiProviderId, AiProviderAdapter>();
 const cachedProviders = new Map<string, GroqProviderAdapter>();
 const MAX_CACHED_PROVIDERS = 20;
 
-function providerCacheKey(config: AiRuntimeConfig): string {
-  // Inclui apenas um hash irreversível da chave para não manter segredo em texto na chave do cache.
-  const keyFingerprint = createHash("sha256")
-    .update(config.apiKey || "")
-    .digest("hex")
-    .slice(0, 16);
+// Impressão digital das credenciais no cache de provedores.
+//
+// Em vez de um hash simples da API key (suscetível a ataque de força bruta
+// offline caso o cache/fingerprint vaze), usamos HMAC-SHA-256:
+// - A chave HMAC é um segredo aleatório de 32 bytes gerado por processo
+//   (`randomBytes`). O cache de provedores é somente em memória, então a chave
+//   não precisa ser persistida entre reinícios — um novo processo recria o cache.
+// - A API key entra apenas como *mensagem* (com separador de domínio e contexto),
+//   nunca como chave do HMAC e nunca em texto puro na chave do cache.
+// - Sem a chave HMAC do processo não é possível recalcular nem verificar
+//   tentativas de chave a partir do fingerprint; e o HMAC-SHA-256 é um PRF,
+//   portanto não revela a API key.
+const PROVIDER_CACHE_HMAC_KEY = randomBytes(32);
+const PROVIDER_CACHE_CONTEXT = "manageone:ai-provider-cache:v1";
+
+/** Fingerprint HMAC-SHA-256 (hex) da API key, usado apenas na chave interna do cache. */
+export function computeProviderCacheFingerprint(apiKey: string): string {
+  return createHmac("sha256", PROVIDER_CACHE_HMAC_KEY)
+    .update(PROVIDER_CACHE_CONTEXT)
+    .update("\0")
+    .update(apiKey || "")
+    .digest("hex");
+}
+
+/**
+ * Monta a chave de cache por configuração. Exportada para testes de segurança
+ * que garantem que a API key nunca aparece em texto puro na chave.
+ */
+export function buildProviderCacheKey(config: AiRuntimeConfig): string {
+  const keyFingerprint = computeProviderCacheFingerprint(config.apiKey);
   return [
     config.provider,
     config.baseUrl,
@@ -519,7 +543,7 @@ export function getAiProvider(config?: AiRuntimeConfig): AiProviderAdapter {
   const override = providerOverrides.get(resolved.provider);
   if (override) return override;
 
-  const key = providerCacheKey(resolved);
+  const key = buildProviderCacheKey(resolved);
   const cached = cachedProviders.get(key);
   if (cached) return cached;
 
