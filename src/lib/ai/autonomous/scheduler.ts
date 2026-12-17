@@ -129,40 +129,28 @@ export function zonedLocalToUtc(local: LocalDateTimeParts, timeZone: string): Da
   return new Date(guessMs - preTransitionOffset);
 }
 
-function addLocalCalendarDays(
-  local: LocalDateTimeParts,
-  daysToAdd: number,
-): LocalDateTimeParts {
-  const cal = new Date(Date.UTC(local.year, local.month - 1, local.day + daysToAdd));
-  return {
-    year: cal.getUTCFullYear(),
-    month: cal.getUTCMonth() + 1,
-    day: cal.getUTCDate(),
-    hour: local.hour,
-    minute: local.minute,
-    second: local.second,
-  };
+function localDayNumber(year: number, month: number, day: number): number {
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
-function addLocalCalendarMonths(
-  local: LocalDateTimeParts,
-  monthsToAdd: number,
-): LocalDateTimeParts {
-  const totalMonths = local.year * 12 + (local.month - 1) + monthsToAdd;
-  const targetYear = Math.floor(totalMonths / 12);
-  const targetMonth = (totalMonths % 12) + 1;
-  // Último dia do mês alvo (dia 0 do mês seguinte)
-  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
-  const clampedDay = Math.min(local.day, lastDayOfTargetMonth);
-
-  return {
-    year: targetYear,
-    month: targetMonth,
-    day: clampedDay,
-    hour: local.hour,
-    minute: local.minute,
-    second: local.second,
-  };
+function localCandidateAt(
+  anchor: LocalDateTimeParts,
+  year: number,
+  month: number,
+  day: number,
+  timeZone: string,
+): Date {
+  return zonedLocalToUtc(
+    {
+      year,
+      month,
+      day,
+      hour: anchor.hour,
+      minute: anchor.minute,
+      second: anchor.second,
+    },
+    timeZone,
+  );
 }
 
 /**
@@ -204,32 +192,55 @@ export function computeNextRunAt(input: {
       return null;
     }
 
-    // Preserva a hora local original do agendamento (startsAt se fornecido, senão `from`).
-    const baseParts = getZonedParts(input.from, timeZone);
-    const preferredTime = input.startsAt ? getZonedParts(input.startsAt, timeZone) : baseParts;
-    let cursorLocal: LocalDateTimeParts = {
-      year: baseParts.year,
-      month: baseParts.month,
-      day: baseParts.day,
-      hour: preferredTime.hour,
-      minute: preferredTime.minute,
-      second: preferredTime.second,
-    };
+    // Preserva permanentemente a âncora original (`startsAt` ou, na ausência, `from`):
+    // dia do mês, hora local e timezone IANA do agendamento. Nunca recalcula o dia-base
+    // a partir do dia de `input.from` (que pode ter sido ajustado em mês curto, ex.: 31 -> 28).
+    const anchorLocal = getZonedParts(input.startsAt ?? input.from, timeZone);
+    const fromLocal = getZonedParts(input.from, timeZone);
+    const MAX_GUARD = 1200;
 
-    // Avança pelo menos 1 ciclo e garante que o resultado seja estritamente maior que `from`
-    // (importante em viradas de DST ou se `startsAt` tinha hora anterior no mesmo dia).
+    // Avança a partir da âncora até obter o primeiro instante estritamente posterior a `from`.
+    // As sondas de offset em `zonedLocalToUtc` preservam a política determinística de DST.
     let guard = 0;
-    do {
-      guard += 1;
-      if (input.frequency === "DAILY") {
-        cursorLocal = addLocalCalendarDays(cursorLocal, 1);
-      } else if (input.frequency === "WEEKLY") {
-        cursorLocal = addLocalCalendarDays(cursorLocal, 7);
-      } else {
-        cursorLocal = addLocalCalendarMonths(cursorLocal, 1);
-      }
-      candidate = zonedLocalToUtc(cursorLocal, timeZone);
-    } while (candidate.getTime() <= input.from.getTime() && guard < 12);
+    if (input.frequency === "DAILY" || input.frequency === "WEEKLY") {
+      const stepDays = input.frequency === "DAILY" ? 1 : 7;
+      const diffDays =
+        localDayNumber(fromLocal.year, fromLocal.month, fromLocal.day) -
+        localDayNumber(anchorLocal.year, anchorLocal.month, anchorLocal.day);
+      let stepIndex = Math.max(1, Math.floor(diffDays / stepDays));
+
+      do {
+        const cal = new Date(
+          Date.UTC(anchorLocal.year, anchorLocal.month - 1, anchorLocal.day + stepIndex * stepDays),
+        );
+        candidate = localCandidateAt(
+          anchorLocal,
+          cal.getUTCFullYear(),
+          cal.getUTCMonth() + 1,
+          cal.getUTCDate(),
+          timeZone,
+        );
+        stepIndex += 1;
+        guard += 1;
+      } while (candidate.getTime() <= input.from.getTime() && guard < MAX_GUARD);
+    } else {
+      const monthDiff =
+        (fromLocal.year - anchorLocal.year) * 12 + (fromLocal.month - anchorLocal.month);
+      let monthStep = Math.max(1, monthDiff);
+
+      do {
+        const totalMonths = anchorLocal.year * 12 + (anchorLocal.month - 1) + monthStep;
+        const targetYear = Math.floor(totalMonths / 12);
+        const targetMonth = ((totalMonths % 12) + 12) % 12 + 1;
+        // Último dia do mês alvo (dia 0 do mês seguinte)
+        const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+        // Preserva o dia original da âncora (ex.: 31 -> 28 em fev; volta a 31 em mar).
+        const day = Math.min(anchorLocal.day, lastDayOfTargetMonth);
+        candidate = localCandidateAt(anchorLocal, targetYear, targetMonth, day, timeZone);
+        monthStep += 1;
+        guard += 1;
+      } while (candidate.getTime() <= input.from.getTime() && guard < MAX_GUARD);
+    }
   }
 
   if (input.endsAt && candidate.getTime() > input.endsAt.getTime()) {

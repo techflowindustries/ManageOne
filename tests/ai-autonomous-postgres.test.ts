@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * Aplica todas as migrations SQL reais de `prisma/migrations/` em ordem cronológica
  * e comprova diretamente no motor PostgreSQL:
  * 1. Integridade referencial multiempresa (FKs compostas bloqueiam vínculos cruzados).
- * 2. Proteção append-only da tabela `AutonomousAuditLog` (INSERT permitido; UPDATE e DELETE bloqueados).
- * 3. Atomicidade sob chamadas concorrentes em `AutonomousApproval` e `AutonomousTaskStep`.
+ * 2. Proteção append-only da tabela `AutonomousAuditLog` (INSERT permitido; UPDATE, DELETE e TRUNCATE bloqueados).
+ * 3. Índice único parcial de `AutonomousApproval` (no máximo 1 PENDING por etapa; histórico preservado).
+ * 4. Atomicidade sob chamadas concorrentes em `AutonomousApproval` e `AutonomousTaskStep`.
  */
 
 function loadAllMigrationsInOrder(): Array<{ name: string; sql: string }> {
@@ -134,7 +135,7 @@ describe("PostgreSQL real descartável — Etapa 3 (Constraints multiempresa, Au
     ).rejects.toThrow(/AutonomousAuditLog_companyId_stepId_tenant_fkey|foreign key constraint/i);
   });
 
-  it("permite INSERT em AutonomousAuditLog e bloqueia UPDATE e DELETE no PostgreSQL (append-only)", async () => {
+  it("permite INSERT em AutonomousAuditLog e bloqueia UPDATE, DELETE e TRUNCATE no PostgreSQL (append-only)", async () => {
     await pg.exec(`
       INSERT INTO "AutonomousAuditLog" ("id", "correlationId", "companyId", "taskId", "stepId", "actorUserId", "action", "outcome")
       VALUES ('audit_valid_1', 'corr_a1', 'comp_a', 'task_a1', 'step_a1', 'user_a', 'approval_requested', 'WAITING_APPROVAL');
@@ -154,11 +155,69 @@ describe("PostgreSQL real descartável — Etapa 3 (Constraints multiempresa, Au
       pg.exec(`DELETE FROM "AutonomousAuditLog" WHERE "id" = 'audit_valid_1';`),
     ).rejects.toThrow(/AutonomousAuditLog is append-only: DELETE operations are forbidden/i);
 
-    // Confirma que o registro permanece intacto
+    await expect(pg.exec(`TRUNCATE "AutonomousAuditLog";`)).rejects.toThrow(
+      /AutonomousAuditLog is append-only: TRUNCATE operations are forbidden/i,
+    );
+
+    // Confirma que o registro permanece intacto após as tentativas bloqueadas
     const after = await pg.query<{ outcome: string }>(
       `SELECT "outcome" FROM "AutonomousAuditLog" WHERE "id" = 'audit_valid_1';`,
     );
+    expect(after.rows).toHaveLength(1);
     expect(after.rows[0].outcome).toBe("WAITING_APPROVAL");
+
+    // INSERT continua permitido após as tentativas bloqueadas
+    await pg.exec(`
+      INSERT INTO "AutonomousAuditLog" ("id", "correlationId", "companyId", "taskId", "stepId", "actorUserId", "action", "outcome")
+      VALUES ('audit_valid_2', 'corr_a1', 'comp_a', 'task_a1', 'step_a1', 'user_a', 'step_executed', 'COMPLETED');
+    `);
+    const insertedAfter = await pg.query<{ id: string }>(
+      `SELECT "id" FROM "AutonomousAuditLog" WHERE "id" = 'audit_valid_2';`,
+    );
+    expect(insertedAfter.rows).toHaveLength(1);
+  });
+
+  it("impede duas aprovações PENDING para a mesma etapa via índice único parcial e preserva o histórico", async () => {
+    // Usa task_a2/step_a2 (sem aprovação PENDING nas demais suítes)
+    await pg.exec(`
+      INSERT INTO "AutonomousApproval" ("id", "companyId", "taskId", "stepId", "requestedByUserId", "operationId", "operationName", "agentId", "reason", "parameters", "parametersHash", "status", "expiresAt", "updatedAt")
+      VALUES ('app_pending_1', 'comp_a', 'task_a2', 'step_a2', 'user_a', 'create_internal_reminder', 'Criar lembrete', 'vendas', 'Primeira', '{"title":"Revisar"}'::jsonb, 'hash_valid_a2', 'PENDING', NOW() + INTERVAL '1 hour', NOW());
+    `);
+
+    // Segunda PENDING para a mesma (companyId, taskId, stepId) deve falhar
+    await expect(
+      pg.exec(`
+        INSERT INTO "AutonomousApproval" ("id", "companyId", "taskId", "stepId", "requestedByUserId", "operationId", "operationName", "agentId", "reason", "parameters", "parametersHash", "status", "expiresAt", "updatedAt")
+        VALUES ('app_pending_2', 'comp_a', 'task_a2', 'step_a2', 'user_a', 'create_internal_reminder', 'Criar lembrete', 'vendas', 'Duplicada', '{"title":"Revisar"}'::jsonb, 'hash_valid_a2', 'PENDING', NOW() + INTERVAL '1 hour', NOW());
+      `),
+    ).rejects.toThrow(
+      /AutonomousApproval_companyId_taskId_stepId_pending_key|duplicate key value violates unique constraint/i,
+    );
+
+    // Após decidir a primeira, uma nova PENDING para a mesma etapa é permitida (histórico preservado)
+    await pg.exec(`
+      UPDATE "AutonomousApproval"
+      SET "status" = 'REJECTED', "approverUserId" = 'user_a', "decidedAt" = NOW()
+      WHERE "id" = 'app_pending_1';
+    `);
+    await pg.exec(`
+      INSERT INTO "AutonomousApproval" ("id", "companyId", "taskId", "stepId", "requestedByUserId", "operationId", "operationName", "agentId", "reason", "parameters", "parametersHash", "status", "expiresAt", "updatedAt")
+      VALUES ('app_pending_3', 'comp_a', 'task_a2', 'step_a2', 'user_a', 'create_internal_reminder', 'Criar lembrete', 'vendas', 'Nova tentativa', '{"title":"Revisar"}'::jsonb, 'hash_valid_a2', 'PENDING', NOW() + INTERVAL '1 hour', NOW());
+    `);
+
+    const rows = await pg.query<{ id: string; status: string }>(
+      `SELECT "id", "status" FROM "AutonomousApproval" WHERE "companyId" = 'comp_a' AND "taskId" = 'task_a2' AND "stepId" = 'step_a2' ORDER BY "id";`,
+    );
+    expect(rows.rows).toEqual([
+      { id: "app_pending_1", status: "REJECTED" },
+      { id: "app_pending_3", status: "PENDING" },
+    ]);
+
+    // Mais uma aprovação já decidida (histórico) não conflita com o índice parcial
+    await pg.exec(`
+      INSERT INTO "AutonomousApproval" ("id", "companyId", "taskId", "stepId", "requestedByUserId", "operationId", "operationName", "agentId", "reason", "parameters", "parametersHash", "status", "expiresAt", "updatedAt")
+      VALUES ('app_decided_extra', 'comp_a', 'task_a2', 'step_a2', 'user_a', 'create_internal_reminder', 'Criar lembrete', 'vendas', 'Histórico', '{"title":"Revisar"}'::jsonb, 'hash_valid_a2', 'APPROVED', NOW() + INTERVAL '1 hour', NOW());
+    `);
   });
 
   it("garante atomicidade em transições concorrentes de aprovação e reivindicação de execução", async () => {

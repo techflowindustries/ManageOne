@@ -1019,6 +1019,9 @@ model AutonomousTaskStep {
   @@index([companyId, status])
 }
 
+/// Histórico de aprovações por etapa. A migration 20261216220000 adiciona no
+/// PostgreSQL um índice único parcial em (companyId, taskId, stepId) WHERE status = 'PENDING'
+/// (não expressável na DSL do Prisma), garantindo no máximo uma aprovação PENDING por etapa.
 model AutonomousApproval {
   id                  String                   @id @default(cuid())
   companyId           String

@@ -2,8 +2,13 @@
 -- Migration aditiva e compatível com dados existentes:
 --   1) Valida ausência de vínculos cruzados entre empresas antes de aplicar FKs compostas.
 --   2) Garante integridade referencial multiempresa diretamente no PostgreSQL via FKs compostas.
---   3) Protege AutonomousAuditLog como tabela append-only via trigger BEFORE UPDATE OR DELETE
---      e constraints ON DELETE RESTRICT.
+--   3) Impede mais de uma aprovação PENDING para a mesma etapa via índice único parcial,
+--      mantendo o histórico de aprovações decididas (REJECTED/EXPIRED/CANCELLED/APPROVED).
+--   4) Protege AutonomousAuditLog como tabela append-only via triggers BEFORE UPDATE/DELETE
+--      (por linha) e BEFORE TRUNCATE (por statement), além de constraints ON DELETE RESTRICT.
+--      Limitação explícita: superusuários, proprietários da tabela e roles com privilégios
+--      administrativos (ALTER TABLE/DROP TRIGGER) podem desabilitar/remover triggers; a
+--      proteção não é inviolável contra administradores do banco.
 
 -- =========================================================================
 -- 1. Validação prévia de integridade entre empresas (aborta se houver dados cruzados)
@@ -57,6 +62,15 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Tenant integrity check failed: AutonomousAuditLog.stepId references another company';
   END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM "AutonomousApproval"
+    WHERE "status" = 'PENDING'
+    GROUP BY "companyId", "taskId", "stepId"
+    HAVING COUNT(*) > 1
+  ) THEN
+    RAISE EXCEPTION 'Approval integrity check failed: more than one PENDING approval exists for the same step';
+  END IF;
 END $$;
 
 -- =========================================================================
@@ -66,6 +80,11 @@ CREATE UNIQUE INDEX "AutonomousSchedule_companyId_id_key" ON "AutonomousSchedule
 CREATE UNIQUE INDEX "AutonomousTask_companyId_id_key" ON "AutonomousTask"("companyId", "id");
 CREATE UNIQUE INDEX "AutonomousTaskStep_companyId_id_key" ON "AutonomousTaskStep"("companyId", "id");
 CREATE UNIQUE INDEX "AutonomousTaskStep_companyId_taskId_id_key" ON "AutonomousTaskStep"("companyId", "taskId", "id");
+
+-- No máximo uma aprovação PENDING por etapa; aprovações já decididas permanecem no histórico.
+CREATE UNIQUE INDEX "AutonomousApproval_companyId_taskId_stepId_pending_key"
+  ON "AutonomousApproval"("companyId", "taskId", "stepId")
+  WHERE "status" = 'PENDING';
 
 -- =========================================================================
 -- 3. Substituição das FKs simples por FKs compostas multiempresa
@@ -150,10 +169,15 @@ ALTER TABLE "AutonomousAuditLog"
   ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- =========================================================================
--- 4. Proteção append-only da tabela AutonomousAuditLog (bloqueia UPDATE e DELETE)
---    Nota operacional: superusuários ou roles com privilégio ALTER TABLE/DROP TRIGGER
---    no PostgreSQL ainda podem administrar DDL; a role da aplicação não tem permissão
---    para mutar registros em execução normal.
+-- 4. Proteção append-only da tabela AutonomousAuditLog
+--    - BEFORE UPDATE OR DELETE (FOR EACH ROW): bloqueia alteração/remoção de registros.
+--    - BEFORE TRUNCATE (FOR EACH STATEMENT): bloqueia esvaziamento da tabela.
+--    - INSERT permanece permitido.
+--
+--    Limitação explícita (não é inviolável): superusuários, proprietários da tabela
+--    ou roles com privilégio administrativo (ALTER TABLE ... DISABLE TRIGGER,
+--    DROP TRIGGER, session_replication_role) podem contornar os triggers. A role da
+--    aplicação deve ser dedicada, sem ownership da tabela e sem privilégios de DDL.
 -- =========================================================================
 CREATE OR REPLACE FUNCTION prevent_autonomous_audit_log_mutation()
 RETURNS TRIGGER
@@ -170,4 +194,11 @@ DROP TRIGGER IF EXISTS "AutonomousAuditLog_append_only_trigger" ON "AutonomousAu
 CREATE TRIGGER "AutonomousAuditLog_append_only_trigger"
 BEFORE UPDATE OR DELETE ON "AutonomousAuditLog"
 FOR EACH ROW
+EXECUTE FUNCTION prevent_autonomous_audit_log_mutation();
+
+DROP TRIGGER IF EXISTS "AutonomousAuditLog_no_truncate_trigger" ON "AutonomousAuditLog";
+
+CREATE TRIGGER "AutonomousAuditLog_no_truncate_trigger"
+BEFORE TRUNCATE ON "AutonomousAuditLog"
+FOR EACH STATEMENT
 EXECUTE FUNCTION prevent_autonomous_audit_log_mutation();

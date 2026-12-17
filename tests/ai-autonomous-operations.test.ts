@@ -20,6 +20,7 @@ import {
   computeNextRunAt,
   getZonedParts,
   isValidIanaTimeZone,
+  zonedLocalToUtc,
 } from "@/lib/ai/autonomous/scheduler";
 import { sanitizeAuditValue } from "@/lib/ai/autonomous/audit";
 
@@ -441,6 +442,71 @@ describe("Etapa 3 — TaskPlanner e TaskScheduler", () => {
     const k2 = buildScheduleIdempotencyKey("sched_1", new Date("2026-12-16T12:04:00Z"));
     expect(k1).toBe(k2);
   });
+
+  it("mantém a âncora mensal original em meses curtos (31/01->28/02->31/03->30/04->31/05, 30/01->28/02->30/03, 29/01 bissexto e não bissexto, dias 28-31)", () => {
+    const tz = "America/Sao_Paulo";
+    const localDate = (year: number, month: number, day: number, hour = 9) =>
+      zonedLocalToUtc({ year, month, day, hour, minute: 0, second: 0 }, tz);
+
+    const collectMonths = (start: Date, count: number) => {
+      const out: string[] = [];
+      let from = start;
+      for (let i = 0; i < count; i += 1) {
+        const next = computeNextRunAt({
+          frequency: "MONTHLY",
+          from,
+          startsAt: start,
+          timezone: tz,
+          isInitial: false,
+        });
+        expect(next).not.toBeNull();
+        const p = getZonedParts(next!, tz);
+        expect(p.hour).toBe(9);
+        expect(p.minute).toBe(0);
+        out.push(`${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`);
+        from = next!;
+      }
+      return out;
+    };
+
+    // 31/01 -> 28/02 -> 31/03 -> 30/04 -> 31/05 (o dia 31 original é restaurado em março)
+    expect(collectMonths(localDate(2026, 1, 31), 4)).toEqual([
+      "2026-02-28",
+      "2026-03-31",
+      "2026-04-30",
+      "2026-05-31",
+    ]);
+
+    // 30/01 -> 28/02 -> 30/03
+    expect(collectMonths(localDate(2026, 1, 30), 2)).toEqual(["2026-02-28", "2026-03-30"]);
+
+    // 29/01 em ano não bissexto -> 28/02 -> 29/03
+    expect(collectMonths(localDate(2027, 1, 29), 2)).toEqual(["2027-02-28", "2027-03-29"]);
+
+    // 29/01 em ano bissexto -> 29/02 -> 29/03
+    expect(collectMonths(localDate(2028, 1, 29), 2)).toEqual(["2028-02-29", "2028-03-29"]);
+
+    // Dias 28, 29, 30 e 31: fevereiro clampa em 28 e março restaura o dia original da âncora
+    for (const day of [28, 29, 30, 31]) {
+      const start = localDate(2026, 1, day);
+      const feb = computeNextRunAt({
+        frequency: "MONTHLY",
+        from: start,
+        startsAt: start,
+        timezone: tz,
+        isInitial: false,
+      });
+      expect(getZonedParts(feb!, tz)).toMatchObject({ year: 2026, month: 2, day: 28, hour: 9 });
+      const mar = computeNextRunAt({
+        frequency: "MONTHLY",
+        from: feb!,
+        startsAt: start,
+        timezone: tz,
+        isInitial: false,
+      });
+      expect(getZonedParts(mar!, tz)).toMatchObject({ year: 2026, month: 3, day, hour: 9 });
+    }
+  });
 });
 
 describe("Etapa 3 — ApprovalManager (Validade, Expiração, Tampering, Permissão, Multi-tenant)", () => {
@@ -569,6 +635,200 @@ describe("Etapa 3 — ApprovalManager (Validade, Expiração, Tampering, Permiss
     });
 
     expect(res.ok).toBe(true);
+  });
+
+  it("não permite rejeitar aprovação expirada e diferencia conflito por expiração de decisão concorrente", async () => {
+    const expiredAt = new Date(Date.now() - 10_000);
+    dbMocks.autonomousApproval.findFirst
+      .mockResolvedValueOnce(mockPendingApproval({ expiresAt: expiredAt }))
+      .mockResolvedValueOnce({ status: "PENDING", expiresAt: expiredAt });
+    dbMocks.autonomousApproval.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const expiredRes = await rejectApprovalRequest({
+      ctx: ownerCtx,
+      policy: makePolicy(),
+      approvalId: "app_1",
+    });
+
+    expect(expiredRes.ok).toBe(false);
+    if (!expiredRes.ok) expect(expiredRes.code).toBe("EXPIRED");
+    expect(dbMocks.autonomousApproval.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: "PENDING",
+          expiresAt: { gt: expect.any(Date) },
+        }),
+      }),
+    );
+    expect(dbMocks.autonomousTaskStep.updateMany).not.toHaveBeenCalled();
+    expect(dbMocks.autonomousTask.updateMany).not.toHaveBeenCalled();
+
+    // Status já EXPIRED também retorna EXPIRED; decisão concorrente válida retorna ALREADY_DECIDED.
+    dbMocks.autonomousApproval.findFirst.mockResolvedValueOnce(
+      mockPendingApproval({ status: "EXPIRED" }),
+    );
+    const alreadyExpired = await rejectApprovalRequest({
+      ctx: ownerCtx,
+      policy: makePolicy(),
+      approvalId: "app_1",
+    });
+    expect(!alreadyExpired.ok && alreadyExpired.code === "EXPIRED").toBe(true);
+
+    dbMocks.autonomousApproval.findFirst.mockResolvedValueOnce(
+      mockPendingApproval({ status: "APPROVED" }),
+    );
+    const concurrentDecision = await rejectApprovalRequest({
+      ctx: ownerCtx,
+      policy: makePolicy(),
+      approvalId: "app_1",
+    });
+    expect(!concurrentDecision.ok && concurrentDecision.code === "ALREADY_DECIDED").toBe(true);
+
+    // Corrida em que o registro expira entre a leitura e a transição também retorna EXPIRED.
+    dbMocks.autonomousApproval.findFirst
+      .mockResolvedValueOnce(mockPendingApproval())
+      .mockResolvedValueOnce({ status: "PENDING", expiresAt: expiredAt });
+    dbMocks.autonomousApproval.updateMany.mockResolvedValueOnce({ count: 0 });
+    const expiryRace = await rejectApprovalRequest({
+      ctx: ownerCtx,
+      policy: makePolicy(),
+      approvalId: "app_1",
+    });
+    expect(!expiryRace.ok && expiryRace.code === "EXPIRED").toBe(true);
+  });
+
+  it("faz rollback da rejeição quando etapa inexistente/não aguardando ou tarefa encerrada", async () => {
+    function setupRollbackTransaction(state: {
+      approvalStatus: string;
+      stepStatus: string;
+      taskStatus: string;
+    }) {
+      dbMocks.$transaction.mockImplementationOnce(async (fn: unknown) => {
+        const snapshot = { ...state };
+        try {
+          return await (fn as (tx: typeof dbMocks) => Promise<unknown>)(dbMocks);
+        } catch (err) {
+          Object.assign(state, snapshot);
+          throw err;
+        }
+      });
+
+      dbMocks.autonomousApproval.updateMany.mockImplementation(
+        async (args: { where: { status?: string }; data: { status: string } }) => {
+          if (state.approvalStatus === args.where.status) {
+            state.approvalStatus = args.data.status;
+            return { count: 1 };
+          }
+          return { count: 0 };
+        },
+      );
+      dbMocks.autonomousTaskStep.updateMany.mockImplementation(
+        async (args: { where: { status?: string }; data: { status: string } }) => {
+          if (state.stepStatus === args.where.status) {
+            state.stepStatus = args.data.status;
+            return { count: 1 };
+          }
+          return { count: 0 };
+        },
+      );
+    }
+
+    // 1) Etapa inexistente ou fora de WAITING_APPROVAL: rollback da aprovação.
+    const missingStepState = {
+      approvalStatus: "PENDING",
+      stepStatus: "COMPLETED",
+      taskStatus: "WAITING_APPROVAL",
+    };
+    setupRollbackTransaction(missingStepState);
+    dbMocks.autonomousTask.updateMany.mockImplementation(async () => {
+      missingStepState.taskStatus = "REJECTED";
+      return { count: 1 };
+    });
+    dbMocks.autonomousApproval.findFirst.mockResolvedValueOnce(mockPendingApproval());
+
+    const missingStepRes = await rejectApprovalRequest({
+      ctx: ownerCtx,
+      policy: makePolicy(),
+      approvalId: "app_1",
+    });
+    expect(missingStepRes.ok).toBe(false);
+    if (!missingStepRes.ok) {
+      expect(missingStepRes.code).toBe("ALREADY_DECIDED");
+      expect(missingStepRes.message).toMatch(/Etapa/);
+    }
+    expect(missingStepState).toEqual({
+      approvalStatus: "PENDING",
+      stepStatus: "COMPLETED",
+      taskStatus: "WAITING_APPROVAL",
+    });
+
+    // 2) Tarefa já encerrada: rollback da aprovação e da etapa.
+    const closedTaskState = {
+      approvalStatus: "PENDING",
+      stepStatus: "WAITING_APPROVAL",
+      taskStatus: "COMPLETED",
+    };
+    setupRollbackTransaction(closedTaskState);
+    dbMocks.autonomousTask.updateMany.mockResolvedValueOnce({ count: 0 });
+    dbMocks.autonomousApproval.findFirst.mockResolvedValueOnce(mockPendingApproval());
+
+    const closedTaskRes = await rejectApprovalRequest({
+      ctx: ownerCtx,
+      policy: makePolicy(),
+      approvalId: "app_1",
+    });
+    expect(closedTaskRes.ok).toBe(false);
+    if (!closedTaskRes.ok) {
+      expect(closedTaskRes.code).toBe("ALREADY_DECIDED");
+      expect(closedTaskRes.message).toMatch(/Tarefa/);
+    }
+    expect(closedTaskState).toEqual({
+      approvalStatus: "PENDING",
+      stepStatus: "WAITING_APPROVAL",
+      taskStatus: "COMPLETED",
+    });
+  });
+
+  it("faz rollback completo quando ocorre falha intermediária na transação de rejeição", async () => {
+    const state = {
+      approvalStatus: "PENDING",
+      stepStatus: "WAITING_APPROVAL",
+      taskStatus: "WAITING_APPROVAL",
+    };
+
+    dbMocks.$transaction.mockImplementationOnce(async (fn: unknown) => {
+      const snapshot = { ...state };
+      try {
+        return await (fn as (tx: typeof dbMocks) => Promise<unknown>)(dbMocks);
+      } catch (err) {
+        Object.assign(state, snapshot);
+        throw err;
+      }
+    });
+    dbMocks.autonomousApproval.findFirst.mockResolvedValueOnce(mockPendingApproval());
+    dbMocks.autonomousApproval.updateMany.mockImplementationOnce(
+      async (args: { data: { status: string } }) => {
+        state.approvalStatus = args.data.status;
+        return { count: 1 };
+      },
+    );
+    dbMocks.autonomousTaskStep.updateMany.mockRejectedValueOnce(
+      new Error("Falha intermediária simulada no banco"),
+    );
+
+    await expect(
+      rejectApprovalRequest({
+        ctx: ownerCtx,
+        policy: makePolicy(),
+        approvalId: "app_1",
+      }),
+    ).rejects.toThrow("Falha intermediária simulada no banco");
+
+    expect(state).toEqual({
+      approvalStatus: "PENDING",
+      stepStatus: "WAITING_APPROVAL",
+      taskStatus: "WAITING_APPROVAL",
+    });
   });
 
   it("garante atomicidade sob aprovação simultânea, rejeição simultânea e corrida aprovação vs rejeição", async () => {
@@ -818,6 +1078,157 @@ describe("Etapa 3 — Engine (Idempotência, Limites, Retry e Falha Parcial)", (
 
     expect(execCount).toBe(1);
   });
+
+  it("cria exatamente uma aprovação PENDING sob duas chamadas simultâneas ao engine", async () => {
+    const customRegistry = new OperationRegistry();
+    customRegistry.register({
+      ...sampleMediumOp,
+      id: "approval_required_race_op",
+      parametersSchema: z.strictObject({}),
+      previewImpact: () => ({ changesSummary: ["req"], estimatedImpact: "req", risks: [] }),
+      execute: async () => ({ ok: true, summary: "Não deveria executar" }),
+    });
+
+    const engine = new ManageOneAutonomousOperationsEngine({ operationRegistry: customRegistry });
+    const policy = makePolicy({ autonomyLevel: 1 });
+    const hash = computeParametersHash("approval_required_race_op", {});
+    let stepStatus = "PENDING";
+    let pendingApprovals = 0;
+    const createdApprovals: Array<Record<string, unknown>> = [];
+
+    dbMocks.autonomousTask.findFirst.mockImplementation(async () => ({
+      id: "task_approval_race",
+      correlationId: "corr_approval_race",
+      companyId: "company_alpha",
+      userId: "user_owner",
+      title: "Corrida de aprovação",
+      status: "PLANNING",
+      source: "UI",
+      startedAt: null,
+      result: {},
+      steps: [
+        {
+          id: "step_approval_race",
+          stepOrder: 1,
+          operationId: "approval_required_race_op",
+          agentId: "gestao",
+          description: "Etapa com aprovação obrigatória",
+          parameters: {},
+          parametersHash: hash,
+          dependsOnStepIds: [],
+          status: stepStatus,
+          maxAttempts: 1,
+          result: null,
+          errorMessage: null,
+        },
+      ],
+    }));
+    dbMocks.autonomousTask.updateMany.mockResolvedValue({ count: 1 });
+    dbMocks.autonomousTask.update.mockResolvedValue({});
+    dbMocks.autonomousTaskStep.updateMany.mockImplementation(
+      async (args: { where: { status?: string }; data: { status: string } }) => {
+        if (stepStatus === args.where.status) {
+          stepStatus = args.data.status;
+          return { count: 1 };
+        }
+        return { count: 0 };
+      },
+    );
+    dbMocks.autonomousTaskStep.update.mockResolvedValue({});
+    dbMocks.autonomousApproval.create.mockImplementation(
+      async (args: { data: Record<string, unknown> }) => {
+        if (args.data.status === "PENDING") pendingApprovals += 1;
+        createdApprovals.push(args.data);
+        return { id: `app_race_${createdApprovals.length}`, ...args.data };
+      },
+    );
+
+    const [status1, status2] = await Promise.all([
+      engine.executeTaskSteps(ownerCtx, "task_approval_race", policy),
+      engine.executeTaskSteps(ownerCtx, "task_approval_race", policy),
+    ]);
+
+    expect(pendingApprovals).toBe(1);
+    expect(createdApprovals).toHaveLength(1);
+    expect(createdApprovals[0]?.status).toBe("PENDING");
+    expect(createdApprovals[0]?.stepId).toBe("step_approval_race");
+    expect(stepStatus).toBe("WAITING_APPROVAL");
+    expect(status1).toBe("WAITING_APPROVAL");
+    expect(status2).toBe("WAITING_APPROVAL");
+  });
+
+  it("reverte a transição da etapa para WAITING_APPROVAL se a criação da aprovação falhar", async () => {
+    const customRegistry = new OperationRegistry();
+    customRegistry.register({
+      ...sampleMediumOp,
+      id: "approval_failure_op",
+      parametersSchema: z.strictObject({}),
+      previewImpact: () => ({ changesSummary: ["req"], estimatedImpact: "req", risks: [] }),
+      execute: async () => ({ ok: true, summary: "Não deveria executar" }),
+    });
+
+    const engine = new ManageOneAutonomousOperationsEngine({ operationRegistry: customRegistry });
+    const policy = makePolicy({ autonomyLevel: 1 });
+    const hash = computeParametersHash("approval_failure_op", {});
+    let stepStatus = "PENDING";
+
+    dbMocks.autonomousTask.findFirst.mockResolvedValueOnce({
+      id: "task_approval_failure",
+      correlationId: "corr_approval_failure",
+      companyId: "company_alpha",
+      userId: "user_owner",
+      title: "Falha na aprovação",
+      status: "PLANNING",
+      source: "UI",
+      startedAt: null,
+      result: {},
+      steps: [
+        {
+          id: "step_approval_failure",
+          stepOrder: 1,
+          operationId: "approval_failure_op",
+          agentId: "gestao",
+          description: "Etapa com aprovação",
+          parameters: {},
+          parametersHash: hash,
+          dependsOnStepIds: [],
+          status: "PENDING",
+          maxAttempts: 1,
+          result: null,
+          errorMessage: null,
+        },
+      ],
+    });
+    dbMocks.autonomousTask.updateMany.mockResolvedValue({ count: 1 });
+    dbMocks.autonomousTaskStep.updateMany.mockImplementation(
+      async (args: { where: { status?: string }; data: { status: string } }) => {
+        if (stepStatus === args.where.status) {
+          stepStatus = args.data.status;
+          return { count: 1 };
+        }
+        return { count: 0 };
+      },
+    );
+    dbMocks.autonomousApproval.create.mockRejectedValueOnce(
+      new Error("Falha simulada ao criar aprovação"),
+    );
+    dbMocks.$transaction.mockImplementationOnce(async (fn: unknown) => {
+      const snapshot = stepStatus;
+      try {
+        return await (fn as (tx: typeof dbMocks) => Promise<unknown>)(dbMocks);
+      } catch (err) {
+        stepStatus = snapshot;
+        throw err;
+      }
+    });
+
+    await expect(
+      engine.executeTaskSteps(ownerCtx, "task_approval_failure", policy),
+    ).rejects.toThrow("Falha simulada ao criar aprovação");
+
+    expect(stepStatus).toBe("PENDING");
+    expect(dbMocks.autonomousApproval.create).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Etapa 3 — Timezone IANA real, DST e Sanitização de Auditoria", () => {
@@ -975,6 +1386,113 @@ describe("Etapa 3 — Timezone IANA real, DST e Sanitização de Auditoria", () 
       day: 30,
       hour: 8,
       minute: 30,
+    });
+  });
+
+  it("preserva hora local mensal em America/Sao_Paulo, America/New_York e Europe/London e na virada de ano", () => {
+    // America/Sao_Paulo (UTC-3 o ano todo): 31/01 -> 28/02 -> 31/03
+    const spStart = zonedLocalToUtc(
+      { year: 2026, month: 1, day: 31, hour: 9, minute: 0, second: 0 },
+      "America/Sao_Paulo",
+    );
+    expect(spStart.toISOString()).toBe("2026-01-31T12:00:00.000Z");
+    const spFeb = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: spStart,
+      startsAt: spStart,
+      timezone: "America/Sao_Paulo",
+      isInitial: false,
+    });
+    expect(spFeb!.toISOString()).toBe("2026-02-28T12:00:00.000Z");
+    const spMar = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: spFeb!,
+      startsAt: spStart,
+      timezone: "America/Sao_Paulo",
+      isInitial: false,
+    });
+    expect(spMar!.toISOString()).toBe("2026-03-31T12:00:00.000Z");
+
+    // Virada de ano: 31/12/2026 09:00 SP -> 31/01/2027 09:00 SP
+    const spDec = zonedLocalToUtc(
+      { year: 2026, month: 12, day: 31, hour: 9, minute: 0, second: 0 },
+      "America/Sao_Paulo",
+    );
+    const spJanNext = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: spDec,
+      startsAt: spDec,
+      timezone: "America/Sao_Paulo",
+      isInitial: false,
+    });
+    expect(getZonedParts(spJanNext!, "America/Sao_Paulo")).toMatchObject({
+      year: 2027,
+      month: 1,
+      day: 31,
+      hour: 9,
+      minute: 0,
+    });
+
+    // America/New_York: EST (-5) em jan/fev e EDT (-4) em mar; 09:00 local preservado
+    const nyStart = zonedLocalToUtc(
+      { year: 2026, month: 1, day: 31, hour: 9, minute: 0, second: 0 },
+      "America/New_York",
+    );
+    expect(nyStart.toISOString()).toBe("2026-01-31T14:00:00.000Z");
+    const nyFeb = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: nyStart,
+      startsAt: nyStart,
+      timezone: "America/New_York",
+      isInitial: false,
+    });
+    expect(nyFeb!.toISOString()).toBe("2026-02-28T14:00:00.000Z");
+    const nyMar = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: nyFeb!,
+      startsAt: nyStart,
+      timezone: "America/New_York",
+      isInitial: false,
+    });
+    // 31/03/2026 já está em EDT (UTC-4): 09:00 local = 13:00Z
+    expect(nyMar!.toISOString()).toBe("2026-03-31T13:00:00.000Z");
+    expect(getZonedParts(nyMar!, "America/New_York")).toMatchObject({
+      year: 2026,
+      month: 3,
+      day: 31,
+      hour: 9,
+      minute: 0,
+    });
+
+    // Europe/London: GMT (+0) em jan/fev e BST (+1) em mar; 09:00 local preservado
+    const lonStart = zonedLocalToUtc(
+      { year: 2026, month: 1, day: 31, hour: 9, minute: 0, second: 0 },
+      "Europe/London",
+    );
+    expect(lonStart.toISOString()).toBe("2026-01-31T09:00:00.000Z");
+    const lonFeb = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: lonStart,
+      startsAt: lonStart,
+      timezone: "Europe/London",
+      isInitial: false,
+    });
+    expect(lonFeb!.toISOString()).toBe("2026-02-28T09:00:00.000Z");
+    const lonMar = computeNextRunAt({
+      frequency: "MONTHLY",
+      from: lonFeb!,
+      startsAt: lonStart,
+      timezone: "Europe/London",
+      isInitial: false,
+    });
+    // 29/03/2026 já está em BST (UTC+1): 31/03 09:00 local = 08:00Z
+    expect(lonMar!.toISOString()).toBe("2026-03-31T08:00:00.000Z");
+    expect(getZonedParts(lonMar!, "Europe/London")).toMatchObject({
+      year: 2026,
+      month: 3,
+      day: 31,
+      hour: 9,
+      minute: 0,
     });
   });
 

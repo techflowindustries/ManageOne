@@ -28,6 +28,7 @@ import {
 import { buildAutonomousTaskPlan } from "@/lib/ai/autonomous/planner";
 import {
   createApprovalRequest,
+  emitApprovalRequestedSideEffects,
   rejectApprovalRequest,
   validateAndApproveRequest,
 } from "@/lib/ai/autonomous/approvals";
@@ -675,14 +676,13 @@ export class ManageOneAutonomousOperationsEngine {
         continue;
       }
 
-      // Se exige aprovação e ainda não está APPROVED, cria aprovação pendente e pausa a fila dependente.
+      // Se exige aprovação e ainda não está APPROVED, reivindica atomicamente a etapa
+      // (condicional ao estado anterior) e cria a aprovação na MESMA transação.
+      // Apenas uma requisição concorrente consegue afetar a linha; se a criação da aprovação
+      // falhar, a transição da etapa é revertida junto (rollback).
       if (decision.mode === "REQUIRES_APPROVAL" && currentStatus !== "APPROVED") {
         if (currentStatus !== "WAITING_APPROVAL") {
-          await db.autonomousTaskStep.update({
-            where: { id: step.id },
-            data: { status: "WAITING_APPROVAL", requiresApproval: true },
-          });
-          await createApprovalRequest({
+          const approvalRequestInput = {
             policy,
             correlationId: task.correlationId,
             taskId: task.id,
@@ -692,11 +692,39 @@ export class ManageOneAutonomousOperationsEngine {
             operationName: op.name,
             agentId: step.agentId,
             reason: decision.reason,
-            parameters: parsedParams.data,
+            parameters: parsedParams.data as Record<string, unknown>,
             riskLevel: decision.effectiveRisk,
             requiredRoles: op.requiredRoles as readonly CompanyRole[],
             impact,
+          };
+
+          const claimResult = await db.$transaction(async (tx) => {
+            const claimedStep = await tx.autonomousTaskStep.updateMany({
+              where: {
+                id: step.id,
+                companyId: ctx.companyId,
+                taskId: task.id,
+                status: currentStatus,
+              },
+              data: { status: "WAITING_APPROVAL", requiresApproval: true },
+            });
+
+            if (claimedStep.count !== 1) {
+              // Outra requisição já reivindicou ou alterou esta etapa; não criar aprovação duplicada.
+              return { claimed: false as const };
+            }
+
+            await createApprovalRequest(approvalRequestInput, {
+              tx,
+              deferSideEffects: true,
+            });
+
+            return { claimed: true as const };
           });
+
+          if (claimResult.claimed) {
+            await emitApprovalRequestedSideEffects(approvalRequestInput);
+          }
         }
         stepStatusMap.set(step.id, "WAITING_APPROVAL");
         stepResults.push({

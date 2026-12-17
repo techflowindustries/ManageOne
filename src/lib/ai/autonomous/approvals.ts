@@ -24,14 +24,19 @@ import type {
 
 const DEFAULT_APPROVAL_TTL_HOURS = 24;
 
+type ApprovalConflictCode = "ALREADY_DECIDED" | "EXPIRED";
+
 class ApprovalStateConflictError extends Error {
-  constructor(message = "Conflito de estado na aprovação.") {
+  readonly code: ApprovalConflictCode;
+
+  constructor(code: ApprovalConflictCode = "ALREADY_DECIDED", message = "Conflito de estado na aprovação.") {
     super(message);
     this.name = "ApprovalStateConflictError";
+    this.code = code;
   }
 }
 
-export async function createApprovalRequest(input: {
+export type CreateApprovalRequestInput = {
   policy: AutonomousPolicyConfig;
   correlationId: string;
   taskId: string;
@@ -46,11 +51,12 @@ export async function createApprovalRequest(input: {
   requiredRoles: readonly CompanyRole[];
   impact: OperationImpactPreview;
   ttlHours?: number;
-}) {
+};
+
+function buildApprovalCreateData(input: CreateApprovalRequestInput) {
   const parametersHash = computeParametersHash(input.operationId, input.parameters);
-  const expiresAt = new Date(
-    Date.now() + (input.ttlHours ?? DEFAULT_APPROVAL_TTL_HOURS) * 3_600_000,
-  );
+  const ttlHours = input.ttlHours ?? DEFAULT_APPROVAL_TTL_HOURS;
+  const expiresAt = new Date(Date.now() + ttlHours * 3_600_000);
 
   const allowedApprovers = input.requiredRoles.filter((r) =>
     input.policy.approverRoles.includes(r),
@@ -58,7 +64,10 @@ export async function createApprovalRequest(input: {
   const effectiveRoles: CompanyRole[] =
     allowedApprovers.length > 0 ? allowedApprovers : ["PROPRIETARIO", "ADMINISTRADOR"];
 
-  const approval = await db.autonomousApproval.create({
+  return {
+    expiresAt,
+    ttlHours,
+    parametersHash,
     data: {
       companyId: input.policy.companyId,
       taskId: input.taskId,
@@ -76,11 +85,18 @@ export async function createApprovalRequest(input: {
       risks: input.impact.risks,
       requiredRoles: effectiveRoles,
       riskLevel: input.riskLevel,
-      status: "PENDING",
+      status: "PENDING" as const,
       expiresAt,
     },
-  });
+  };
+}
 
+/**
+ * Dispara os efeitos colaterais observáveis (auditoria e notificação) da solicitação
+ * de aprovação. Deve ser chamado somente depois que a transação de criação for confirmada.
+ */
+export async function emitApprovalRequestedSideEffects(input: CreateApprovalRequestInput): Promise<void> {
+  const ttlHours = input.ttlHours ?? DEFAULT_APPROVAL_TTL_HOURS;
   await Promise.all([
     recordAutonomousAudit({
       correlationId: input.correlationId,
@@ -99,10 +115,28 @@ export async function createApprovalRequest(input: {
       policy: input.policy,
       event: "approval_pending",
       title: `Aprovação pendente: ${input.operationName}`,
-      message: `${input.impact.estimatedImpact} Expira em ${DEFAULT_APPROVAL_TTL_HOURS}h.`,
+      message: `${input.impact.estimatedImpact} Expira em ${ttlHours}h.`,
       link: "/operacoes-autonomas?tab=aprovacoes",
     }),
   ]);
+}
+
+export async function createApprovalRequest(
+  input: CreateApprovalRequestInput,
+  options?: {
+    /** Cliente transacional Prisma para criar a aprovação atomicamente com a etapa. */
+    tx?: Prisma.TransactionClient;
+    /** Quando true, os efeitos colaterais devem ser emitidos pelo chamador após o commit. */
+    deferSideEffects?: boolean;
+  },
+) {
+  const prepared = buildApprovalCreateData(input);
+  const client = options?.tx ?? db;
+  const approval = await client.autonomousApproval.create({ data: prepared.data });
+
+  if (!options?.deferSideEffects) {
+    await emitApprovalRequestedSideEffects(input);
+  }
 
   return approval;
 }
@@ -331,7 +365,10 @@ export async function validateAndApproveRequest(input: {
       });
 
       if (updated.count !== 1) {
-        throw new ApprovalStateConflictError("Aprovação já decidida ou expirada concorrentemente.");
+        throw new ApprovalStateConflictError(
+          "ALREADY_DECIDED",
+          "Aprovação já decidida ou expirada concorrentemente.",
+        );
       }
 
       const stepUpdated = await tx.autonomousTaskStep.updateMany({
@@ -346,15 +383,18 @@ export async function validateAndApproveRequest(input: {
       });
 
       if (stepUpdated.count !== 1) {
-        throw new ApprovalStateConflictError("Etapa não está mais aguardando aprovação ou teve parâmetros alterados.");
+        throw new ApprovalStateConflictError(
+          "ALREADY_DECIDED",
+          "Etapa não está mais aguardando aprovação ou teve parâmetros alterados.",
+        );
       }
     });
   } catch (err) {
     if (err instanceof ApprovalStateConflictError) {
       return {
         ok: false,
-        code: "ALREADY_DECIDED",
-        message: "Esta aprovação já foi processada por outra requisição concorrente.",
+        code: err.code,
+        message: err.message,
       };
     }
     throw err;
@@ -403,6 +443,13 @@ export async function rejectApprovalRequest(input: {
   }
 
   if (approval.status !== "PENDING") {
+    if (approval.status === "EXPIRED") {
+      return {
+        ok: false,
+        code: "EXPIRED",
+        message: "Esta solicitação de aprovação expirou e não pode ser rejeitada.",
+      };
+    }
     return { ok: false, code: "ALREADY_DECIDED", message: "Esta aprovação já foi decidida." };
   }
 
@@ -427,7 +474,8 @@ export async function rejectApprovalRequest(input: {
 
   const rejectionReason = input.reason?.trim() || "Rejeitada pelo aprovador.";
 
-  // Transição atômica condicional PENDING -> REJECTED.
+  // Transição atômica condicional PENDING (não expirada) -> REJECTED.
+  // Qualquer count !== 1 lança erro e reverte toda a transação (aprovação, etapa e tarefa).
   try {
     await db.$transaction(async (tx) => {
       const updated = await tx.autonomousApproval.updateMany({
@@ -437,6 +485,7 @@ export async function rejectApprovalRequest(input: {
           taskId: approval.taskId,
           stepId: approval.stepId,
           status: "PENDING",
+          expiresAt: { gt: now },
         },
         data: {
           status: "REJECTED",
@@ -447,10 +496,28 @@ export async function rejectApprovalRequest(input: {
       });
 
       if (updated.count !== 1) {
-        throw new ApprovalStateConflictError("Aprovação já decidida concorrentemente.");
+        const current = await tx.autonomousApproval.findFirst({
+          where: { id: approval.id, companyId: input.ctx.companyId },
+          select: { status: true, expiresAt: true },
+        });
+
+        if (
+          current?.status === "EXPIRED" ||
+          (current?.status === "PENDING" && current.expiresAt.getTime() <= now.getTime())
+        ) {
+          throw new ApprovalStateConflictError(
+            "EXPIRED",
+            "Esta solicitação de aprovação expirou e não pode ser rejeitada.",
+          );
+        }
+
+        throw new ApprovalStateConflictError(
+          "ALREADY_DECIDED",
+          "Esta aprovação já foi processada por outra requisição concorrente.",
+        );
       }
 
-      await tx.autonomousTaskStep.updateMany({
+      const stepUpdated = await tx.autonomousTaskStep.updateMany({
         where: {
           id: approval.stepId,
           companyId: input.ctx.companyId,
@@ -460,7 +527,14 @@ export async function rejectApprovalRequest(input: {
         data: { status: "REJECTED", errorMessage: rejectionReason, completedAt: now },
       });
 
-      await tx.autonomousTask.updateMany({
+      if (stepUpdated.count !== 1) {
+        throw new ApprovalStateConflictError(
+          "ALREADY_DECIDED",
+          "Etapa inexistente ou não está mais aguardando aprovação; rejeição revertida.",
+        );
+      }
+
+      const taskUpdated = await tx.autonomousTask.updateMany({
         where: {
           id: approval.taskId,
           companyId: input.ctx.companyId,
@@ -468,13 +542,20 @@ export async function rejectApprovalRequest(input: {
         },
         data: { status: "REJECTED", errorMessage: rejectionReason, completedAt: now },
       });
+
+      if (taskUpdated.count !== 1) {
+        throw new ApprovalStateConflictError(
+          "ALREADY_DECIDED",
+          "Tarefa já foi encerrada ou não está mais aguardando decisão; rejeição revertida.",
+        );
+      }
     });
   } catch (err) {
     if (err instanceof ApprovalStateConflictError) {
       return {
         ok: false,
-        code: "ALREADY_DECIDED",
-        message: "Esta aprovação já foi processada por outra requisição concorrente.",
+        code: err.code,
+        message: err.message,
       };
     }
     throw err;
