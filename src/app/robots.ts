@@ -35,6 +35,7 @@ export default function robots(): MetadataRoute.Robots {
           "/suporte",
           "/onboarding",
           "/admin",
+          "/api",
           "/login",
           "/cadastro",
           "/recuperar-senha",

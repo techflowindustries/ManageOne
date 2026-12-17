@@ -17,4 +17,8 @@ export type ActionState = {
   proposal?: ActionProposal;
   /** Recusa de segurança aplicada no backend (política, não prompt). */
   blocked?: boolean;
+  /** Detalhes linha a linha de uma operação em lote (ex.: importação CSV). */
+  details?: string[];
+  /** Segredo exibido uma única vez (ex.: chave de API recém-criada). Nunca persistido. */
+  revealedSecret?: string;
 };

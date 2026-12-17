@@ -36,6 +36,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { cn } from "@/lib/cn";
+import { normalizeHexColor, readableTextOn } from "@/lib/color";
 import { initials } from "@/lib/format";
 import { navigation } from "@/lib/navigation";
 
@@ -75,6 +76,8 @@ export type ShellCompany = {
   id: string;
   name: string;
   businessType: string;
+  brandColor?: string | null;
+  unitName?: string | null;
 };
 
 export type ShellSubscription = {
@@ -124,6 +127,7 @@ export function AppShell({
   currentPath: string;
 }) {
   const pathname = usePathname() || currentPath;
+  const brandColor = normalizeHexColor(company.brandColor);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -216,12 +220,18 @@ export function AppShell({
           href="/configuracoes"
           className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 transition-colors hover:bg-white/5"
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-[11px] font-semibold text-white">
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-[11px] font-semibold text-white"
+            style={brandColor ? { backgroundColor: brandColor, color: readableTextOn(brandColor) } : undefined}
+          >
             {initials(company.name)}
           </span>
           <span className="min-w-0">
             <span className="block truncate text-[12.5px] font-medium text-white">{company.name}</span>
-            <span className="block truncate text-[10.5px] text-white/40">{company.businessType}</span>
+            <span className="block truncate text-[10.5px] text-white/40">
+              {company.businessType}
+              {company.unitName ? ` · ${company.unitName}` : ""}
+            </span>
           </span>
         </Link>
       </div>

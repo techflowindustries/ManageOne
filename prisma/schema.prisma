@@ -313,6 +313,8 @@ model Company {
   biReports             BiReport[]
   biAutomationRules     BiAutomationRule[]
   biAutomationRuns      BiAutomationRun[]
+  units                 Unit[]
+  apiKeys               ApiKey[]
 
   @@index([name])
   @@index([createdAt])
@@ -361,6 +363,9 @@ model Membership {
   whatsAppMessages              WhatsAppMessage[]      @relation("WhatsAppMessageAuthorMembership")
   createdBiReports              BiReport[]             @relation("BiReportCreatorMembership")
   createdBiAutomationRules      BiAutomationRule[]     @relation("BiAutomationRuleCreatorMembership")
+  unitId                        String?
+  unit                          Unit?                  @relation("MembershipUnit", fields: [companyId, unitId], references: [companyId, id], onDelete: NoAction, map: "Membership_companyId_unitId_tenant_fkey")
+  createdApiKeys                ApiKey[]               @relation("ApiKeyCreatorMembership")
 
   @@unique([userId, companyId])
   @@unique([companyId, userId])
@@ -377,6 +382,7 @@ model CompanySettings {
   appointmentReminderHours Int      @default(24)
   lowStockAlerts           Boolean  @default(true)
   onboardingCompleted      Boolean  @default(false)
+  brandColor               String?
   businessHours            Json?
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
@@ -1854,5 +1860,59 @@ model BiAutomationRun {
 
   @@unique([companyId, id])
   @@index([companyId, ruleId, createdAt])
+  @@index([companyId, createdAt])
+}
+
+/// Escopos concedidos a uma chave de API publica (somente leitura).
+enum ApiScope {
+  CUSTOMERS_READ
+  APPOINTMENTS_READ
+  QUOTES_READ
+  ORDERS_READ
+  PRODUCTS_READ
+  REPORTS_READ
+}
+
+/// Unidade/filial da empresa. Estrutura organizacional; membros podem ser
+/// vinculados opcionalmente a uma unidade da mesma empresa.
+model Unit {
+  id        String       @id @default(cuid())
+  companyId String
+  name      String
+  code      String
+  phone     String?
+  address   String?
+  city      String?
+  state     String?
+  active    Boolean      @default(true)
+  isDefault Boolean      @default(false)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  members   Membership[] @relation("MembershipUnit")
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+}
+
+/// Chave de API publica da empresa. Apenas o hash SHA-256 e o prefixo sao
+/// gravados; o token completo e exibido uma unica vez na criacao.
+model ApiKey {
+  id                String     @id @default(cuid())
+  companyId         String
+  name              String
+  keyPrefix         String
+  keyHash           String     @unique
+  scopes            ApiScope[]
+  active            Boolean    @default(true)
+  lastUsedAt        DateTime?
+  revokedAt         DateTime?
+  createdById       String
+  createdAt         DateTime   @default(now())
+  company           Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  creatorMembership Membership @relation("ApiKeyCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "ApiKey_companyId_createdById_membership_fkey")
+
+  @@unique([companyId, id])
   @@index([companyId, createdAt])
 }

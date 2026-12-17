@@ -1,4 +1,5 @@
 import type {
+  ApiScope,
   AppointmentStatus,
   BankAccountType,
   BiAutomationAction,
@@ -238,4 +239,13 @@ export const biOperatorLabel: Record<BiAutomationOperator, string> = {
 export const biActionLabel: Record<BiAutomationAction, string> = {
   CRIAR_LEMBRETE: "Criar lembrete",
   ENVIAR_NOTIFICACAO: "Enviar notificação",
+};
+
+export const apiScopeLabel: Record<ApiScope, string> = {
+  CUSTOMERS_READ: "Clientes (leitura)",
+  APPOINTMENTS_READ: "Agendamentos (leitura)",
+  QUOTES_READ: "Orçamentos (leitura)",
+  ORDERS_READ: "Ordens de serviço (leitura)",
+  PRODUCTS_READ: "Produtos e estoque (leitura)",
+  REPORTS_READ: "Resumo operacional (leitura)",
 };

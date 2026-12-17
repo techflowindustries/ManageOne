@@ -138,6 +138,15 @@ export const companySettingsSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome da empresa.").max(120),
   businessType: z.string().trim().min(2).max(80),
   phone: z.string().trim().max(30).optional().or(z.literal("")),
+  brandColor: z
+    .union([
+      z.literal(""),
+      z
+        .string()
+        .trim()
+        .regex(/^#[0-9a-fA-F]{6}$/, "Use uma cor hexadecimal no formato #RRGGBB."),
+    ])
+    .optional(),
   allowNegativeStock: z.coerce.boolean().optional(),
   lowStockAlerts: z.coerce.boolean().optional(),
   aiMonthlyLimit: z.coerce.number().int().min(0).max(10000),

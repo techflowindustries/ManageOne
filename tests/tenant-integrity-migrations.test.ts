@@ -272,4 +272,49 @@ describe("contratos de integridade entre empresas", () => {
     expect(bi).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(bi).not.toMatch(/\bTRUNCATE\b/i);
   });
+
+  it("Etapa 8: unidades e chaves de API com chaves compostas, vínculos cruzados bloqueados e padrão única", () => {
+    const platform = migration("20261217230000_multiunit_api_ux");
+
+    // Enums e colunas novas (aditivas).
+    expect(platform).toContain('CREATE TYPE "ApiScope" AS ENUM');
+    expect(platform).toContain('ALTER TABLE "CompanySettings" ADD COLUMN "brandColor" TEXT');
+    expect(platform).toContain('ALTER TABLE "Membership" ADD COLUMN "unitId" TEXT');
+
+    // Tabelas novas com chave composta por empresa.
+    for (const table of ["Unit", "ApiKey"]) {
+      expect(platform).toContain(`CREATE TABLE "${table}"`);
+      expect(platform).toContain(`CREATE UNIQUE INDEX "${table}_companyId_id_key" ON "${table}"("companyId", "id")`);
+      expect(platform).toContain(
+        `ALTER TABLE "${table}" ADD CONSTRAINT "${table}_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE`,
+      );
+    }
+
+    // Código de unidade único por empresa e chave de API única por hash (global).
+    expect(platform).toContain('CREATE UNIQUE INDEX "Unit_companyId_code_key" ON "Unit"("companyId", "code")');
+    expect(platform).toContain('CREATE INDEX "Unit_companyId_active_idx" ON "Unit"("companyId", "active")');
+    expect(platform).toContain('CREATE UNIQUE INDEX "ApiKey_keyHash_key" ON "ApiKey"("keyHash")');
+    expect(platform).toContain('CREATE INDEX "ApiKey_companyId_createdAt_idx" ON "ApiKey"("companyId", "createdAt")');
+
+    // No máximo uma unidade padrão por empresa (índice parcial único).
+    expect(platform).toContain(
+      'CREATE UNIQUE INDEX "Unit_companyId_default_key" ON "Unit"("companyId") WHERE "isDefault" = true',
+    );
+
+    // Membro só pode ser vinculado a unidade da mesma empresa.
+    expect(platform).toContain(
+      'ALTER TABLE "Membership" ADD CONSTRAINT "Membership_companyId_unitId_tenant_fkey" FOREIGN KEY ("companyId", "unitId")',
+    );
+    expect(platform).toContain('REFERENCES "Unit"("companyId", "id")');
+
+    // Criador da chave precisa ser membro da mesma empresa.
+    expect(platform).toContain(
+      'ALTER TABLE "ApiKey" ADD CONSTRAINT "ApiKey_companyId_createdById_membership_fkey" FOREIGN KEY ("companyId", "createdById")',
+    );
+    expect(platform).toContain('REFERENCES "Membership"("companyId", "userId")');
+
+    // Migration aditiva: sem remoção de tabelas/dados.
+    expect(platform).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
+    expect(platform).not.toMatch(/\bTRUNCATE\b/i);
+  });
 });
