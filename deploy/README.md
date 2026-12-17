@@ -225,7 +225,7 @@ sudo -u manageone crontab -e
 30 3 * * 1 /opt/manageone/scripts/restore-test.sh   >> /var/log/manageone-restore.log 2>&1
 ```
 
-O segundo cron é o que prova que o backup volta. **Rode o teste uma vez agora**, não espere o pior acontecer — como o mesmo usuário do app, para ele conseguir ler o `.env`:
+O segundo cron é o que prova que o backup volta. **Rode o teste uma vez agora**, não espere o pior acontecer — como o mesmo usuário do app, para ele conseguir ler o `.env` (o papel `manageone` precisa de `CREATEDB`, já concedido no passo 5, para criar e apagar o banco temporário):
 
 ```bash
 sudo -u manageone /opt/manageone/scripts/restore-test.sh
@@ -258,7 +258,7 @@ Isso resolve inclusive o caso do **proprietário** que esqueceu a senha, que nen
 | Serviço reinicia | `sudo reboot` e aguardar | site volta sozinho |
 | Banco só local | `sudo ss -ltnp \| grep 5432` | 127.0.0.1 |
 | Backup roda | `sudo -u manageone /opt/manageone/scripts/backup-manageone.sh` | arquivo em `/var/backups/manageone/daily` |
-| Backup restaura | `sudo -u postgres ./restore-test.sh` | "backup restaura corretamente" |
+| Backup restaura | `sudo -u manageone /opt/manageone/scripts/restore-test.sh` | "backup restaura corretamente" |
 | Logs | `journalctl -u manageone -n 50` | sem erro repetido |
 | Reinício limpo | `sudo systemctl restart manageone` | volta em < 10 s |
 
