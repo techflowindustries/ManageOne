@@ -11,7 +11,7 @@
   - Etapa 9 — `feature/manage-one-ecosystem-scale` → `ab00da2` (código `a86a6c9`, docs `a7e0ada`, correção final `ab00da2`)
 - **Regra da auditoria:** revisão do repositório, do GitHub e dos documentos das etapas. Nenhuma operação em Production, nenhum merge, nenhuma migration aplicada em Production ou no Neon sandbox, nenhuma credencial alterada, nenhum dado real excluído, nenhuma mensagem/cobrança real disparada. `scripts/unlock-account.ts` permanece não rastreado e fora de todos os commits.
 - **Relatórios individuais:** [`etapa-4`](./etapa-4-relatorio-final.md), [`etapa-5`](./etapa-5-relatorio-final.md), [`etapa-6`](./etapa-6-relatorio-final.md), [`etapa-7`](./etapa-7-relatorio-final.md), [`etapa-8`](./etapa-8-relatorio-final.md) e [`etapa-9`](./etapa-9-relatorio-final.md).
-- **PR desta auditoria:** [#56](https://github.com/techflowindustries/ManageOne/pull/56) (somente documentação; base atual `feature/manage-one-ecosystem-scale`, head um commit à frente e diff de um único arquivo). Depende do PR #55; após a integração de #55, mudar a base de #56 para `main` e confirmar novamente que o diff contém somente este documento.
+- **PR desta auditoria:** [#56](https://github.com/techflowindustries/ManageOne/pull/56) (somente documentação; base atual `feature/manage-one-ecosystem-scale`, com diff de um único arquivo). Depende do PR #55; após a integração de #55, mudar a base de #56 para `main` e confirmar novamente que o diff contém somente este documento.
 
 ## 1. Veredito consolidado
 
