@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { hashPassword, validatePasswordStrength, verifyPassword } from "@/lib/auth/password";
 import { companySettingsSchema } from "@/lib/validation/operations";
 import { toFieldErrors } from "@/lib/validation/form";
+import { normalizeHexColor } from "@/lib/color";
 import type { ActionState } from "@/lib/action-state";
 
 export async function updateCompanySettingsAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -19,6 +20,7 @@ export async function updateCompanySettingsAction(_prev: ActionState, formData: 
     name: formData.get("name"),
     businessType: formData.get("businessType"),
     phone: formData.get("phone") ?? "",
+    brandColor: String(formData.get("brandColor") ?? ""),
     allowNegativeStock: formData.get("allowNegativeStock") === "on",
     lowStockAlerts: formData.get("lowStockAlerts") === "on",
     aiMonthlyLimit: formData.get("aiMonthlyLimit"),
@@ -27,6 +29,7 @@ export async function updateCompanySettingsAction(_prev: ActionState, formData: 
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues) };
 
   const data = parsed.data;
+  const brandColor = data.brandColor ? normalizeHexColor(data.brandColor) : null;
 
   await db.$transaction(async (tx) => {
     await tx.company.update({
@@ -37,12 +40,14 @@ export async function updateCompanySettingsAction(_prev: ActionState, formData: 
       where: { companyId },
       create: {
         companyId,
+        brandColor,
         allowNegativeStock: data.allowNegativeStock ?? false,
         lowStockAlerts: data.lowStockAlerts ?? true,
         aiMonthlyLimit: data.aiMonthlyLimit,
         appointmentReminderHours: data.appointmentReminderHours,
       },
       update: {
+        brandColor,
         allowNegativeStock: data.allowNegativeStock ?? false,
         lowStockAlerts: data.lowStockAlerts ?? true,
         aiMonthlyLimit: data.aiMonthlyLimit,

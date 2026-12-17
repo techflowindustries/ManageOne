@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Building2, ShieldCheck } from "lucide-react";
+import { Building2, KeyRound, MapPin, ShieldCheck, Upload } from "lucide-react";
 import { requireActiveSubscription, isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +62,53 @@ export default async function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
+            <MapPin size={15} className="text-muted" aria-hidden /> Ferramentas da empresa
+          </CardTitle>
+        </CardHeader>
+        <CardBody className="grid gap-2 sm:grid-cols-3">
+          <Link
+            href="/configuracoes/unidades"
+            className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+          >
+            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+              <MapPin size={13} aria-hidden /> Unidades
+            </span>
+            <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+              Cadastre filiais, defina a unidade padrão e vincule membros da equipe.
+            </span>
+          </Link>
+          {manager ? (
+            <Link
+              href="/configuracoes/api"
+              className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <KeyRound size={13} aria-hidden /> API pública
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+                Gere chaves com escopos para integrações somente leitura.
+              </span>
+            </Link>
+          ) : null}
+          {manager ? (
+            <Link
+              href="/configuracoes/importar"
+              className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <Upload size={13} aria-hidden /> Importar CSV
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+                Importe clientes e produtos em lote. A exportação CSV fica em Relatórios.
+              </span>
+            </Link>
+          ) : null}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
             <Building2 size={15} className="text-muted" aria-hidden /> Dados da empresa
           </CardTitle>
           {!manager ? <Badge tone="neutral">somente leitura</Badge> : null}
@@ -73,6 +120,7 @@ export default async function SettingsPage() {
                 name: company.name,
                 businessType: company.businessType,
                 phone: company.phone ?? "",
+                brandColor: settings?.brandColor ?? "",
                 allowNegativeStock: settings?.allowNegativeStock ?? false,
                 lowStockAlerts: settings?.lowStockAlerts ?? true,
                 aiMonthlyLimit: settings?.aiMonthlyLimit ?? 100,

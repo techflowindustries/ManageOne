@@ -2,14 +2,18 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { CRON_SECRET } from "@/lib/config";
 import { autonomousOperationsEngine } from "@/lib/ai/autonomous";
+import { emitAiHealthAlertsForAllCompanies } from "@/lib/ai/core/health";
+import { runBiAutomations } from "@/lib/bi/automations";
 
 /**
- * Cron persistente de Operações Autônomas (Etapa 3).
+ * Cron persistente de Operações Autônomas (Etapa 3) e saúde da IA (Etapa 4).
  *
  * - Protegido por `CRON_SECRET` via Bearer ou `x-cron-secret` com comparação
  *   em tempo constante (`timingSafeEqual`).
  * - Executa automações vencidas (`AutonomousSchedule`) com lock otimista e
  *   idempotência por janela, sem timers em memória.
+ * - Emite os alertas internos de saúde da IA com deduplicação atômica no banco
+ *   (o GET /api/ai/health é somente leitura).
  */
 
 export const dynamic = "force-dynamic";
@@ -47,11 +51,39 @@ export async function GET(request: NextRequest) {
 
   const now = new Date();
   try {
+    // 1) Expira aprovações vencidas; 2) recupera tarefas/etapas presas por crash/timeout;
+    // 3) executa automações agendadas vencidas. Todas as operações são condicionais/idempotentes.
+    const approvals = await autonomousOperationsEngine.expireOverdueApprovals(now);
+    const recovery = await autonomousOperationsEngine.recoverStuckOperations(now);
     const summary = await autonomousOperationsEngine.runDueSchedules(now);
+
+    // 4) avalia as automações de BI (indicadores reais -> lembrete/notificação interna).
+    const biAutomations = await runBiAutomations(now);
+
+    // 5) alertas internos de saúde da IA (deduplicação atômica; falha não derruba o cron).
+    let aiHealthAlerts: {
+      companies: number;
+      emitted: number;
+      deduplicated: number;
+      failed: number;
+    };
+    try {
+      aiHealthAlerts = await emitAiHealthAlertsForAllCompanies({ now });
+    } catch (error) {
+      aiHealthAlerts = { companies: 0, emitted: 0, deduplicated: 0, failed: 1 };
+      console.error("[cron/autonomous] falha ao emitir alertas de saúde da IA", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+
     return json({
       ok: true,
       executedAt: now.toISOString(),
       ...summary,
+      approvalsExpired: approvals.expired,
+      recovery,
+      biAutomations,
+      aiHealthAlerts,
     });
   } catch (error) {
     console.error("[cron/autonomous] falha ao executar automações agendadas", {
