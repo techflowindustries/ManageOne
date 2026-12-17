@@ -47,11 +47,17 @@ export async function GET(request: NextRequest) {
 
   const now = new Date();
   try {
+    // 1) Expira aprovações vencidas; 2) recupera tarefas/etapas presas por crash/timeout;
+    // 3) executa automações agendadas vencidas. Todas as operações são condicionais/idempotentes.
+    const approvals = await autonomousOperationsEngine.expireOverdueApprovals(now);
+    const recovery = await autonomousOperationsEngine.recoverStuckOperations(now);
     const summary = await autonomousOperationsEngine.runDueSchedules(now);
     return json({
       ok: true,
       executedAt: now.toISOString(),
       ...summary,
+      approvalsExpired: approvals.expired,
+      recovery,
     });
   } catch (error) {
     console.error("[cron/autonomous] falha ao executar automações agendadas", {

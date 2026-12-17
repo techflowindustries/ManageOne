@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  HeartPulse,
   History,
   ListChecks,
   Pause,
@@ -30,6 +31,7 @@ import {
   type AutonomousOperationPublicMeta,
   type AutonomousPolicyConfig,
 } from "@/lib/ai/autonomous/types";
+import type { AiHealthReport, AiHealthStatus } from "@/lib/ai/core/types";
 import {
   cancelTaskAction,
   createScheduleAction,
@@ -120,7 +122,19 @@ export type SerializedAuditLog = {
   createdAt: string;
 };
 
-type HubTab = "visao" | "tarefas" | "aprovacoes" | "automacoes" | "historico" | "configuracoes" | "auditoria";
+type HubTab = "visao" | "tarefas" | "aprovacoes" | "automacoes" | "historico" | "saude" | "configuracoes" | "auditoria";
+
+const AI_HEALTH_LABEL: Record<AiHealthStatus, string> = {
+  OPERACIONAL: "Operacional",
+  DEGRADADO: "Degradado",
+  INDISPONIVEL: "Indisponível",
+};
+
+const AI_HEALTH_TONE: Record<AiHealthStatus, "success" | "warning" | "danger"> = {
+  OPERACIONAL: "success",
+  DEGRADADO: "warning",
+  INDISPONIVEL: "danger",
+};
 
 const STATUS_BADGE: Record<string, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "brand" }> = {
   PENDING: { label: "Pendente", tone: "neutral" },
@@ -183,6 +197,7 @@ export function AutonomousHubClient({
   schedules,
   operations,
   auditLogs,
+  aiHealth,
 }: {
   initialTab?: string;
   canManage: boolean;
@@ -193,9 +208,10 @@ export function AutonomousHubClient({
   schedules: SerializedSchedule[];
   operations: AutonomousOperationPublicMeta[];
   auditLogs: SerializedAuditLog[];
+  aiHealth?: AiHealthReport | null;
 }) {
   const validTabs: HubTab[] = canManage
-    ? ["visao", "tarefas", "aprovacoes", "automacoes", "historico", "configuracoes", "auditoria"]
+    ? ["visao", "tarefas", "aprovacoes", "automacoes", "historico", "saude", "configuracoes", "auditoria"]
     : ["visao", "tarefas", "aprovacoes", "automacoes", "historico"];
 
   const defaultTab: HubTab =
@@ -278,6 +294,7 @@ export function AutonomousHubClient({
     { id: "historico", label: "Histórico & Catálogo", icon: <History size={14} /> },
     ...(canManage
       ? [
+          { id: "saude" as HubTab, label: "Saúde da IA", icon: <HeartPulse size={14} />, count: aiHealth?.alerts.length ?? 0 },
           { id: "configuracoes" as HubTab, label: "Autonomia", icon: <SlidersHorizontal size={14} /> },
           { id: "auditoria" as HubTab, label: "Auditoria", icon: <ShieldAlert size={14} /> },
         ]
@@ -1029,6 +1046,144 @@ export function AutonomousHubClient({
             </form>
           </CardBody>
         </Card>
+      ) : null}
+
+      {/* ABA: SAÚDE DA IA (SOMENTE GESTORES) */}
+      {tab === "saude" && canManage ? (
+        !aiHealth ? (
+          <Alert tone="warning" title="Saúde da IA indisponível">
+            Não foi possível carregar o relatório de saúde da IA neste momento. Tente novamente em instantes.
+          </Alert>
+        ) : (
+          <div className="space-y-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                  <HeartPulse size={16} className="text-brand-600" />
+                  Saúde da IA
+                  <Badge tone={AI_HEALTH_TONE[aiHealth.status]}>
+                    {AI_HEALTH_LABEL[aiHealth.status]}
+                  </Badge>
+                </CardTitle>
+              </CardHeader>
+              <CardBody className="space-y-4">
+                <p className="text-xs text-slate-500">
+                  Período analisado: últimos {aiHealth.periodDays} dias · gerado em {formatDateTime(aiHealth.generatedAt)}
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {(
+                    [
+                      ["Banco de dados", aiHealth.components.database],
+                      ["Provedor de IA", aiHealth.components.provider],
+                      ["Agentes", aiHealth.components.agents],
+                      ["Operações autônomas", aiHealth.components.autonomousOperations],
+                      ["Scheduler", aiHealth.components.scheduler],
+                    ] as const
+                  ).map(([label, component]) => (
+                    <div key={label} className="rounded-lg border border-line bg-white p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                        <Badge tone={AI_HEALTH_TONE[component.status]}>
+                          {AI_HEALTH_LABEL[component.status]}
+                        </Badge>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-600">{component.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              </CardBody>
+            </Card>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <StatTile label="Requisições" value={String(aiHealth.metrics.totalRequests)} hint={`${aiHealth.metrics.successCount} com sucesso`} />
+              <StatTile label="Erros" value={String(aiHealth.metrics.errorCount)} hint={`Taxa ${(aiHealth.metrics.errorRate * 100).toFixed(1)}%`} tone={aiHealth.metrics.errorCount > 0 ? "danger" : "neutral"} />
+              <StatTile label="Latência média" value={`${aiHealth.metrics.averageDurationMs} ms`} hint={`p95 ${aiHealth.metrics.p95DurationMs} ms`} />
+              <StatTile label="Tokens" value={String(aiHealth.metrics.totalTokens)} />
+              <StatTile
+                label="Custo estimado"
+                value={
+                  aiHealth.metrics.estimatedCost.configured && aiHealth.metrics.estimatedCost.estimatedUsd !== null
+                    ? `US$ ${aiHealth.metrics.estimatedCost.estimatedUsd.toFixed(4)}`
+                    : "Não configurado"
+                }
+                hint="Tarifas por 1M de tokens no servidor"
+              />
+              <StatTile
+                label="Cota mensal"
+                value={`${aiHealth.metrics.quota.used}/${aiHealth.metrics.quota.limit}`}
+                hint={`${aiHealth.metrics.quota.usagePercent}% utilizada`}
+                tone={aiHealth.metrics.quota.usagePercent >= 90 ? "danger" : aiHealth.metrics.quota.usagePercent >= 70 ? "warning" : "neutral"}
+              />
+            </div>
+
+            {aiHealth.alerts.length > 0 ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Alertas internos ({aiHealth.alerts.length})</CardTitle>
+                </CardHeader>
+                <CardBody className="space-y-2">
+                  {aiHealth.alerts.map((alert) => (
+                    <Alert
+                      key={alert.kind}
+                      tone={alert.severity === "ALTA" ? "danger" : "warning"}
+                      title={alert.title}
+                    >
+                      {alert.message}
+                    </Alert>
+                  ))}
+                </CardBody>
+              </Card>
+            ) : (
+              <Alert tone="success" title="Nenhum alerta ativo">
+                Todos os componentes monitorados estão operacionais no período analisado.
+              </Alert>
+            )}
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Resiliência do provedor</CardTitle>
+                </CardHeader>
+                <CardBody className="grid grid-cols-2 gap-2 text-xs text-slate-600">
+                  <p>Estado do circuit breaker: <strong>{aiHealth.resilience.circuits[0]?.state ?? "closed"}</strong></p>
+                  <p>Requisições em andamento: <strong>{aiHealth.resilience.inFlight}/{aiHealth.resilience.maxConcurrentRequests}</strong></p>
+                  <p>Tentativas extras: <strong>{aiHealth.resilience.maxRetries}</strong></p>
+                  <p>Backoff base / teto: <strong>{aiHealth.resilience.retryBaseDelayMs} ms / {aiHealth.resilience.retryMaxDelayMs} ms</strong></p>
+                  <p>Limiar de falhas: <strong>{aiHealth.resilience.circuitFailureThreshold}</strong></p>
+                  <p>Cooldown do circuito: <strong>{Math.round(aiHealth.resilience.circuitCooldownMs / 1000)} s</strong></p>
+                </CardBody>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Falhas do provedor e erros recentes</CardTitle>
+                </CardHeader>
+                <CardBody className="space-y-2 text-xs text-slate-600">
+                  <p>
+                    429: <strong>{aiHealth.metrics.providerFailures.rateLimited}</strong> · Timeout: <strong>{aiHealth.metrics.providerFailures.timeout}</strong> · Indisponível: <strong>{aiHealth.metrics.providerFailures.unavailable}</strong> · Outros: <strong>{aiHealth.metrics.providerFailures.other}</strong>
+                  </p>
+                  {aiHealth.metrics.recentErrors.length === 0 ? (
+                    <p className="text-slate-500">Nenhum erro recente registrado.</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {aiHealth.metrics.recentErrors.slice(0, 6).map((err, idx) => (
+                        <li key={`${err.createdAt}-${idx}`} className="flex flex-wrap items-center gap-1.5">
+                          <Clock size={11} aria-hidden />
+                          <span>{formatDateTime(err.createdAt)}</span>
+                          <span className="font-medium text-slate-800">{err.errorCode ?? err.status}</span>
+                          <span>· {err.agentDomain}</span>
+                          {err.endpoint ? <span>· {err.endpoint}</span> : null}
+                          <span>· {err.durationMs} ms</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardBody>
+              </Card>
+            </div>
+          </div>
+        )
       ) : null}
 
       {/* ABA: AUDITORIA (SOMENTE GESTORES) */}

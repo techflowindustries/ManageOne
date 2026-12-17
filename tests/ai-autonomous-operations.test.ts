@@ -1535,6 +1535,9 @@ describe("Etapa 3 — Verificações estruturais de segurança, rotas, cron e mi
     expect(cronRoute).toContain("CRON_SECRET");
     expect(cronRoute).toContain("timingSafeEqual");
     expect(cronRoute).toContain("runDueSchedules");
+    // Etapa 4: cron também expira aprovações vencidas e recupera operações presas.
+    expect(cronRoute).toContain("expireOverdueApprovals");
+    expect(cronRoute).toContain("recoverStuckOperations");
 
     const vercelCfg = readFileSync(path.join(root, "vercel.json"), "utf8");
     expect(vercelCfg).toContain("/api/cron/autonomous");
@@ -1555,6 +1558,31 @@ describe("Etapa 3 — Verificações estruturais de segurança, rotas, cron e mi
     for (const rel of routes) {
       const src = readFileSync(path.join(root, rel), "utf8");
       expect(src, `Rota sem requireAiApiSession: ${rel}`).toContain("requireAiApiSession");
+    }
+  });
+
+  it("restringe /api/ai/health a gestores e usa paginação padrão nos endpoints autônomos", () => {
+    const healthRoute = readFileSync(
+      path.join(root, "src/app/api/ai/health/route.ts"),
+      "utf8",
+    );
+    expect(healthRoute).toContain("requireAiApiSession");
+    expect(healthRoute).toContain("isManager");
+    expect(healthRoute).toContain("getAiHealthReport");
+    expect(healthRoute).toContain("emitAiHealthAlerts");
+    expect(healthRoute).toContain("no-store");
+
+    const paginatedRoutes = [
+      "src/app/api/ai/autonomous/tasks/route.ts",
+      "src/app/api/ai/autonomous/approvals/route.ts",
+      "src/app/api/ai/autonomous/schedules/route.ts",
+      "src/app/api/ai/autonomous/audit/route.ts",
+    ];
+    for (const rel of paginatedRoutes) {
+      const src = readFileSync(path.join(root, rel), "utf8");
+      expect(src, `Rota sem paginação: ${rel}`).toContain('searchParams.get("limit")');
+      expect(src, `Rota sem offset: ${rel}`).toContain('searchParams.get("offset")');
+      expect(src, `Rota sem metadados de paginação: ${rel}`).toContain("pagination");
     }
   });
 });

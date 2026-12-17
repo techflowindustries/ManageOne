@@ -37,16 +37,21 @@ export async function GET(request: Request) {
       ? (rawStatus as AutonomousTaskStatus)
       : undefined;
   const limit = Number(searchParams.get("limit") ?? 25);
+  const offset = Number(searchParams.get("offset") ?? 0);
 
-  const [stats, tasks] = await Promise.all([
+  const [stats, taskPage] = await Promise.all([
     autonomousOperationsEngine.getDashboardStats(ctx.companyId),
     autonomousOperationsEngine.listTasks(ctx.companyId, {
       status,
       limit: Number.isFinite(limit) ? limit : 25,
+      offset: Number.isFinite(offset) ? offset : 0,
     }),
   ]);
 
-  return jsonNoStore({ ok: true, stage: 3, stats, tasks }, 200);
+  return jsonNoStore(
+    { ok: true, stage: 3, stats, tasks: taskPage.items, pagination: taskPage.pagination },
+    200,
+  );
 }
 
 export async function POST(request: Request) {

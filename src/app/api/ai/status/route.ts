@@ -5,6 +5,7 @@ import {
   defaultAgentRegistry,
   defaultToolRegistry,
   getAiPublicConfig,
+  getAiResilienceSnapshot,
   getCompanyAiMetrics,
 } from "@/lib/ai/core";
 import {
@@ -74,6 +75,8 @@ export async function GET() {
       tools: [...defaultToolRegistry.list(), ...specializedToolRegistry.list()],
       metrics,
       agentMetrics,
+      // Snapshot operacional sem segredos (retries, circuit breaker, concorrência).
+      resilience: isManager(ctx.role) ? getAiResilienceSnapshot() : null,
     },
     200,
   );
