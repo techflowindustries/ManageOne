@@ -44,6 +44,22 @@ export function hasActiveAccess(
   return end + graceMs > now.getTime();
 }
 
+/**
+ * Regra única para liberar os módulos da empresa.
+ *
+ * Exige assinatura `ATIVA` E acesso vigente (fim do período + tolerância).
+ * É usada pelo login, por `requireActiveSubscription` e pelo shell; manter
+ * uma única função evita que o redirecionamento pós-login divirja da
+ * autorização real (ex.: durante a carência de cobrança recorrente).
+ */
+export function hasModuleAccess(
+  subscription: SubscriptionAccessSnapshot | null | undefined,
+  now: Date,
+  graceDays = 0,
+): boolean {
+  return subscription?.status === "ATIVA" && hasActiveAccess(subscription, now, graceDays);
+}
+
 export type RecurringStateSnapshot = {
   billingMode: BillingModeLike;
   providerPreapprovalId: string | null;

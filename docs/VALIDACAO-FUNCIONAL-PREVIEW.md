@@ -208,3 +208,91 @@ Comportamentos de API observados:
   exclusão depende de autorização explícita e não afeta a produção.
 - Nenhuma migração, variável de Production, credencial, domínio ou dado de
   cliente real foi alterado.
+
+---
+
+## Validação da PR #24 — regra de acesso com carência (16/12/2026)
+
+Validação funcional da correção de login × carência em Preview isolada, sem
+tocar em produção nem na `main`.
+
+### Ambiente
+
+| Item | Valor |
+| --- | --- |
+| Branch | `fix/login-grace-access-rule` (PR #24, aberta) |
+| Commits validados | `66c4fa3` (inicial) e `74ffb30` (correção da tela de assinatura) |
+| Deployments | Preview `dpl_83867ihHdHFJ51K1aQnUMtpF3Z4d` e `dpl_D15u4jKZb9T5nPQaheVmYBZsrmgV` (`READY`) |
+| Endereço final | <https://manageone-hysl73ln2-menu-flow1.vercel.app> |
+| Carência | `SUBSCRIPTION_GRACE_DAYS=5` aplicada **somente** ao deployment (`vercel deploy --env`), sem alterar o escopo Preview do projeto |
+| Banco | Neon sandbox (`green-cloud-51888815`, branch `production`) |
+| Proteção | SSO permaneceu ativo; Protection Bypass for Automation temporário revogado ao final (0 bypasses) |
+| Produção | intocada (`dpl_4bCeYsaRAUNjBmzQvbuTw9MkhmRd` / `main` sem merge) |
+
+Sem bypass o Preview responde `302` para o SSO; com bypass, `GET /api/health`
+→ `200 {"status":"ok"}`.
+
+### Cenários fictícios (`pr24.*@manageone.test`, removidos ao final)
+
+Cada empresa foi criada com os 7 módulos habilitados, `Membership` ativa,
+`CompanySettings` e assinatura própria. Senhas fortes geradas em memória e
+nunca registradas. Um funcionário com apenas `CLIENTES` liberado foi vinculado
+à empresa ativa para testar os guards de módulo.
+
+| Cenário | Assinatura | Fim do período | Esperado |
+| --- | --- | --- | --- |
+| `ativa` | `ATIVA` | +10 dias | liberado |
+| `carencia` | `ATIVA` | −2 dias (dentro de 5) | liberado |
+| `fora` | `ATIVA` | −6 dias (fora de 5) | bloqueado |
+| `vencida` | `VENCIDA` | −1 dia | bloqueado |
+| `cancelada` | `CANCELADA` | +10 dias | bloqueado |
+| `suspensa` | `SUSPENSA` | +10 dias | bloqueado |
+| `pendente` | `AGUARDANDO_PAGAMENTO` | nulo | bloqueado |
+| `semperiodo` | `ATIVA` | nulo | bloqueado |
+
+### Método e resultados
+
+Login real via POST do Server Action de `/login` (multipart com campos ocultos
+`$ACTION_*`, `origin` do Preview e `accept: text/x-component`), cookie de
+sessão mantido em memória, e conferência no Neon sandbox de `Session`,
+`AuditLog` (`auth.login`) e `lastLoginAt`. Redirects de rotas em streaming
+foram lidos pelo payload (`NEXT_REDIRECT;replace;…`).
+
+**Primeira execução (commit `66c4fa3`) — 47/48:** todos os cenários de login,
+painel e guards passaram, mas `VENCIDA` dentro da carência falhou em
+`/assinatura`. A tela usava `hasActiveAccess` direto e exibia a assinatura como
+ativa (“-1 dias restantes”, sem alerta), enquanto login, painel e módulos já
+estavam bloqueados por `hasModuleAccess`.
+
+**Correção (`74ffb30`):**
+
+- `src/app/(app)/assinatura/page.tsx` passou a usar `hasModuleAccess` (mesma
+  regra única do login, guards e shell) e exibe “Em carência (venceu há N dias)”
+  quando o período está dentro da tolerância.
+- `src/app/(admin)/admin/empresas/[id]/page.tsx` passou a usar a mesma função
+  (antes repetia a composição inline).
+- Testes: regressão para `VENCIDA` dentro da carência e verificação de que a
+  tela de assinatura não usa mais `hasActiveAccess` direto.
+
+**Execução final (commit `74ffb30`) — 49/49 asserções:**
+
+| Grupo | Resultado |
+| --- | --- |
+| Health check com bypass | 1/1 |
+| `ativa` (login → `/painel`, painel, `/clientes`, `/assinatura`, sessão/auditoria) | 5/5 |
+| `carencia` (idem + “Em carência” sem dias negativos) | 6/6 |
+| `fora`, `vencida`, `cancelada`, `suspensa`, `pendente`, `semperiodo` (login → `/assinatura`; `/painel` e `/clientes` → `/assinatura`; `/assinatura` com bloqueio; sessão/auditoria) | 30/30 |
+| Funcionário restrito (`/clientes` 200; `/orcamentos` → `/painel?erro=Modulo+…`) | 4/4 |
+| `next` seguro (`/clientes` interno; `//evil.example` e `https://evil.example` → `/painel`) | 3/3 |
+
+Checks locais e da PR no commit `74ffb30`: `npm test` 37 arquivos / 457 testes,
+`npm run typecheck`, `npm run lint`, CI `validate`, CodeQL e Analyze (actions e
+javascript-typescript) aprovados; PR aberta, `MERGEABLE`, `CLEAN`, sem merge.
+
+### Limpeza
+
+- Fixtures `pr24.*` removidas do Neon sandbox (0 usuários/empresas restantes;
+  os 7 usuários `pv20261215.*` foram preservados).
+- Protection Bypass temporário revogado, segredo e scripts temporários
+  apagados; worktree temporário removido.
+- Nenhum dado de Production, cobrança, e-mail ou chamada de IA foi executado.

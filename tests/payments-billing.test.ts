@@ -7,6 +7,7 @@ import {
   canStartPix,
   canStartRecurring,
   hasActiveAccess,
+  hasModuleAccess,
   isRecurringActive,
   resolveNextChargeAt,
   shouldCancelImmediately,
@@ -123,6 +124,40 @@ describe("hasActiveAccess", () => {
     expect(
       hasActiveAccess({ status: "ATIVA", currentPeriodEnd: utc(2026, 12, 20).toISOString() }, now),
     ).toBe(true);
+  });
+});
+
+describe("hasModuleAccess", () => {
+  const now = utc(2026, 12, 13);
+  const twoDaysAgo = new Date(now.getTime() - 2 * 86_400_000);
+
+  it("libera apenas assinatura ATIVA com período vigente", () => {
+    expect(hasModuleAccess({ status: "ATIVA", currentPeriodEnd: utc(2026, 12, 14) }, now)).toBe(true);
+    expect(hasModuleAccess({ status: "ATIVA", currentPeriodEnd: now }, now)).toBe(false);
+  });
+
+  it("respeita a carência configurada (mesma regra do login e dos módulos)", () => {
+    // Caso de regressão: o login redirecionava para /assinatura no período de
+    // carência embora requireActiveSubscription liberasse os módulos.
+    expect(hasModuleAccess({ status: "ATIVA", currentPeriodEnd: twoDaysAgo }, now, 5)).toBe(true);
+    expect(hasModuleAccess({ status: "ATIVA", currentPeriodEnd: twoDaysAgo }, now, 0)).toBe(false);
+    expect(hasModuleAccess({ status: "ATIVA", currentPeriodEnd: twoDaysAgo }, now, 1)).toBe(false);
+  });
+
+  it("não libera status diferente de ATIVA, mesmo dentro da carência", () => {
+    for (const status of ["AGUARDANDO_PAGAMENTO", "VENCIDA", "SUSPENSA", "CANCELADA"] as const) {
+      expect(hasModuleAccess({ status, currentPeriodEnd: utc(2027, 1, 1) }, now, 5)).toBe(false);
+    }
+    expect(hasModuleAccess(null, now, 5)).toBe(false);
+    expect(hasModuleAccess(undefined, now, 5)).toBe(false);
+    expect(hasModuleAccess({ status: "ATIVA", currentPeriodEnd: null }, now, 5)).toBe(false);
+  });
+
+  it("VENCIDA com período recente (dentro da tolerância) continua bloqueada", () => {
+    // Caso de regressão: a tela /assinatura usava hasActiveAccess direto e
+    // mostrava a assinatura como ativa durante a carência, enquanto login,
+    // painel e módulos já estavam bloqueados.
+    expect(hasModuleAccess({ status: "VENCIDA", currentPeriodEnd: twoDaysAgo }, now, 5)).toBe(false);
   });
 });
 

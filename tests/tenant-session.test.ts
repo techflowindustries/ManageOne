@@ -52,6 +52,12 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/payments/billing-rules", () => ({
   hasActiveAccess: mocks.hasActiveAccess,
+  // Mesma composição da regra real: ATIVA + hasActiveAccess (mockado acima).
+  hasModuleAccess: (
+    subscription: { status?: string } | null | undefined,
+    now: Date,
+    graceDays?: number,
+  ) => subscription?.status === "ATIVA" && mocks.hasActiveAccess(subscription, now, graceDays),
 }));
 
 import {
