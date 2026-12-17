@@ -1,5 +1,5 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { resolveWhatsAppRuntimeConfig } from "./config";
 
 /**
@@ -44,8 +44,32 @@ export function decryptWhatsAppToken(payload: string, aad: string, env: NodeJS.P
   return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
 }
 
-/** O verify token escolhido pela empresa é gravado apenas como hash SHA-256. */
-export function hashWhatsAppVerifyToken(token: string): string {
+const VERIFY_TOKEN_PEPPER_LABEL = "whatsapp-verify-token-pepper:v2";
+
+/**
+ * Chave derivada do segredo de ambiente para o HMAC do verify token. Usa
+ * `WHATSAPP_TOKEN_ENCRYPTION_KEY` (já obrigatória para gravar contas) com
+ * separação de domínio, sem novo segredo. Sem chave válida, lança erro
+ * (fail-closed): nenhum verify token novo é gravado com hash sem pepper.
+ */
+function verifyTokenPepperKey(env: NodeJS.ProcessEnv): Buffer {
+  return createHmac("sha256", getKey(env)).update(VERIFY_TOKEN_PEPPER_LABEL, "utf8").digest();
+}
+
+/**
+ * O verify token escolhido pela empresa é gravado apenas como HMAC-SHA256
+ * com pepper derivado do ambiente (protege contra dicionário se o hash vazar).
+ */
+export function hashWhatsAppVerifyToken(token: string, env: NodeJS.ProcessEnv = process.env): string {
+  return createHmac("sha256", verifyTokenPepperKey(env)).update(token, "utf8").digest("hex");
+}
+
+/**
+ * Hash legado (SHA-256 sem pepper) usado somente para localizar contas
+ * cadastradas antes da migração para HMAC. Ao casar, o hash é atualizado
+ * para o formato com pepper. Não deve ser usado para gravar novos tokens.
+ */
+export function legacyHashWhatsAppVerifyToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 

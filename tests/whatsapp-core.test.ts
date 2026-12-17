@@ -11,6 +11,7 @@ import {
   decryptWhatsAppToken,
   encryptWhatsAppToken,
   hashWhatsAppVerifyToken,
+  legacyHashWhatsAppVerifyToken,
   safeEqualHex,
 } from "@/lib/whatsapp/crypto";
 import { sendWhatsAppTextMessage, type WhatsAppFetchLike, type WhatsAppSendResponse } from "@/lib/whatsapp/graph";
@@ -195,12 +196,20 @@ describe("criptografia do token e verify token", () => {
     expect(() => encryptWhatsAppToken("token", "", withEnv({ WHATSAPP_TOKEN_ENCRYPTION_KEY: KEY }))).toThrow();
   });
 
-  it("gera hash SHA-256 determinístico do verify token e compara em tempo constante", () => {
-    const hash = hashWhatsAppVerifyToken("verify-secreto");
+  it("gera HMAC-SHA256 determinístico do verify token com pepper de ambiente e compara em tempo constante", () => {
+    const env = withEnv({ WHATSAPP_TOKEN_ENCRYPTION_KEY: KEY });
+    const hash = hashWhatsAppVerifyToken("verify-secreto", env);
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(hashWhatsAppVerifyToken("verify-secreto")).toBe(hash);
+    expect(hashWhatsAppVerifyToken("verify-secreto", env)).toBe(hash);
+    expect(hash).not.toBe(legacyHashWhatsAppVerifyToken("verify-secreto"));
+    expect(legacyHashWhatsAppVerifyToken("verify-secreto")).toMatch(/^[0-9a-f]{64}$/);
+
+    const otherKey = withEnv({ WHATSAPP_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 6).toString("base64") });
+    expect(hashWhatsAppVerifyToken("verify-secreto", otherKey)).not.toBe(hash);
+    expect(() => hashWhatsAppVerifyToken("verify-secreto", withEnv({}))).toThrow(/ausente/);
+
     expect(safeEqualHex(hash, hash)).toBe(true);
-    expect(safeEqualHex(hash, hashWhatsAppVerifyToken("outro"))).toBe(false);
+    expect(safeEqualHex(hash, hashWhatsAppVerifyToken("outro", env))).toBe(false);
     expect(safeEqualHex("", "")).toBe(false);
   });
 });

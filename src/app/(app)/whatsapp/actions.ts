@@ -69,7 +69,17 @@ export async function saveWhatsAppAccountAction(_prev: ActionState, formData: Fo
     }
   }
 
-  const verifyTokenHash = data.verifyToken ? hashWhatsAppVerifyToken(data.verifyToken) : undefined;
+  let verifyTokenHash: string | undefined;
+  if (data.verifyToken) {
+    try {
+      verifyTokenHash = hashWhatsAppVerifyToken(data.verifyToken);
+    } catch {
+      return {
+        error:
+          "Não foi possível proteger o verify token: configure WHATSAPP_TOKEN_ENCRYPTION_KEY no servidor. Nada foi salvo.",
+      };
+    }
+  }
 
   const createData = {
     companyId,

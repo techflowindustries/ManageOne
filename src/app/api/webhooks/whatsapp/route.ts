@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { resolveClientIp } from "@/lib/security/client-ip";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
-import { resolveWhatsAppRuntimeConfig } from "@/lib/whatsapp/config";
-import { hashWhatsAppVerifyToken } from "@/lib/whatsapp/crypto";
+import { isWhatsAppEncryptionConfigured, resolveWhatsAppRuntimeConfig } from "@/lib/whatsapp/config";
+import { hashWhatsAppVerifyToken, legacyHashWhatsAppVerifyToken } from "@/lib/whatsapp/crypto";
 import { processWhatsAppWebhook } from "@/lib/whatsapp/service";
 import { verifyWhatsAppSignature } from "@/lib/whatsapp/webhook";
 
@@ -54,12 +54,39 @@ export async function GET(request: NextRequest) {
     return json({ ok: false, reason: "challenge_invalido" }, 400);
   }
 
+  // O hash HMAC depende da chave de ambiente; sem chave válida a verificação
+  // fica desligada (fail-closed) em vez de aceitar hash sem pepper.
+  if (!isWhatsAppEncryptionConfigured()) {
+    return json({ ok: false, reason: "webhook_nao_configurado" }, 503);
+  }
+
   const verifyTokenHash = hashWhatsAppVerifyToken(token);
   const account = await db.whatsAppAccount.findFirst({
     where: { verifyTokenHash, active: true },
     select: { id: true },
   });
-  if (!account) return json({ ok: false, reason: "verify_token_invalido" }, 403);
+  if (!account) {
+    // Compatibilidade com contas cadastradas antes do HMAC (SHA-256 sem
+    // pepper). O primeiro GET válido com o token em claro atualiza o hash.
+    const legacyHash = legacyHashWhatsAppVerifyToken(token);
+    const legacyAccount = await db.whatsAppAccount.findFirst({
+      where: { verifyTokenHash: legacyHash, active: true },
+      select: { id: true },
+    });
+    if (!legacyAccount) return json({ ok: false, reason: "verify_token_invalido" }, 403);
+    try {
+      await db.whatsAppAccount.update({
+        where: { id: legacyAccount.id },
+        data: { verifyTokenHash },
+      });
+    } catch (error) {
+      // Corrida/unique: o acesso continua válido pelo hash legado.
+      console.error("[whatsapp] falha ao atualizar hash do verify token", {
+        accountId: legacyAccount.id,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  }
 
   return new NextResponse(challenge, {
     status: 200,

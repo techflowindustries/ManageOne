@@ -21,11 +21,13 @@ Documentação técnica da integração WhatsApp Cloud API, da migration
 | Variável | Uso | Sem ela |
 |---|---|---|
 | `WHATSAPP_APP_SECRET` | Valida `x-hub-signature-256` (HMAC-SHA256 do corpo bruto). | `POST /api/webhooks/whatsapp` responde 503; a tela mostra aviso de webhook desligado. |
-| `WHATSAPP_TOKEN_ENCRYPTION_KEY` | Chave AES-256 (32 bytes em Base64) para cifrar o access token da conta. | Nenhuma configuração é salva (a action retorna erro) e o envio falha como `token_unavailable`. |
+| `WHATSAPP_TOKEN_ENCRYPTION_KEY` | Chave AES-256 (32 bytes em Base64) para cifrar o access token da conta e derivar o pepper do HMAC do verify token (separação de domínio). | Nenhuma configuração é salva (a action retorna erro), o envio falha como `token_unavailable` e o GET de verificação do webhook responde 503. |
 | `WHATSAPP_GRAPH_VERSION` | Versão da Graph API (padrão `v21.0`; só aceita `vN.N`). | Usa `v21.0`. |
 
 O webhook não usa `CRON_SECRET` nem sessão. Cada empresa cadastra o próprio
-verify token; apenas o hash SHA-256 é persistido.
+verify token; apenas o HMAC-SHA256 com pepper derivado do ambiente é persistido
+para novos tokens (hashes legados SHA-256 sem pepper continuam aceitos na
+verificação e são atualizados no primeiro GET válido).
 
 ## 3. Modelo de dados e migration
 
@@ -44,7 +46,8 @@ Migration aditiva `prisma/migrations/20261217180000_whatsapp_commercial/migratio
 
 - `WhatsAppAccount` — uma por empresa (`companyId` único); `phoneNumberId`
   único globalmente; `encryptedAccessToken` (AES-256-GCM); `verifyTokenHash`
-  (SHA-256, único); `aiAutoReply`, `active`, `businessAccountId`,
+  (HMAC-SHA256 com pepper de ambiente; hashes legados SHA-256 aceitos e
+  atualizados; único); `aiAutoReply`, `active`, `businessAccountId`,
   `displayPhoneNumber`.
 - `WhatsAppContact` — `@@unique([companyId, phone])`; vínculo opcional a
   `Customer` da mesma empresa.
@@ -74,9 +77,14 @@ Migration aditiva `prisma/migrations/20261217180000_whatsapp_commercial/migratio
 ### GET — verificação
 
 1. `hub.mode` precisa ser `subscribe`.
-2. `hub.verify_token` (até 200 caracteres) é transformado em SHA-256 e
-   comparado ao `verifyTokenHash` de uma conta ativa.
-3. `hub.challenge` (até 256 caracteres `[A-Za-z0-9._-]`) é devolvido em texto
+2. Sem `WHATSAPP_TOKEN_ENCRYPTION_KEY` válida, a verificação fica desligada
+   (503, fail-closed) — não há aceite de hash sem pepper.
+3. `hub.verify_token` (até 200 caracteres) é transformado em HMAC-SHA256 com
+   pepper derivado da chave de ambiente e comparado ao `verifyTokenHash` de
+   uma conta ativa. Se não houver correspondência, o hash legado SHA-256 é
+   consultado para contas cadastradas antes do HMAC; ao casar, o hash é
+   atualizado para HMAC (sem alterar o token da conta).
+4. `hub.challenge` (até 256 caracteres `[A-Za-z0-9._-]`) é devolvido em texto
    puro (200). Token desconhecido → 403; parâmetros inválidos → 400.
 
 ### POST — eventos
@@ -160,8 +168,10 @@ em unidades UTF-16 da string, antes de validar HMAC e JSON.
   `phoneNumberId` cadastrado (webhook); nenhuma empresa vem do cliente.
 - Tokens: access token cifrado com AES-256-GCM (`wa1.` + iv + tag +
   ciphertext, Base64), AAD = Phone Number ID (trocar o Phone Number ID exige
-  novo token); verify token só como hash SHA-256; campos de token nunca são
-  selecionados para exibição nem colocados em auditoria/log.
+  novo token); verify token só como HMAC-SHA256 com pepper derivado da chave
+  de ambiente (sem novo segredo; hash legado SHA-256 apenas para
+  compatibilidade de verificação e atualização oportunista); campos de token
+  nunca são selecionados para exibição nem colocados em auditoria/log.
 - `x-hub-signature-256` em tempo constante; challenge só com verify token válido.
 - Validação Zod estrita de conta, mensagem (1–4096), conversa, automação
   (nome 2–120, gatilho enum, até 20 palavras-chave de 60 caracteres, resposta
@@ -186,18 +196,22 @@ em unidades UTF-16 da string, antes de validar HMAC e JSON.
 
 - `tests/whatsapp-core.test.ts` (17): config fail-closed, assinatura HMAC,
   parsing do payload, automação (prioridade/acentos/pausadas), criptografia
-  AES-GCM (AAD/chave/tamper), hash do verify token, Graph API (sucesso, código
-  de erro sem token, timeout/rede, parâmetros inválidos).
-- `tests/whatsapp-service.test.ts` (20): deduplicação (checagem + P2002),
+  AES-GCM (AAD/chave/tamper), HMAC-SHA256 do verify token com pepper de
+  ambiente (determinístico, muda com a chave, recusa sem chave) e hash legado,
+  Graph API (sucesso, código de erro sem token, timeout/rede, parâmetros
+  inválidos).
+- `tests/whatsapp-service.test.ts` (24): deduplicação (checagem + P2002),
   automação de primeira mensagem, ausência de resposta, pausa em atendimento
   humano, reabertura de conversa encerrada, IA (sucesso sem logar conteúdo,
   política, guarda de saída, timeout, rate limit), falha de envio, falta de
   chave, webhook com número desconhecido/status/isolamento de erro, envio
   manual (isolamento por empresa, sem conta, sucesso, falha, validação).
-- `tests/whatsapp-routes-actions.test.ts` (31): GET/POST do webhook
-  (503/401/400/403/200/500), salvar conta (permissão, tokens obrigatórios,
-  cifragem/hash, troca de Phone Number ID, manter tokens, chave ausente,
-  P2002), envio manual, atendimento humano, automações e auditoria sem segredos.
+- `tests/whatsapp-routes-actions.test.ts` (39): GET/POST do webhook
+  (503/401/400/403/200/500, hash legado atualizado para HMAC, GET 503 sem
+  chave), salvar conta (permissão, tokens obrigatórios, cifragem/HMAC, troca
+  de Phone Number ID, manter tokens, chave ausente inclusive só no verify
+  token, P2002), envio manual, atendimento humano, automações e auditoria sem
+  segredos.
 - `tests/tenant-integrity-migrations.test.ts`: contrato SQL da migration.
 
 ## 9. Bloqueios externos

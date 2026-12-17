@@ -22,8 +22,8 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 
 | Área | Entregue |
 |---|---|
-| Conta do WhatsApp | Uma conta por empresa com Phone Number ID único, Business Account ID e número exibido opcionais; access token cifrado com AES-256-GCM e AAD = Phone Number ID; verify token persistido apenas como hash SHA-256; opções `aiAutoReply` e `active`. Configuração restrita a proprietário/administrador. |
-| Webhook | `GET /api/webhooks/whatsapp` devolve `hub.challenge` somente quando o hash do verify token pertence a uma conta ativa. `POST` exige `x-hub-signature-256` (HMAC-SHA256 do corpo bruto, comparação em tempo constante); sem `WHATSAPP_APP_SECRET` responde 503; interpreta mensagens de texto/botão/interação/legenda/mídia e status `delivered`/`read`/`failed`. |
+| Conta do WhatsApp | Uma conta por empresa com Phone Number ID único, Business Account ID e número exibido opcionais; access token cifrado com AES-256-GCM e AAD = Phone Number ID; verify token persistido apenas como HMAC-SHA256 com pepper derivado de `WHATSAPP_TOKEN_ENCRYPTION_KEY` (hashes legados SHA-256 aceitos na verificação e atualizados no primeiro GET válido); opções `aiAutoReply` e `active`. Configuração restrita a proprietário/administrador. |
+| Webhook | `GET /api/webhooks/whatsapp` devolve `hub.challenge` somente quando o HMAC do verify token pertence a uma conta ativa (fail-closed 503 sem chave de ambiente; hash legado SHA-256 aceito e atualizado). `POST` exige `x-hub-signature-256` (HMAC-SHA256 do corpo bruto, comparação em tempo constante); sem `WHATSAPP_APP_SECRET` responde 503; interpreta mensagens de texto/botão/interação/legenda/mídia e status `delivered`/`read`/`failed`. |
 | Inbox | Tela `/whatsapp` com conversas recentes, status, não lidas, responsável, histórico de mensagens e painel de conversa. |
 | Envio manual | Resposta pelo sistema com validação de vínculo à empresa, conta ativa obrigatória e registro `OUTBOUND/EQUIPE/ENVIADA` com autor; sem conta ativa a tela informa indisponibilidade (nada é simulado). Funcionário só envia em conversa sem responsável ou atribuída a si; gestor pode enviar em qualquer conversa da empresa (mesma regra de posse de assumir/encerrar). |
 | Atendimento humano | Assumir conversa (`EM_ATENDIMENTO`) pausa automações e IA; encerrar/reabrir e marcar como lida; funcionário só assume conversa sem responsável e só encerra a própria conversa, gestor pode assumir/encerrar qualquer conversa da empresa. Conversa encerrada reabre como `ABERTA` quando o contato envia nova mensagem. |
@@ -36,8 +36,8 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 
 - `companyId` e `userId` vêm sempre da sessão nas actions; no webhook a empresa é resolvida pelo `phoneNumberId` de uma conta **ativa** cadastrada, nunca por parâmetro do cliente.
 - Configuração da conta e automações exigem `isManager` no servidor. Ações de atendimento revalidam a conversa dentro de `companyId` e a regra de responsável/gestor.
-- Access token nunca é persistido em texto puro nem reexibido; trocar o Phone Number ID exige novo token porque o AAD do ciphertext muda. Verify token só existe como hash SHA-256.
-- Webhook fail-closed: sem `WHATSAPP_APP_SECRET` responde 503; assinatura ausente/errada/corpo alterado → 401; payload acima de 1 MB → 413; JSON inválido → 400; JSON processado apenas após assinatura válida.
+- Access token nunca é persistido em texto puro nem reexibido; trocar o Phone Number ID exige novo token porque o AAD do ciphertext muda. Verify token só existe como HMAC-SHA256 com pepper derivado do ambiente (a gravação falha fechada sem `WHATSAPP_TOKEN_ENCRYPTION_KEY`); contas antigas com SHA-256 sem pepper continuam verificando e têm o hash atualizado no primeiro GET válido.
+- Webhook fail-closed: sem `WHATSAPP_APP_SECRET` o POST responde 503 e sem `WHATSAPP_TOKEN_ENCRYPTION_KEY` o GET responde 503; assinatura ausente/errada/corpo alterado → 401; payload acima de 1 MB → 413; JSON inválido → 400; JSON processado apenas após assinatura válida.
 - Deduplicação por `(companyId, waMessageId)` tanto na checagem prévia quanto na unique do banco (P2002 tratado como duplicata em corrida).
 - Validação Zod estrita de conta, mensagem (1–4096 caracteres), conversa, automação (nome 2–120, gatilho enum, até 20 palavras-chave) e ids.
 - Auditoria registra ações, ids e códigos de erro; não registra texto de mensagens, respostas automáticas, access token nem verify token.
@@ -105,7 +105,7 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 
 ## 8. Testes e resultados (local)
 
-- **Suíte completa (revisão final):** `npm test` → **56 arquivos, 796 testes passando** (eram 51/699 na Etapa 5; +97 testes: `whatsapp-core.test.ts`, `whatsapp-service.test.ts` e `whatsapp-routes-actions.test.ts` + 1 contrato de migration).
+- **Suíte completa (revisão final):** `npm test` → **56 arquivos, 799 testes passando** (eram 51/699 na Etapa 5; +100 testes: `whatsapp-core.test.ts`, `whatsapp-service.test.ts` e `whatsapp-routes-actions.test.ts` + 1 contrato de migration; +3 testes de regressão do HMAC/pepper do verify token na última rodada).
 - **Cobertura dos novos testes:** configuração fail-closed, assinatura HMAC (válida, ausente, errada, corpo alterado, segredo vazio), parsing de payloads e status, automação (prioridade, acentos, pausadas, palavras vazias), criptografia (AAD/chave/adulteração), hash do verify token, Graph API (sucesso, erro sem token, timeout/rede, parâmetros inválidos), deduplicação (checagem + P2002), pausa em atendimento humano, reabertura de conversa, IA (sucesso sem logar conteúdo, política, guarda de saída, timeout, rate limit), falha de envio, envio manual (isolamento, sem conta, sucesso, falha, validação), webhook GET/POST (503/401/400/403/200/500), actions de conta/atendimento/automação e auditoria sem segredos.
 - **Suíte existente:** sem regressões.
 
@@ -113,7 +113,7 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | Passou — 56 arquivos, 796 testes |
+| `npm test` | Passou — 56 arquivos, 799 testes |
 | `npm run typecheck` | Passou (0 erros) |
 | `npm run lint` | Passou (0 erros) |
 | `npx prisma validate` | Schema válido |

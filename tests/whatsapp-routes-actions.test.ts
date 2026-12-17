@@ -11,7 +11,7 @@ import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
   db: {
-    whatsAppAccount: { findFirst: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
+    whatsAppAccount: { findFirst: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
     whatsAppConversation: { findFirst: vi.fn(), updateMany: vi.fn() },
     whatsAppAutomation: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   },
@@ -50,7 +50,7 @@ import {
   toggleWhatsAppAutomationAction,
 } from "@/app/(app)/whatsapp/actions";
 import { GET, POST } from "@/app/api/webhooks/whatsapp/route";
-import { decryptWhatsAppToken, hashWhatsAppVerifyToken } from "@/lib/whatsapp/crypto";
+import { decryptWhatsAppToken, hashWhatsAppVerifyToken, legacyHashWhatsAppVerifyToken } from "@/lib/whatsapp/crypto";
 import type { ActionState } from "@/lib/action-state";
 
 const COMPANY_A = "company_a";
@@ -91,6 +91,7 @@ beforeEach(() => {
   mocks.db.whatsAppAccount.findUnique.mockResolvedValue(null);
   mocks.db.whatsAppAccount.findFirst.mockResolvedValue(null);
   mocks.db.whatsAppAccount.upsert.mockResolvedValue({ id: "acc_1" });
+  mocks.db.whatsAppAccount.update.mockResolvedValue({ id: "acc_1" });
   mocks.db.whatsAppConversation.findFirst.mockResolvedValue(null);
   mocks.db.whatsAppConversation.updateMany.mockResolvedValue({ count: 1 });
   mocks.db.whatsAppAutomation.create.mockResolvedValue({ id: "auto_1" });
@@ -142,6 +143,37 @@ describe("webhook — verificação GET", () => {
       select: { id: true },
     });
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("aceita hash legado sem pepper e atualiza para HMAC no primeiro GET válido", async () => {
+    const legacyHash = legacyHashWhatsAppVerifyToken("verify-secreto");
+    expect(legacyHash).not.toBe(hashWhatsAppVerifyToken("verify-secreto"));
+    mocks.db.whatsAppAccount.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "acc_legacy" });
+
+    const response = await GET(
+      new NextRequest(url("hub.mode=subscribe&hub.verify_token=verify-secreto&hub.challenge=12345")),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.db.whatsAppAccount.findFirst).toHaveBeenNthCalledWith(2, {
+      where: { verifyTokenHash: legacyHash, active: true },
+      select: { id: true },
+    });
+    expect(mocks.db.whatsAppAccount.update).toHaveBeenCalledWith({
+      where: { id: "acc_legacy" },
+      data: { verifyTokenHash: hashWhatsAppVerifyToken("verify-secreto") },
+    });
+  });
+
+  it("fica desligado (503) sem WHATSAPP_TOKEN_ENCRYPTION_KEY, sem aceitar hash sem pepper", async () => {
+    delete process.env.WHATSAPP_TOKEN_ENCRYPTION_KEY;
+    const response = await GET(
+      new NextRequest(url("hub.mode=subscribe&hub.verify_token=verify-secreto&hub.challenge=12345")),
+    );
+    expect(response.status).toBe(503);
+    expect(mocks.db.whatsAppAccount.findFirst).not.toHaveBeenCalled();
   });
 });
 
@@ -305,6 +337,18 @@ describe("action: salvar configuração da conta", () => {
     const state = await saveWhatsAppAccountAction(
       {},
       formData({ phoneNumberId: "123456", accessToken: "EAAGtoken", verifyToken: "verify" }),
+    );
+    expect(state.error).toContain("WHATSAPP_TOKEN_ENCRYPTION_KEY");
+    expect(mocks.db.whatsAppAccount.upsert).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("falha fechado ao gravar verify token sem chave configurada, mesmo com conta existente", async () => {
+    mocks.db.whatsAppAccount.findUnique.mockResolvedValue({ id: "acc_1", phoneNumberId: "123456" });
+    delete process.env.WHATSAPP_TOKEN_ENCRYPTION_KEY;
+    const state = await saveWhatsAppAccountAction(
+      {},
+      formData({ phoneNumberId: "123456", accessToken: "", verifyToken: "novo-verify" }),
     );
     expect(state.error).toContain("WHATSAPP_TOKEN_ENCRYPTION_KEY");
     expect(mocks.db.whatsAppAccount.upsert).not.toHaveBeenCalled();
