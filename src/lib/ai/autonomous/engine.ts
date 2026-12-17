@@ -1503,6 +1503,24 @@ export class ManageOneAutonomousOperationsEngine {
           continue;
         }
 
+        // Etapa 9 (fail-closed): automações agendadas exigem gestor. Agendamentos
+        // antigos criados por FUNCIONARIO são desativados na próxima execução em vez
+        // de continuar rodando pelo cron com o perfil do funcionário.
+        if (membership.role !== "PROPRIETARIO" && membership.role !== "ADMINISTRADOR") {
+          await db.autonomousSchedule.update({
+            where: { id: sched.id },
+            data: {
+              enabled: false,
+              lockedAt: null,
+              lastRunAt: now,
+              lastStatus: "CANCELLED",
+              lastError: "Automações agendadas exigem responsável gestor (proprietário ou administrador).",
+            },
+          });
+          failed += 1;
+          continue;
+        }
+
         const tenantCtx: AiTenantContext = {
           companyId: membership.companyId,
           userId: membership.userId,

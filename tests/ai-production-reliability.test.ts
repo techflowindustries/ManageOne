@@ -531,6 +531,53 @@ describe("Etapa 4 — Paginação com limites explícitos", () => {
   });
 });
 
+describe("Etapa 9 — Agendamentos exigem gestor também na execução pelo cron", () => {
+  it("desativa agendamento antigo de FUNCIONARIO sem executá-lo", async () => {
+    const engine = new ManageOneAutonomousOperationsEngine();
+    dbMocks.autonomousSchedule.findMany.mockResolvedValueOnce([
+      {
+        id: "sched_emp",
+        companyId: "company_alpha",
+        userId: "user_emp",
+        name: "Automação antiga",
+        requestPrompt: "Gerar resumo semanal",
+        agentId: "gestao",
+        frequency: "WEEKLY",
+        timezone: "America/Sao_Paulo",
+        startsAt: null,
+        endsAt: null,
+        maxRuns: null,
+        runCount: 0,
+        nextRunAt: new Date("2026-12-17T12:00:00Z"),
+      },
+    ]);
+    dbMocks.autonomousSchedule.updateMany.mockResolvedValueOnce({ count: 1 });
+    dbMocks.membership.findUnique.mockResolvedValueOnce({
+      active: true,
+      companyId: "company_alpha",
+      userId: "user_emp",
+      role: "FUNCIONARIO",
+      moduleAccess: ["IA"],
+      company: { modules: [{ key: "IA", enabled: true }] },
+    });
+
+    const result = await engine.runDueSchedules(new Date("2026-12-17T12:05:00Z"));
+
+    expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1 });
+    expect(dbMocks.autonomousSchedule.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "sched_emp" },
+        data: expect.objectContaining({
+          enabled: false,
+          lastStatus: "CANCELLED",
+          lockedAt: null,
+        }),
+      }),
+    );
+    expect(dbMocks.autonomousTask.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("Etapa 4 — Observabilidade sanitizada e custos configuráveis", () => {
   it("sanitiza metadados com redação de chaves sensíveis, limites de profundidade/array/string", () => {
     const sanitized = sanitizeObservabilityMetadata({
