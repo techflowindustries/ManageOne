@@ -6,6 +6,7 @@
  */
 import type { PolicyCategory } from "@/lib/ai/policy";
 import type { AiRole, AiTenantContext, ToolPreview } from "@/lib/ai/registry";
+import type { MultiAgentMetadata, SpecializedAgentId } from "@/lib/ai/agents/types";
 
 export type AiProviderId = "groq" | "openai-compatible";
 
@@ -112,6 +113,8 @@ export type IntelligenceRequest = {
   conversationId?: string | null;
   newConversation?: boolean;
   requestedDomain?: AgentDomain;
+  agentId?: SpecializedAgentId | null;
+  useMultiAgent?: boolean;
 };
 
 export type IntelligenceResponseMeta = {
@@ -122,6 +125,7 @@ export type IntelligenceResponseMeta = {
   agentDomain: AgentDomain;
   durationMs: number;
   usage: AiTokenUsage;
+  multiAgent?: MultiAgentMetadata;
 };
 
 export type IntelligenceSuccess = {

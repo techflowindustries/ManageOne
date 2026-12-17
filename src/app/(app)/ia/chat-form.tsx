@@ -7,11 +7,27 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/card";
 import { askAiAction, confirmAiActionAction } from "./actions";
 
-export function ChatForm({ disabled, disabledReason }: { disabled: boolean; disabledReason?: string }) {
+export type SelectableAgentOption = {
+  agentId: string;
+  shortName: string;
+  specialty: string;
+  available: boolean;
+};
+
+export function ChatForm({
+  disabled,
+  disabledReason,
+  agents = [],
+}: {
+  disabled: boolean;
+  disabledReason?: string;
+  agents?: SelectableAgentOption[];
+}) {
   const [state, formAction, pending] = useActionState(askAiAction, {} as ActionState);
   const [confirmState, confirmAction, confirming] = useActionState(confirmAiActionAction, {} as ActionState);
 
   const proposal = pending || confirmState.success ? undefined : state.proposal;
+  const availableAgents = agents.filter((a) => a.available);
 
   return (
     <div className="space-y-3">
@@ -30,6 +46,28 @@ export function ChatForm({ disabled, disabledReason }: { disabled: boolean; disa
               {state.blocked ? <strong className="mr-1">Bloqueado por segurança.</strong> : null}
               {state.error}
             </span>
+          </div>
+        ) : null}
+
+        {availableAgents.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="ai-agent-select" className="text-[11.5px] font-medium text-muted">
+              Agente:
+            </label>
+            <select
+              id="ai-agent-select"
+              name="agentId"
+              defaultValue=""
+              disabled={disabled || pending}
+              className="h-7 rounded-md border border-line bg-white px-2 text-[12px] text-ink focus:border-brand focus:outline-none"
+            >
+              <option value="">Automático (roteamento inteligente)</option>
+              {availableAgents.map((agent) => (
+                <option key={agent.agentId} value={agent.agentId}>
+                  {agent.shortName} — {agent.specialty}
+                </option>
+              ))}
+            </select>
           </div>
         ) : null}
 
