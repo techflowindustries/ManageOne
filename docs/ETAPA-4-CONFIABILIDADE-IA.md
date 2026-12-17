@@ -1,9 +1,11 @@
 # Etapa 4 — Production Validation & Reliability (IA)
 
-Documentação técnica da infraestrutura de IA após a Etapa 4. Nenhuma migration foi
-criada nesta etapa: todas as mudanças são de código/configuração e reutilizam as
-tabelas já existentes (`AiUsageLog`, `AutonomousTask`, `AutonomousTaskStep`,
-`AutonomousApproval`, `AutonomousSchedule`, `AutonomousAuditLog`, `Notification`).
+Documentação técnica da infraestrutura de IA após a Etapa 4. A etapa inclui **uma
+migration aditiva**, `20261217100000_ai_health_alert_dedupe`, que cria a tabela
+`AiHealthAlert` para deduplicar alertas internos de saúde no PostgreSQL. As demais
+mudanças são de código/configuração e reutilizam tabelas já existentes
+(`AiUsageLog`, `AutonomousTask`, `AutonomousTaskStep`, `AutonomousApproval`,
+`AutonomousSchedule`, `AutonomousAuditLog`, `Notification`).
 
 > Este documento **não** contém segredos. Nomes de variáveis são listados, valores nunca.
 
@@ -133,23 +135,40 @@ com `timingSafeEqual`), nesta ordem:
 Resposta do cron: `{ ok, executedAt, processed, succeeded, failed, skipped,
 approvalsExpired, recovery: { requeuedSteps, failedSteps, resumedTasks, skippedTasks } }`.
 
-## 4. Alertas internos
+## 4. Alertas internos e deduplicação atômica
 
-- Implementados em `emitAiHealthAlerts` (`src/lib/ai/core/health.ts`), chamado por
-  `GET /api/ai/health`.
-- Canal **exclusivamente interno**: `Notification` via `notifyCompany` para
-  membros ativos com papel `PROPRIETARIO` ou `ADMINISTRADOR` da empresa. Nenhum
-  e-mail, WhatsApp ou mensagem externa é enviado automaticamente.
-- **Deduplicação**: por `companyId` + título `[Saúde da IA] <título>` dentro da
-  janela `AI_ALERT_COOLDOWN_MINUTES` (padrão 6h). Se já existe notificação no
-  período, o alerta é contado como `deduplicated` e não é reenviado.
+- Implementados em `emitAiHealthAlerts` (`src/lib/ai/core/health.ts`). A emissão
+  **não** acontece no `GET /api/ai/health` (que é somente leitura): ela é executada
+  pelo cron autenticado `GET /api/cron/autonomous`, protegido por `CRON_SECRET`
+  (`Authorization: Bearer` ou `x-cron-secret`, comparação em tempo constante), que
+  chama `emitAiHealthAlertsForAllCompanies({ now })` após expirar aprovações,
+  recuperar operações presas e rodar automações agendadas. A resposta do cron
+  inclui `aiHealthAlerts: { companies, emitted, deduplicated, failed }`.
+- **Abrangência do cron:** empresas com o módulo `IA` habilitado (até 500 por
+  execução, ordenadas por `id`), avaliadas com `getAiHealthReport` (janela de 30
+  dias) e contexto de sistema `system:ai-health-cron`. Falha em uma empresa é
+  contabilizada em `failed` e não interrompe as demais nem o cron.
+- Canal **exclusivamente interno**: notificações `Notification` criadas na mesma
+  transação para membros ativos com papel `PROPRIETARIO` ou `ADMINISTRADOR` da
+  empresa (até 20); sem gestor ativo, cria uma notificação da empresa
+  (`userId: null`). Nenhum e-mail, WhatsApp ou mensagem externa é enviado
+  automaticamente.
+- **Deduplicação atômica no PostgreSQL:** por `(companyId, kind)` na tabela
+  `AiHealthAlert`, dentro da mesma transação que cria as notificações:
+  `INSERT ... ON CONFLICT ("companyId", "kind") DO UPDATE SET "lastEmittedAt" = ...,
+  "updatedAt" = ... WHERE "AiHealthAlert"."lastEmittedAt" <= cutoff RETURNING "id"`.
+  A janela de cooldown é `AI_ALERT_COOLDOWN_MINUTES` (padrão 360 minutos = 6h).
+  Em execuções concorrentes (inclusive entre instâncias serverless), apenas uma
+  reivindica o alerta (`RETURNING` retorna a linha); as demais recebem zero linhas
+  e são contadas como `deduplicated`. O índice único
+  `AiHealthAlert_companyId_kind_key` reforça a unicidade no banco.
 - Tipos de alerta: banco indisponível, provedor não configurado, circuit breaker
   aberto, falhas recorrentes do provedor (≥ 5), cota ≥ 90% (ALTA se ≥ 100%),
   locks expirados, aprovações vencidas, falhas em automações agendadas, tarefas
   autônomas com falha, parada de emergência, nenhum agente disponível e taxa de
   erro ≥ 50% (com ≥ 10 requisições).
-- Falha ao emitir alerta é registrada sem detalhes sensíveis e nunca derruba o
-  endpoint de saúde.
+- Falha ao emitir alerta é registrada com o nome do erro (sem detalhes sensíveis)
+  e nunca derruba o cron nem impede os demais alertas.
 
 ## 5. "Saúde da IA" (dashboard e endpoint)
 
@@ -157,6 +176,9 @@ approvalsExpired, recovery: { requeuedSteps, failedSteps, resumedTasks, skippedT
   - Exige sessão autenticada (`requireAiApiSession`) e papel de gestor
     (`isManager`: `PROPRIETARIO`/`ADMINISTRADOR`). Funcionário recebe `403`.
   - Resposta `no-store`; não contém chaves, prompts ou conteúdo de mensagens.
+  - **Somente leitura:** calcula o relatório sem criar notificações nem alterar
+    `AiHealthAlert`; a emissão de alertas ocorre exclusivamente no cron
+    `/api/cron/autonomous`.
 - **UI:** aba "Saúde da IA" em `/operacoes-autonomas` (visível apenas para gestores),
   carregada no servidor por `getAiHealthReport`. Mostra status geral, componentes,
   métricas, alertas, resiliência e erros recentes.
@@ -213,18 +235,23 @@ approvalsExpired, recovery: { requeuedSteps, failedSteps, resumedTasks, skippedT
 | Custo exibido como "Não configurado" | `estimatedCost.configured = false` | Configurar tarifas por 1M de tokens no ambiente, se desejado |
 | Tarefas presas | `scheduler.staleLocks`, `recovery` no cron | Confirmar que o cron está sendo chamado; rodar/observar próxima execução; locks expiram em 10 min |
 | Aprovações vencidas acumulando | `overdueApprovals` | Cron expira automaticamente; verificar agendamento do cron |
-| Alertas duplicados | `AI_ALERT_COOLDOWN_MINUTES` | Ajustar janela; dedupe usa título por empresa |
+| Alertas duplicados ou ausentes | `AI_ALERT_COOLDOWN_MINUTES`, campo `aiHealthAlerts` do cron | Ajustar janela; a dedupe é atômica por `(companyId, kind)` em `AiHealthAlert` |
 | Erro de configuração de aprovadores | auditoria/etapa FAILED com mensagem de perfis | Ajustar `approverRoles` na política para coincidir com perfis exigidos |
 
 Logs da aplicação nunca devem incluir chaves, tokens ou corpo de requisições.
 
 ## 9. Rollback
 
-- **Sem migration nesta etapa** — não há rollback de banco necessário.
+- **Migration aditiva:** `20261217100000_ai_health_alert_dedupe` cria apenas a
+  tabela `AiHealthAlert` (com dois índices e uma FK) e não altera tabelas
+  existentes. Em rollback de código, **manter a tabela e o registro em
+  `_prisma_migrations`** (não executar `DROP`, reset ou edição manual de
+  `_prisma_migrations`); o código anterior simplesmente deixa de usá-la, sem dados
+  órfãos ou impacto nas notificações já criadas. Não há rollback destrutivo
+  recomendado como procedimento padrão.
 - Rollback de código: reverter o merge/PR da branch
   `feature/manage-one-production-reliability` (ou `git revert` do commit) e
-  redeployar. Como as mudanças são aditivas em tipos/rotas e não alteram schema,
-  não deixam dados órfãos.
+  redeployar. As mudanças de código são aditivas em tipos/rotas.
 - Rollback de configuração: variáveis novas têm valores padrão seguros; removê-las
   restaura o comportamento padrão (retries=2, circuit breaker 5/30s, concorrência=4,
   alertas a cada 6h).
@@ -240,7 +267,8 @@ Pré-condições:
 - [ ] PR aprovado e CI verde (typecheck, lint, testes, Prisma validate, build).
 - [ ] Preview Vercel validado no escopo correto, sem `--prod`.
 - [ ] Backup/rotina de recuperação do Neon conferido (sem executar alterações).
-- [ ] Confirmar que **não há migration** pendente nesta entrega.
+- [ ] Confirmar que a migration `20261217100000_ai_health_alert_dedupe` está
+      aplicada (`prisma migrate status`) e que o schema confere com o `schema.prisma`.
 - [ ] Confirmar variáveis de ambiente da Vercel sem imprimir valores (apenas presença).
 
 Validação read-only (com sessão de gestor de empresa autorizada):
@@ -259,3 +287,56 @@ Validação read-only (com sessão de gestor de empresa autorizada):
 
 Critérios de aceite: nenhuma alteração de dados, nenhum segredo exposto, nenhum
 erro 5xx novo atribuível à Etapa 4, cron/recuperação sem intervenção manual.
+
+## 11. Migration da Etapa 4 — `20261217100000_ai_health_alert_dedupe`
+
+Arquivo: `prisma/migrations/20261217100000_ai_health_alert_dedupe/migration.sql`.
+Aditiva: cria apenas a tabela de controle e seus índices/constraint, sem alterar
+tabelas existentes.
+
+Tabela criada `AiHealthAlert`:
+
+| Coluna | Tipo | Restrição |
+|---|---|---|
+| `id` | `TEXT` | PK (`AiHealthAlert_pkey`) |
+| `companyId` | `TEXT` | NOT NULL; FK → `Company(id)` `ON DELETE CASCADE ON UPDATE CASCADE` (`AiHealthAlert_companyId_fkey`) |
+| `kind` | `TEXT` | NOT NULL; tipo do alerta (chave de dedupe junto com a empresa) |
+| `lastEmittedAt` | `TIMESTAMP(3)` | NOT NULL; última emissão do alerta |
+| `createdAt` | `TIMESTAMP(3)` | NOT NULL, `DEFAULT CURRENT_TIMESTAMP` |
+| `updatedAt` | `TIMESTAMP(3)` | NOT NULL |
+
+Índices e restrições:
+
+- `AiHealthAlert_companyId_kind_key` — **UNIQUE** em `("companyId", "kind")`:
+  garante no máximo uma linha de controle por empresa e tipo de alerta; é a base
+  do `ON CONFLICT ("companyId", "kind")`.
+- `AiHealthAlert_companyId_lastEmittedAt_idx` — índice em
+  `("companyId", "lastEmittedAt")` para consultas por empresa/janela.
+- `AiHealthAlert_companyId_fkey` — FK para `Company(id)` com `ON DELETE CASCADE`
+  (remoção da empresa elimina seus controles de alerta) e `ON UPDATE CASCADE`.
+
+**Finalidade:** controlar a última emissão por `(companyId, kind)` para que
+execuções repetidas ou concorrentes do cron (inclusive entre instâncias
+serverless) não gerem notificações duplicadas dentro da janela de cooldown
+(`AI_ALERT_COOLDOWN_MINUTES`, padrão 360 minutos). A proteção é atômica no
+PostgreSQL: o `INSERT ... ON CONFLICT DO UPDATE ... WHERE lastEmittedAt <= cutoff
+RETURNING id` é executado na mesma transação que cria as `Notification`; somente
+a execução que reivindica a linha emite notificações, e as concorrentes retornam
+zero linhas (contadas em `deduplicated`).
+
+**Modelo Prisma:** `AiHealthAlert` em `prisma/schema.prisma` (relação
+`Company.aiHealthAlerts`, `@@unique([companyId, kind])` e
+`@@index([companyId, lastEmittedAt])`).
+
+**Cobertura de testes:**
+
+- `tests/ai-health-alert-postgres.test.ts` — aplica as migrations em PGlite
+  (PostgreSQL em WASM) e valida a deduplicação real: apenas uma de duas
+  reivindicações simultâneas vence, a janela de cooldown é respeitada, o índice
+  único bloqueia duplicata direta e empresas diferentes não compartilham alertas.
+- `tests/tenant-integrity-migrations.test.ts` — contrato da migration no conjunto
+  de integridade multi-tenant.
+- `tests/ai-health-and-cron-routes.test.ts` e
+  `tests/ai-production-reliability.test.ts` — comportamento de `GET /api/ai/health`
+  (somente leitura, gestor/403/401, `no-store`) e do cron (`aiHealthAlerts`,
+  falha isolada por empresa).
