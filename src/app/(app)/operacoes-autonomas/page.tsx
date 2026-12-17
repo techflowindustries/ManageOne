@@ -5,6 +5,8 @@ import { requireModule } from "@/lib/auth/guards";
 import { isManager } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/page-header";
 import { autonomousOperationsEngine } from "@/lib/ai/autonomous";
+import { aiContextFromSession } from "@/lib/services/ai";
+import { getAiHealthReport } from "@/lib/ai/core/health";
 import {
   AutonomousHubClient,
   type SerializedApproval,
@@ -29,14 +31,27 @@ export default async function AutonomousOperationsPage({
   const canManage = isManager(session.membership.role);
   const { tab } = await searchParams;
 
-  const [stats, policy, rawTasks, rawApprovals, rawSchedules, rawAuditLogs] = await Promise.all([
+  const [stats, policy, taskPage, approvalPage, schedulePage, auditPage] = await Promise.all([
     autonomousOperationsEngine.getDashboardStats(companyId),
     autonomousOperationsEngine.getCompanyPolicy(companyId),
     autonomousOperationsEngine.listTasks(companyId, { limit: 30 }),
     autonomousOperationsEngine.listApprovals(companyId),
     autonomousOperationsEngine.listSchedules(companyId),
-    canManage ? autonomousOperationsEngine.listAuditLogs(companyId, 60) : Promise.resolve([]),
+    canManage
+      ? autonomousOperationsEngine.listAuditLogs(companyId, { limit: 60 })
+      : Promise.resolve({ items: [], pagination: { limit: 60, offset: 0, hasMore: false, nextOffset: null } }),
   ]);
+  const rawTasks = taskPage.items;
+  const rawApprovals = approvalPage.items;
+  const rawSchedules = schedulePage.items;
+  const rawAuditLogs = auditPage.items;
+
+  // "Saúde da IA": relatório operacional restrito a gestores (sem segredos).
+  const aiHealth = canManage
+    ? await getAiHealthReport({ ctx: aiContextFromSession(session), periodDays: 30 }).catch(
+        () => null,
+      )
+    : null;
 
   const operations = autonomousOperationsEngine.listOperations();
 
@@ -152,6 +167,7 @@ export default async function AutonomousOperationsPage({
         schedules={schedules}
         operations={operations}
         auditLogs={auditLogs}
+        aiHealth={aiHealth}
       />
     </div>
   );

@@ -30,12 +30,22 @@ const createScheduleSchema = z.strictObject({
   maxRuns: z.number().int().min(1).max(365).nullable().optional(),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireAiApiSession();
   if (!auth.ok) return auth.response;
 
-  const schedules = await autonomousOperationsEngine.listSchedules(auth.data.ctx.companyId);
-  return jsonNoStore({ ok: true, schedules }, 200);
+  const { searchParams } = new URL(request.url);
+  const rawLimit = Number(searchParams.get("limit") ?? 30);
+  const rawOffset = Number(searchParams.get("offset") ?? 0);
+
+  const page = await autonomousOperationsEngine.listSchedules(auth.data.ctx.companyId, {
+    limit: Number.isFinite(rawLimit) ? rawLimit : 30,
+    offset: Number.isFinite(rawOffset) ? rawOffset : 0,
+  });
+  return jsonNoStore(
+    { ok: true, schedules: page.items, pagination: page.pagination },
+    200,
+  );
 }
 
 export async function POST(request: Request) {

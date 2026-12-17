@@ -32,6 +32,13 @@ export type AiRuntimeConfig = {
   rateLimitUserPerWindow: number;
   rateLimitCompanyPerWindow: number;
   rateLimitWindowSeconds: number;
+  /** Resiliência do provedor (Etapa 4): retries limitados, backoff+jitter, circuit breaker e concorrência. */
+  maxRetries: number;
+  retryBaseDelayMs: number;
+  retryMaxDelayMs: number;
+  circuitFailureThreshold: number;
+  circuitCooldownMs: number;
+  maxConcurrentRequests: number;
 };
 
 export type AiPublicConfig = Omit<AiRuntimeConfig, "apiKey">;
@@ -224,6 +231,18 @@ export function resolveAiRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Ai
   );
   const rateLimitWindowSeconds = parseClampedInt(env.AI_RATE_LIMIT_WINDOW_SECONDS, 60, 10, 3600);
 
+  const maxRetries = parseClampedInt(env.AI_MAX_RETRIES, 2, 0, 5);
+  const retryBaseDelayMs = parseClampedInt(env.AI_RETRY_BASE_DELAY_MS, 150, 10, 5_000);
+  const retryMaxDelayMs = parseClampedInt(
+    env.AI_RETRY_MAX_DELAY_MS,
+    Math.max(1_000, retryBaseDelayMs),
+    retryBaseDelayMs,
+    30_000,
+  );
+  const circuitFailureThreshold = parseClampedInt(env.AI_CIRCUIT_FAILURE_THRESHOLD, 5, 1, 20);
+  const circuitCooldownMs = parseClampedInt(env.AI_CIRCUIT_COOLDOWN_MS, 30_000, 1_000, 300_000);
+  const maxConcurrentRequests = parseClampedInt(env.AI_MAX_CONCURRENT, 4, 1, 20);
+
   return {
     configured,
     provider,
@@ -238,6 +257,12 @@ export function resolveAiRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Ai
     rateLimitUserPerWindow,
     rateLimitCompanyPerWindow,
     rateLimitWindowSeconds,
+    maxRetries,
+    retryBaseDelayMs,
+    retryMaxDelayMs,
+    circuitFailureThreshold,
+    circuitCooldownMs,
+    maxConcurrentRequests,
   };
 }
 

@@ -102,4 +102,20 @@ describe("contratos de integridade entre empresas", () => {
     expect(lgpd).toContain('FOREIGN KEY ("identityVerifiedById") REFERENCES "User"("id")');
     expect(lgpd).toContain('FOREIGN KEY ("handledById") REFERENCES "User"("id")');
   });
+
+  it("Etapa 4: deduplicação de alertas de saúde com unicidade por empresa/tipo e FK de empresa", () => {
+    const alerts = migration("20261217100000_ai_health_alert_dedupe");
+
+    expect(alerts).toContain('CREATE TABLE "AiHealthAlert"');
+    expect(alerts).toContain(
+      'CREATE UNIQUE INDEX "AiHealthAlert_companyId_kind_key" ON "AiHealthAlert"("companyId", "kind")',
+    );
+    expect(alerts).toContain(
+      'CREATE INDEX "AiHealthAlert_companyId_lastEmittedAt_idx" ON "AiHealthAlert"("companyId", "lastEmittedAt")',
+    );
+    expect(alerts).toContain('FOREIGN KEY ("companyId") REFERENCES "Company"("id")');
+    expect(alerts).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
+    expect(alerts).not.toMatch(/\bTRUNCATE\b/i);
+    expect(alerts).not.toMatch(/\bDELETE\s+FROM\b/i);
+  });
 });
