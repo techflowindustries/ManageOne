@@ -65,7 +65,7 @@ O topo da pilha (Etapa 9, `9bf5581`) tem **66 arquivos de teste e 929 testes pas
 | Codificação UTF-8 | 0 arquivos com U+FFFD ou mojibake nos documentos/código alterados | Varredura Node nos arquivos rastreados |
 | Testes ignorados / `only` | Nenhum `.skip`/`.only`/`.todo` em `tests/` | Varredura estática |
 | Segredos / arquivos temporários | Nenhum `.env`, chave privada, token ou `scripts/unlock-account.ts` rastreado; diff contra `main` sem padrões de segredo | `git ls-files` e varredura do diff |
-| GitHub Actions | `validate`, `CodeQL`/`Analyze` **SUCCESS** nos 6 PRs (#50–#55) | `gh pr checks` nos cabeçalhos finais |
+| GitHub Actions | `validate`, `CodeQL`/`Analyze` **SUCCESS** nos 6 PRs (#50–#55) nos cabeçalhos finais pós-push (`07236cc`, `e864a55`, `dd985ed`, `f0091e3`, `8acc003`, `9bf5581`); o #56 é somente documental e não dispara workflows porque a base dele é a branch da E9 (os gatilhos de PR dos workflows cobrem apenas `main` e `sandbox/mercadopago`) | `gh pr checks` após o push final; todos os PRs `MERGEABLE`/`CLEAN` |
 | CodeQL | **0 alertas abertos** no repositório | API de code scanning (`state=open`) após os checks finais |
 
 ## 5. Entregas por etapa (resumo)
@@ -240,12 +240,14 @@ Verificação somente leitura, sem copiar segredos para chat, relatório, issue 
 
 | Etapa | Cabeçalho | Deploy | URL | `/login`, `/painel`, `/api/health` |
 |---|---|---|---|---|
-| 4 | `07236cc` | `manageone-pmr8pz406` | https://manageone-pmr8pz406-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` (Deployment Protection) |
-| 5 | `e864a55` | `manageone-klayhm7ev` | https://manageone-klayhm7ev-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
-| 6 | `ee85375` | `manageone-366zp5zax` | https://manageone-366zp5zax-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
-| 7 | `a3e0120` | `manageone-glkfzq2tg` | https://manageone-glkfzq2tg-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
-| 8 | `a8d6ae7` | `manageone-9nem59615` | https://manageone-9nem59615-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
-| 9 | `c3b743a` | `manageone-ormvoe2w3` | https://manageone-ormvoe2w3-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
+| 4 | `07236cc` | `manageone-clbzno6fm` | https://manageone-clbzno6fm-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` (Deployment Protection) |
+| 5 | `e864a55` | `manageone-oeaglrpr0` | https://manageone-oeaglrpr0-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
+| 6 | `dd985ed` | `manageone-j935a3zkz` | https://manageone-j935a3zkz-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
+| 7 | `f0091e3` | `manageone-dvpok3fbk` | https://manageone-dvpok3fbk-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
+| 8 | `8acc003` | `manageone-r15f63v27` | https://manageone-r15f63v27-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
+| 9 | `9bf5581` | `manageone-d5z7wq3m6` | https://manageone-d5z7wq3m6-menu-flow1.vercel.app | 302 → `vercel.com/sso-api` |
+
+- Os Previews anteriores à última rodada de correções (E4 `manageone-pmr8pz406`, E5 `manageone-klayhm7ev`, E6 `manageone-366zp5zax`, E7 `manageone-glkfzq2tg`, E8 `manageone-9nem59615`, E9 `manageone-ormvoe2w3`) foram substituídos pelos deployments acima, gerados a partir dos cabeçalhos finais.
 
 - **Preview autenticado (bloqueio registrado):** a validação funcional autenticada **não foi executada** por causa da Deployment Protection, que exige sessão legítima do proprietário; o SSO não foi contornado. Não foram validados manualmente:
   - Etapa 4: aba "Saúde da IA", circuit breaker, recuperação e cron em ambiente real.
