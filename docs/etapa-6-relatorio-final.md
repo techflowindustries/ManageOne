@@ -25,7 +25,7 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 | Conta do WhatsApp | Uma conta por empresa com Phone Number ID único, Business Account ID e número exibido opcionais; access token cifrado com AES-256-GCM e AAD = Phone Number ID; verify token persistido apenas como hash SHA-256; opções `aiAutoReply` e `active`. Configuração restrita a proprietário/administrador. |
 | Webhook | `GET /api/webhooks/whatsapp` devolve `hub.challenge` somente quando o hash do verify token pertence a uma conta ativa. `POST` exige `x-hub-signature-256` (HMAC-SHA256 do corpo bruto, comparação em tempo constante); sem `WHATSAPP_APP_SECRET` responde 503; interpreta mensagens de texto/botão/interação/legenda/mídia e status `delivered`/`read`/`failed`. |
 | Inbox | Tela `/whatsapp` com conversas recentes, status, não lidas, responsável, histórico de mensagens e painel de conversa. |
-| Envio manual | Resposta pelo sistema com validação de vínculo à empresa, conta ativa obrigatória e registro `OUTBOUND/EQUIPE/ENVIADA` com autor; sem conta ativa a tela informa indisponibilidade (nada é simulado). |
+| Envio manual | Resposta pelo sistema com validação de vínculo à empresa, conta ativa obrigatória e registro `OUTBOUND/EQUIPE/ENVIADA` com autor; sem conta ativa a tela informa indisponibilidade (nada é simulado). Funcionário só envia em conversa sem responsável ou atribuída a si; gestor pode enviar em qualquer conversa da empresa (mesma regra de posse de assumir/encerrar). |
 | Atendimento humano | Assumir conversa (`EM_ATENDIMENTO`) pausa automações e IA; encerrar/reabrir e marcar como lida; funcionário só assume conversa sem responsável e só encerra a própria conversa, gestor pode assumir/encerrar qualquer conversa da empresa. Conversa encerrada reabre como `ABERTA` quando o contato envia nova mensagem. |
 | Automação comercial | Automações por `PRIMEIRA_MENSAGEM` ou `PALAVRA_CHAVE`, com palavras-chave normalizadas sem acentos/maiúsculas, prioridade para palavra-chave e criação/pausa/reativação/remoção restritas a gestor. |
 | IA no WhatsApp | Resposta automática opcional usando o provider existente, com `evaluateUserRequest` (injeção, execução arbitrária, cross-tenant, segredos e intenção financeira), `guardModelOutput`, `recordAiUsageLog` (endpoint `whatsapp-auto-reply`, sem o texto do cliente) e rate limit de 30 respostas por 5 minutos por empresa. Falha de política, guarda, limite ou provedor não envia resposta. |
@@ -90,7 +90,7 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 | 12 | Atualização de status `delivered`/`read`/`failed` por empresa | Atendido | Local (testes de serviço) |
 | 13 | Automação por primeira mensagem e por palavra-chave, com prioridade e normalização | Atendido | Local (testes unitários e de serviço) |
 | 14 | Automações restritas a gestor, com pausa/reativação/remoção | Atendido | Local (testes de actions) |
-| 15 | IA automática opcional com política, guarda de saída, rate limit e log sem conteúdo | Atendido | Local (testes de serviço) |
+| 15 | IA automática opcional com política, guarda de saída, rate limit e log sem conteúdo; respeita `AiSettings.enabled`, módulo `IA` e cota mensal (`AiUsage`) com reserva atômica e devolução em falha do provedor | Atendido | Local (testes de serviço) |
 | 16 | Atendimento humano pausa automações/IA e conversa encerrada reabre com nova mensagem | Atendido | Local (testes de serviço e actions) |
 | 17 | Regras de responsável/gestor para assumir e encerrar | Atendido | Local (testes de actions) |
 | 18 | Novo `ModuleKey.WHATSAPP` na Equipe, navegação, rótulos, ícone e `robots.ts` | Atendido | Local (testes + typecheck + build) |
@@ -105,7 +105,7 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 
 ## 8. Testes e resultados (local)
 
-- **Suíte completa:** `npm test` → **54 arquivos, 768 testes passando** (eram 51/699 na Etapa 5; +69 testes: 68 em `whatsapp-core.test.ts`, `whatsapp-service.test.ts` e `whatsapp-routes-actions.test.ts` + 1 contrato de migration).
+- **Suíte completa (revisão final):** `npm test` → **56 arquivos, 796 testes passando** (eram 51/699 na Etapa 5; +97 testes: `whatsapp-core.test.ts`, `whatsapp-service.test.ts` e `whatsapp-routes-actions.test.ts` + 1 contrato de migration).
 - **Cobertura dos novos testes:** configuração fail-closed, assinatura HMAC (válida, ausente, errada, corpo alterado, segredo vazio), parsing de payloads e status, automação (prioridade, acentos, pausadas, palavras vazias), criptografia (AAD/chave/adulteração), hash do verify token, Graph API (sucesso, erro sem token, timeout/rede, parâmetros inválidos), deduplicação (checagem + P2002), pausa em atendimento humano, reabertura de conversa, IA (sucesso sem logar conteúdo, política, guarda de saída, timeout, rate limit), falha de envio, envio manual (isolamento, sem conta, sucesso, falha, validação), webhook GET/POST (503/401/400/403/200/500), actions de conta/atendimento/automação e auditoria sem segredos.
 - **Suíte existente:** sem regressões.
 
@@ -113,7 +113,7 @@ W1–W12 e as decisões de permissão estão detalhadas na auditoria inicial.
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | Passou — 54 arquivos, 768 testes |
+| `npm test` | Passou — 56 arquivos, 796 testes |
 | `npm run typecheck` | Passou (0 erros) |
 | `npm run lint` | Passou (0 erros) |
 | `npx prisma validate` | Schema válido |

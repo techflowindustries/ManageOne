@@ -9,7 +9,7 @@ Documentação técnica da integração WhatsApp Cloud API, da migration
 | Recurso | Rota/arquivo | `ModuleKey` | Quem pode usar | Auditoria |
 |---|---|---|---|---|
 | Inbox e conversas | `/whatsapp` | `WHATSAPP` | Módulo liberado | — |
-| Responder mensagem (envio manual) | action `sendWhatsAppMessageAction` | `WHATSAPP` | Módulo liberado | `whatsapp.message_sent` / `whatsapp.message_failed` (sem texto) |
+| Responder mensagem (envio manual) | action `sendWhatsAppMessageAction` | `WHATSAPP` | Módulo (funcionário só se a conversa não estiver com outro; gestor sempre) | `whatsapp.message_sent` / `whatsapp.message_failed` (sem texto) |
 | Assumir atendimento | action `takeConversationAction` | `WHATSAPP` | Módulo (funcionário só se a conversa não estiver com outro) | `whatsapp.conversation_assumed` |
 | Encerrar / reabrir / marcar lida | actions | `WHATSAPP` | Responsável ou gestor / gestor / módulo | `whatsapp.conversation_closed`, `whatsapp.conversation_reopened` |
 | Configurar conta | action `saveWhatsAppAccountAction` | `WHATSAPP` | `isManager` | `whatsapp.account_saved` (sem tokens) |
@@ -120,6 +120,11 @@ Arquivo: `src/lib/whatsapp/service.ts`.
      intenção financeira antes de chamar o modelo;
    - `consumeRateLimit("whatsapp-ai:<companyId>", 30, 300)` limita respostas por
      empresa;
+   - governança/cota: bloqueia quando `AiSettings.enabled === false` ou o módulo
+     `IA` está desabilitado; reserva atômica de 1 mensagem na cota mensal da
+     empresa (`CompanySettings.aiMonthlyLimit`, padrão 100, em `AiUsage`), com
+     devolução em falha/exceção do provedor — compartilhando a cota com o
+     orquestrador de IA;
    - `getAiProvider().complete` com prompt de atendimento restrito (sem
      ferramentas e sem dados internos) e `maxTokens: 256`;
    - `guardModelOutput` bloqueia vazamento de instruções e alegações falsas;
@@ -143,6 +148,11 @@ Arquivo: `src/lib/whatsapp/service.ts`.
 conta **ativa**, normaliza o telefone do contato e grava a mensagem como
 `OUTBOUND/EQUIPE/ENVIADA` com `authorUserId` da sessão. Sem conta ativa retorna
 `not_configured` (a tela mostra indisponibilidade — não há simulação).
+A action `sendWhatsAppMessageAction` verifica a posse da conversa antes de
+enviar: funcionário não envia em conversa em atendimento por outro membro.
+
+O webhook limita o corpo em **bytes UTF-8** (`Buffer.byteLength`, 1 MB), e não
+em unidades UTF-16 da string, antes de validar HMAC e JSON.
 
 ## 6. Segurança
 
