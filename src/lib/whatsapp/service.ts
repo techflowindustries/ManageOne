@@ -4,6 +4,7 @@ import { isUniqueConstraintError } from "@/lib/prisma-errors";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { getAiProvider, recordAiUsageLog } from "@/lib/ai/core";
 import { evaluateUserRequest, guardModelOutput } from "@/lib/ai/policy";
+import { monthKey } from "@/lib/format";
 import { resolveWhatsAppRuntimeConfig } from "./config";
 import { decryptWhatsAppToken } from "./crypto";
 import { sendWhatsAppTextMessage, type WhatsAppFetchLike } from "./graph";
@@ -134,6 +135,44 @@ async function deliverOutboundMessage(params: {
 
 type AiReplyResult = { ok: true; text: string } | { ok: false };
 
+/** Reserva atômica de uma mensagem da cota mensal de IA da empresa. */
+async function reserveWhatsAppAiQuota(companyId: string): Promise<{ reserved: boolean; period: string }> {
+  const period = monthKey();
+  const settings = await db.companySettings.findUnique({
+    where: { companyId },
+    select: { aiMonthlyLimit: true },
+  });
+  const limit = settings?.aiMonthlyLimit ?? 100;
+  if (limit <= 0) return { reserved: false, period };
+
+  const reserved = await db.$transaction(async (tx) => {
+    await tx.aiUsage.upsert({
+      where: { companyId_period: { companyId, period } },
+      create: { companyId, period, messageCount: 0 },
+      update: {},
+    });
+    const result = await tx.aiUsage.updateMany({
+      where: { companyId, period, messageCount: { lt: limit } },
+      data: { messageCount: { increment: 1 } },
+    });
+    return result.count === 1;
+  });
+  return { reserved, period };
+}
+
+async function releaseWhatsAppAiQuota(companyId: string, period: string): Promise<void> {
+  try {
+    await db.aiUsage.updateMany({
+      where: { companyId, period, messageCount: { gt: 0 } },
+      data: { messageCount: { decrement: 1 } },
+    });
+  } catch (error) {
+    console.error("[whatsapp] falha ao devolver reserva de cota da IA", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+}
+
 async function generateWhatsAppAiReply(params: {
   companyId: string;
   customerText: string;
@@ -150,28 +189,58 @@ async function generateWhatsAppAiReply(params: {
   );
   if (!rate.ok) return { ok: false };
 
-  const [company, member] = await Promise.all([
-    db.company.findUnique({ where: { id: params.companyId }, select: { name: true } }),
+  const [company, member, aiSettings] = await Promise.all([
+    db.company.findUnique({
+      where: { id: params.companyId },
+      select: { name: true, modules: { where: { key: "IA" }, select: { key: true, enabled: true } } },
+    }),
     db.membership.findFirst({
       where: { companyId: params.companyId, active: true },
       orderBy: [{ role: "asc" }, { createdAt: "asc" }],
       select: { userId: true },
     }),
+    db.aiSettings
+      .findUnique({ where: { companyId: params.companyId }, select: { enabled: true } })
+      .catch(() => null),
   ]);
   if (!company || !member) return { ok: false };
 
+  // Governança da IA: respeita o desligamento global e o módulo IA da empresa.
+  if (aiSettings?.enabled === false) return { ok: false };
+  const iaModule = company.modules?.find((m) => m.key === "IA");
+  if (iaModule && !iaModule.enabled) return { ok: false };
+
+  // Cota mensal de IA compartilhada com o orquestrador (reserva atômica).
+  let quota: { reserved: boolean; period: string };
+  try {
+    quota = await reserveWhatsAppAiQuota(params.companyId);
+  } catch (error) {
+    console.error("[whatsapp] falha ao reservar cota da IA", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    return { ok: false };
+  }
+  if (!quota.reserved) return { ok: false };
+
   const provider = getAiProvider();
-  const completion = await provider.complete({
-    messages: [
-      { role: "system", content: `${AI_SYSTEM_PROMPT} Empresa: ${company.name}.` },
-      { role: "user", content: params.customerText.slice(0, 2000) },
-    ],
-    temperature: 0.3,
-    maxTokens: 256,
-    timeoutMs: 15_000,
-  });
+  let completion: Awaited<ReturnType<typeof provider.complete>>;
+  try {
+    completion = await provider.complete({
+      messages: [
+        { role: "system", content: `${AI_SYSTEM_PROMPT} Empresa: ${company.name}.` },
+        { role: "user", content: params.customerText.slice(0, 2000) },
+      ],
+      temperature: 0.3,
+      maxTokens: 256,
+      timeoutMs: 15_000,
+    });
+  } catch (error) {
+    await releaseWhatsAppAiQuota(params.companyId, quota.period);
+    throw error;
+  }
 
   if (!completion.ok) {
+    await releaseWhatsAppAiQuota(params.companyId, quota.period);
     await recordAiUsageLog({
       companyId: params.companyId,
       userId: member.userId,

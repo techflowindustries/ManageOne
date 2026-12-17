@@ -94,7 +94,8 @@ export async function POST(request: NextRequest) {
   } catch {
     return json({ ok: false, reason: "corpo_invalido" }, 400);
   }
-  if (rawBody.length > MAX_WEBHOOK_BYTES) {
+  // Limite em bytes reais do corpo (UTF-8), não em unidades UTF-16 da string.
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_WEBHOOK_BYTES) {
     return json({ ok: false, reason: "payload_muito_grande" }, 413);
   }
 

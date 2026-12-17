@@ -198,6 +198,18 @@ describe("webhook — eventos POST", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("recusa payload acima de 1 MB em bytes UTF-8 (não apenas em caracteres)", async () => {
+    process.env.WHATSAPP_APP_SECRET = "app-secret";
+    // 400.000 caracteres multibyte (3 bytes cada em UTF-8, ex.: "€") = 1,2 MB, embora .length < 1.000.000.
+    const big = "€".repeat(400_000);
+    expect(big.length).toBeLessThan(1_000_000);
+    expect(Buffer.byteLength(big, "utf8")).toBeGreaterThan(1_000_000);
+    const response = await POST(requestWith(big, sign(big, "app-secret")));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ ok: false, reason: "payload_muito_grande" });
+    expect(mocks.processWhatsAppWebhook).not.toHaveBeenCalled();
+  });
+
   it("recusa JSON inválido mesmo com assinatura válida e devolve 500 se o processamento falhar", async () => {
     process.env.WHATSAPP_APP_SECRET = "app-secret";
     const broken = "{nao-e-json";
@@ -311,6 +323,10 @@ describe("action: salvar configuração da conta", () => {
 });
 
 describe("action: envio manual de mensagem", () => {
+  beforeEach(() => {
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValue({ id: "conv_1", assignedToId: null });
+  });
+
   it("valida a mensagem antes de chamar o serviço", async () => {
     const state = await sendWhatsAppMessageAction({}, formData({ conversationId: "conv_1", text: "   " }));
     expect(state.error).toBeTruthy();
@@ -365,9 +381,28 @@ describe("action: envio manual de mensagem", () => {
   });
 
   it("recusa conversa de outra empresa", async () => {
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValue(null);
     mocks.sendManualWhatsAppMessage.mockResolvedValue({ ok: false, reason: "not_found" });
     const state = await sendWhatsAppMessageAction({}, formData({ conversationId: "conv_b", text: "Oi" }));
     expect(state.error).toMatch(/não encontrada/i);
+    expect(mocks.sendManualWhatsAppMessage).not.toHaveBeenCalled();
+  });
+
+  it("funcionário não envia mensagem em conversa atribuída a outro membro", async () => {
+    mocks.requireModule.mockResolvedValue(session("FUNCIONARIO", "user_func"));
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValue({ id: "conv_1", assignedToId: "user_other" });
+    const state = await sendWhatsAppMessageAction({}, formData({ conversationId: "conv_1", text: "Oi" }));
+    expect(state.error).toMatch(/outro membro/);
+    expect(mocks.sendManualWhatsAppMessage).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("gestor pode enviar em conversa atribuída a outro membro", async () => {
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValue({ id: "conv_1", assignedToId: "user_other" });
+    mocks.sendManualWhatsAppMessage.mockResolvedValue({ ok: true, messageId: "msg_2" });
+    const state = await sendWhatsAppMessageAction({}, formData({ conversationId: "conv_1", text: "Oi" }));
+    expect(state.success).toBeTruthy();
+    expect(mocks.sendManualWhatsAppMessage).toHaveBeenCalledTimes(1);
   });
 });
 

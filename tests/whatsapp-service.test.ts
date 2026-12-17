@@ -22,6 +22,10 @@ const mocks = vi.hoisted(() => ({
     whatsAppAccount: { findFirst: vi.fn() },
     company: { findUnique: vi.fn() },
     membership: { findFirst: vi.fn() },
+    aiSettings: { findUnique: vi.fn() },
+    companySettings: { findUnique: vi.fn() },
+    aiUsage: { upsert: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
   },
   consumeRateLimit: vi.fn(),
   complete: vi.fn(),
@@ -108,8 +112,16 @@ beforeEach(() => {
   mocks.db.whatsAppConversation.findFirst.mockResolvedValue(null);
   mocks.db.whatsAppAutomation.findMany.mockResolvedValue([]);
   mocks.db.whatsAppAccount.findFirst.mockResolvedValue(null);
-  mocks.db.company.findUnique.mockResolvedValue({ name: "Empresa A" });
+  mocks.db.company.findUnique.mockResolvedValue({
+    name: "Empresa A",
+    modules: [{ key: "IA", enabled: true }],
+  });
   mocks.db.membership.findFirst.mockResolvedValue({ userId: "user_owner" });
+  mocks.db.aiSettings.findUnique.mockResolvedValue({ enabled: true });
+  mocks.db.companySettings.findUnique.mockResolvedValue({ aiMonthlyLimit: 100 });
+  mocks.db.aiUsage.upsert.mockResolvedValue({});
+  mocks.db.aiUsage.updateMany.mockResolvedValue({ count: 1 });
+  mocks.db.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => cb(mocks.db));
   mocks.consumeRateLimit.mockResolvedValue({ ok: true, count: 1, limit: 30 });
   mocks.complete.mockResolvedValue({
     ok: true,
@@ -322,6 +334,76 @@ describe("resposta automática com IA", () => {
       expect.objectContaining({ status: "TIMEOUT", errorCode: "PROVIDER_TIMEOUT" }),
     );
     expect(calls).toHaveLength(0);
+  });
+
+  it("não chama o modelo quando a IA está desligada nas configurações da empresa", async () => {
+    mocks.db.aiSettings.findUnique.mockResolvedValue({ enabled: false });
+    const { fetchImpl, calls } = fakeFetch({ messages: [{ id: "wamid.out" }] });
+    const outcome = await handleInboundMessage(
+      makeAccount({ aiAutoReply: true }),
+      makeMessage({ body: "Olá, tudo bem?" }),
+      optionsWith(fetchImpl),
+    );
+    expect(outcome).toEqual({ duplicate: false, replied: null });
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.db.aiUsage.updateMany).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("não chama o modelo quando o módulo IA está desabilitado para a empresa", async () => {
+    mocks.db.company.findUnique.mockResolvedValue({ name: "Empresa A", modules: [{ key: "IA", enabled: false }] });
+    const { fetchImpl, calls } = fakeFetch({ messages: [{ id: "wamid.out" }] });
+    const outcome = await handleInboundMessage(
+      makeAccount({ aiAutoReply: true }),
+      makeMessage({ body: "Olá, tudo bem?" }),
+      optionsWith(fetchImpl),
+    );
+    expect(outcome).toEqual({ duplicate: false, replied: null });
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("respeita a cota mensal de IA da empresa (reserva atômica)", async () => {
+    mocks.db.aiUsage.updateMany.mockResolvedValue({ count: 0 });
+    const { fetchImpl, calls } = fakeFetch({ messages: [{ id: "wamid.out" }] });
+    const outcome = await handleInboundMessage(
+      makeAccount({ aiAutoReply: true }),
+      makeMessage({ body: "Olá, tudo bem?" }),
+      optionsWith(fetchImpl),
+    );
+    expect(outcome).toEqual({ duplicate: false, replied: null });
+    expect(mocks.db.companySettings.findUnique).toHaveBeenCalledWith({
+      where: { companyId: COMPANY_A },
+      select: { aiMonthlyLimit: true },
+    });
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("devolve a reserva de cota quando o provedor falha", async () => {
+    mocks.complete.mockResolvedValue({
+      ok: false,
+      provider: "groq",
+      model: "llama",
+      durationMs: 20,
+      code: "PROVIDER_UNAVAILABLE",
+      message: "indisponível",
+    });
+    const { fetchImpl } = fakeFetch({ messages: [{ id: "wamid.out" }] });
+    const outcome = await handleInboundMessage(
+      makeAccount({ aiAutoReply: true }),
+      makeMessage({ body: "Olá" }),
+      optionsWith(fetchImpl),
+    );
+    expect(outcome).toEqual({ duplicate: false, replied: null });
+    expect(mocks.db.aiUsage.updateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: { messageCount: { increment: 1 } } }),
+    );
+    expect(mocks.db.aiUsage.updateMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: { messageCount: { decrement: 1 } } }),
+    );
   });
 
   it("respeita o limite de respostas automáticas por empresa", async () => {

@@ -134,6 +134,20 @@ export async function sendWhatsAppMessageAction(_prev: ActionState, formData: Fo
   if (!parsed.success) return { fieldErrors: toFieldErrors(parsed.error.issues), error: "Revise a mensagem." };
 
   const companyId = session.membership.companyId;
+  const conversation = await db.whatsAppConversation.findFirst({
+    where: { id: parsed.data.conversationId, companyId },
+    select: { id: true, assignedToId: true },
+  });
+  if (!conversation) return { error: "Conversa não encontrada nesta empresa." };
+  // Mesma regra de posse de assumir/encerrar: só o responsável ou um gestor envia mensagens.
+  if (
+    conversation.assignedToId &&
+    conversation.assignedToId !== session.user.id &&
+    !isManager(session.membership.role)
+  ) {
+    return { error: "Esta conversa está em atendimento por outro membro da equipe." };
+  }
+
   const result = await sendManualWhatsAppMessage({
     companyId,
     userId: session.user.id,
