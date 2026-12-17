@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     customer: { findFirst: vi.fn(), create: vi.fn() },
     product: { findFirst: vi.fn(), create: vi.fn() },
     stockMovement: { create: vi.fn() },
+    $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
   requireManager: vi.fn(),
@@ -105,12 +106,15 @@ beforeEach(() => {
   mocks.db.apiKey.updateMany.mockResolvedValue({ count: 1 });
   mocks.db.customer.findFirst.mockResolvedValue(null);
   mocks.db.customer.create.mockResolvedValue({ id: "customer_1" });
+  mocks.db.$queryRaw.mockResolvedValue([]);
   mocks.db.$transaction.mockImplementation(async (callback: (tx: unknown) => unknown) =>
     callback({
       unit: mocks.db.unit,
       membership: mocks.db.membership,
       product: mocks.db.product,
       stockMovement: mocks.db.stockMovement,
+      apiKey: mocks.db.apiKey,
+      $queryRaw: mocks.db.$queryRaw,
     }),
   );
 });

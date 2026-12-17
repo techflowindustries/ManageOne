@@ -27,6 +27,18 @@ function json(payload: Record<string, unknown>, status = 200, extraHeaders: Reco
   return NextResponse.json(payload, { status, headers: { ...NO_STORE, ...extraHeaders } });
 }
 
+/**
+ * Pré-voo sem CORS permissivo: a API é somente leitura com Bearer e foi feita
+ * para integrações servidor a servidor. Sem `Access-Control-Allow-Origin`, o
+ * navegador bloqueia chamadas cross-origin de terceiros.
+ */
+export async function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: { ...NO_STORE, allow: "GET, OPTIONS" },
+  });
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ resource: string }> },

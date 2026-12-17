@@ -161,11 +161,27 @@ describe("autenticação da API pública", () => {
     mocks.db.apiKey.findMany.mockResolvedValueOnce([keyRecord({ revokedAt: new Date() })]);
     const revoked = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(revoked.status).toBe(401);
-    expect(mocks.consumeRateLimit).not.toHaveBeenCalled();
+    expect(
+      mocks.consumeRateLimit.mock.calls.some(([key]) => String(key).startsWith("public-api:key:")),
+    ).toBe(false);
+  });
+
+  it("aplica rate limit por IP antes de autenticar e responde 429", async () => {
+    mocks.consumeRateLimit.mockImplementationOnce(async (key: unknown) => {
+      expect(String(key)).toMatch(/^public-api-ip:/);
+      return { ok: false, count: 601, limit: 600 };
+    });
+    const response = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe(String(PUBLIC_API_RATE_WINDOW_SECONDS));
+    expect(mocks.db.apiKey.findMany).not.toHaveBeenCalled();
   });
 
   it("aplica rate limit por chave e responde 429 com Retry-After", async () => {
-    mocks.consumeRateLimit.mockResolvedValueOnce({ ok: false, count: 121, limit: 120 });
+    mocks.consumeRateLimit.mockImplementation(async (key: unknown) => {
+      if (String(key).startsWith("public-api-ip:")) return { ok: true, count: 1, limit: 600 };
+      return { ok: false, count: 121, limit: 120 };
+    });
     const response = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe(String(PUBLIC_API_RATE_WINDOW_SECONDS));
@@ -178,6 +194,15 @@ describe("autenticação da API pública", () => {
     );
     expect(mocks.db.customer.findMany).not.toHaveBeenCalled();
     expect(mocks.db.apiKey.updateMany).not.toHaveBeenCalled();
+    mocks.consumeRateLimit.mockResolvedValue({ ok: true, count: 1, limit: PUBLIC_API_RATE_LIMIT });
+  });
+
+  it("responde ao preflight OPTIONS sem liberar CORS para terceiros", async () => {
+    const { OPTIONS } = await import("@/app/api/public/v1/[resource]/route");
+    const response = await OPTIONS();
+    expect(response.status).toBe(204);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
   });
 
   it("registra lastUsedAt somente na chave e empresa autenticadas", async () => {

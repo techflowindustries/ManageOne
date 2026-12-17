@@ -27,27 +27,32 @@ export async function createApiKeyAction(_prev: ActionState, formData: FormData)
     return { fieldErrors: toFieldErrors(parsed.error.issues), error: "Revise os campos destacados." };
   }
 
-  const activeCount = await db.apiKey.count({
-    where: { companyId, active: true, revokedAt: null },
+  const generated = await generateApiKeyToken();
+  // Contagem e criação na mesma transação com lock da empresa: duas abas
+  // simultâneas não conseguem ultrapassar o limite de chaves ativas.
+  const created = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${companyId} FOR UPDATE`;
+    const activeCount = await tx.apiKey.count({
+      where: { companyId, active: true, revokedAt: null },
+    });
+    if (activeCount >= MAX_ACTIVE_API_KEYS) return null;
+    return tx.apiKey.create({
+      data: {
+        companyId,
+        name: parsed.data.name,
+        keyPrefix: generated.prefix,
+        keyHash: generated.hash,
+        scopes: parsed.data.scopes,
+        createdById: session.user.id,
+      },
+      select: { id: true },
+    });
   });
-  if (activeCount >= MAX_ACTIVE_API_KEYS) {
+  if (!created) {
     return {
       error: `Limite de ${MAX_ACTIVE_API_KEYS} chaves ativas por empresa. Revogue uma chave antes de criar outra.`,
     };
   }
-
-  const generated = await generateApiKeyToken();
-  const created = await db.apiKey.create({
-    data: {
-      companyId,
-      name: parsed.data.name,
-      keyPrefix: generated.prefix,
-      keyHash: generated.hash,
-      scopes: parsed.data.scopes,
-      createdById: session.user.id,
-    },
-    select: { id: true },
-  });
 
   await audit({
     companyId,

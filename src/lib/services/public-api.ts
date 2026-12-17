@@ -3,6 +3,7 @@ import type { ApiScope } from "@prisma/client";
 import { db } from "@/lib/db";
 import { burnPasswordCheck, verifyPassword } from "@/lib/auth/password";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
+import { resolveClientIp } from "@/lib/security/client-ip";
 import { API_KEY_PREFIX_LENGTH, extractBearerToken } from "@/lib/security/api-keys";
 import { getOperationalReport, resolveRange } from "@/lib/services/reports";
 import { analyzeCompany } from "@/lib/services/insights";
@@ -19,6 +20,7 @@ import { analyzeCompany } from "@/lib/services/insights";
  */
 
 export const PUBLIC_API_RATE_LIMIT = 120;
+export const PUBLIC_API_IP_RATE_LIMIT = 600;
 export const PUBLIC_API_RATE_WINDOW_SECONDS = 60;
 export const PUBLIC_API_DEFAULT_LIMIT = 50;
 export const PUBLIC_API_MAX_LIMIT = 100;
@@ -53,6 +55,28 @@ export async function authenticatePublicApiRequest(request: Request): Promise<Pu
   const token = extractBearerToken(request.headers.get("authorization"));
   if (!token) return { ok: false, status: 401, error: "unauthorized" };
 
+  // Limite por IP antes do scrypt: impede que tokens aleatórios consumam CPU
+  // sem limite (o limite por chave só existe depois de autenticar).
+  const ip = resolveClientIp({
+    vercel: process.env.VERCEL === "1",
+    trustProxy: process.env.TRUST_PROXY === "1",
+    realIp: request.headers.get("x-real-ip"),
+    forwardedFor: request.headers.get("x-forwarded-for"),
+  });
+  const ipLimit = await consumeRateLimit(
+    `public-api-ip:${ip}`,
+    PUBLIC_API_IP_RATE_LIMIT,
+    PUBLIC_API_RATE_WINDOW_SECONDS,
+  );
+  if (!ipLimit.ok) {
+    return {
+      ok: false,
+      status: 429,
+      error: "rate_limited",
+      retryAfter: PUBLIC_API_RATE_WINDOW_SECONDS,
+    };
+  }
+
   const candidates = await db.apiKey.findMany({
     where: { keyPrefix: token.slice(0, API_KEY_PREFIX_LENGTH) },
     take: 10,
@@ -75,8 +99,9 @@ export async function authenticatePublicApiRequest(request: Request): Promise<Pu
     }
   }
   if (!key) {
-    // Sem candidato, executa o mesmo custo de scrypt para não revelar por tempo.
-    if (candidates.length === 0) await burnPasswordCheck(token);
+    // Sempre executa o custo de scrypt quando nada valida, para não revelar por
+    // tempo se o prefixo existe ou não.
+    await burnPasswordCheck(token);
     return { ok: false, status: 401, error: "unauthorized" };
   }
   if (!key.active || key.revokedAt) {
