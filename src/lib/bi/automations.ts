@@ -250,13 +250,17 @@ export async function runBiAutomations(
       });
     }
 
+    // Disparo é do cron/sistema, não do usuário que criou a regra: ator nulo
+    // evita atribuir a execução automática a uma pessoa e não prende o
+    // histórico de auditoria ao vínculo do criador.
     await audit({
       companyId: rule.companyId,
-      actorUserId: rule.createdById,
+      actorUserId: null,
       action: "bi.automation_triggered",
       entity: "BiAutomationRule",
       entityId: rule.id,
       metadata: {
+        origin: "system",
         metric: rule.metric,
         operator: rule.operator,
         threshold: rule.threshold,

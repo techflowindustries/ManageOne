@@ -134,7 +134,9 @@ Funções sem banco, `server-only` ou cookies, testáveis diretamente:
    - `ENVIAR_NOTIFICACAO` → `notifyCompany` com tipo `SISTEMA`, prioridade da
      regra e link `/inteligencia`.
 6. Registra o resultado na regra, cria `BiAutomationRun` e chama `audit`
-   (`bi.automation_triggered`) com metadados — sem a mensagem da regra.
+   (`bi.automation_triggered`) com `actorUserId: null` e
+   `metadata.origin = "system"` (o disparo é do cron, não do usuário que criou
+   a regra) e os demais metadados — sem a mensagem da regra.
    Falha na ação é registrada como `"Falha ao executar a ação"` e não derruba o
    cron.
 
@@ -159,7 +161,9 @@ Nunca há envio externo (WhatsApp/e-mail), cobrança ou movimentação financeir
   dados de outra empresa.
 - Financeiro e CRM só compõem o snapshot quando `canAccessModule` libera o
   módulo para o perfil ativo.
-- Auditoria não grava mensagem da regra nem snapshot completo.
+- Auditoria de disparo automático usa ator nulo e `origin: "system"`, sem
+  atribuir a execução do cron ao criador da regra; não grava mensagem da regra
+  nem snapshot completo.
 - Nenhuma operação em Production; nenhuma variável/credencial alterada.
 
 ## 8. Interface (`/inteligencia`)

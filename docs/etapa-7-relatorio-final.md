@@ -29,7 +29,7 @@ na auditoria inicial.
 | Copiloto e narrativa | Prioridades de ação ordenadas (`alta`/`media`/`baixa`) e narrativa do período geradas sem LLM, apenas com os números reais. |
 | Relatórios inteligentes salvos | `BiReport` persiste título, período, narrativa, destaques e snapshot JSON; lista com seleção por `?r=<id>` e detalhe; salvar/remover restritos a gestor; criador precisa ser membro da empresa. |
 | Construtor de automações | `BiAutomationRule` com métrica (`RECEITA_MES`, `ORCAMENTOS_PARADOS`, `ESTOQUE_BAIXO`, `ORDENS_ATRASADAS`, `CLIENTES_INATIVOS`, `CONTAS_VENCIDAS`), operador, limite (centavos para receita, contagem inteira para os demais), ação interna (`CRIAR_LEMBRETE` ou `ENVIAR_NOTIFICACAO`), prioridade, cooldown de 1–168h e mensagem; pausar/reativar/remover restritos a gestor. |
-| Execução e histórico | `runBiAutomations(now)` chamada pelo cron existente após `runDueSchedules`, com cooldown por `lastTriggeredAt`, trava otimista (`updateMany` condicional), lembrete idempotente por `sourceKey`, histórico em `BiAutomationRun` e auditoria `bi.automation_triggered` sem a mensagem da regra. Falha de ação é registrada e não derruba o cron. |
+| Execução e histórico | `runBiAutomations(now)` chamada pelo cron existente após `runDueSchedules`, com cooldown por `lastTriggeredAt`, trava otimista (`updateMany` condicional), lembrete idempotente por `sourceKey`, histórico em `BiAutomationRun` e auditoria `bi.automation_triggered` com ator nulo e `metadata.origin = "system"` (sem atribuir o disparo do cron ao criador da regra) e sem a mensagem da regra. Falha de ação é registrada e não derruba o cron. |
 | Plataforma | Item “Inteligência” na navegação (`RELATORIOS`, ícone `BrainCircuit`), título de página, rótulos/tons de BI em `labels.ts` e bloqueio `/inteligencia` no `robots.ts`. Nenhuma nova `ModuleKey` ou variável de ambiente. |
 
 ## 3. Permissões e segurança
@@ -103,7 +103,7 @@ na auditoria inicial.
 
 ## 8. Testes e resultados (local)
 
-- **Suíte completa:** `npm test` → **57 arquivos, 799 testes passando** (eram 54/768 na Etapa 6; +31 testes: 7 em `bi-analytics.test.ts`, 10 em `bi-service-automations.test.ts`, 13 em `intelligence-actions.test.ts` e 1 contrato em `tenant-integrity-migrations.test.ts`; `ai-health-and-cron-routes.test.ts` atualizado).
+- **Suíte completa:** `npm test` → **59 arquivos, 830 testes passando** (eram 56/799 na Etapa 6; +31 testes: 7 em `bi-analytics.test.ts`, 10 em `bi-service-automations.test.ts`, 13 em `intelligence-actions.test.ts` e 1 contrato em `tenant-integrity-migrations.test.ts`; `ai-health-and-cron-routes.test.ts` atualizado; a rodada de correções ajustou o teste de auditoria para ator nulo/origem do sistema).
 - **Cobertura dos novos testes:** meses/parsing e série com zeros, regressão linear/R², previsão (alta, queda, vazia, um ponto), operadores, insights/copiloto/narrativa, schemas e `parseBiThreshold`; snapshot com/sem Financeiro e CRM e `companyId` em todas as consultas; `createBiReport`; disparo de notificação e lembrete; cooldown; condição não atendida; trava otimista; falha sem derrubar o cron; fórmula/empresa dos 6 indicadores; bloqueio de funcionário em todas as escritas; validações e isolamento das actions; contrato SQL.
 - **Suíte existente:** sem regressões.
 
@@ -111,7 +111,7 @@ na auditoria inicial.
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | Passou — 57 arquivos, 799 testes |
+| `npm test` | Passou — 59 arquivos, 830 testes |
 | `npm run typecheck` | Passou (0 erros) |
 | `npm run lint` | Passou (0 erros) |
 | `npx prisma validate` | Schema válido |
@@ -162,4 +162,4 @@ na auditoria inicial.
 ## 15. Estado da branch e critérios de conclusão
 
 - Branch `feature/manage-one-intelligence-bi` com commits próprios; PR #53 aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
-- Critérios atendidos: auditoria documentada; B1–B10 resolvidos no código local; BI, previsão, insights, copiloto, narrativa, relatórios salvos e construtor de automações implementados e testados; permissões e isolamento multiempresa cobertos por testes e pelo banco isolado; migration aditiva validada em PostgreSQL; 799 testes, typecheck, lint, prisma, build e audit aprovados; documentação atualizada; Preview gerado; nenhuma operação em Production.
+- Critérios atendidos: auditoria documentada; B1–B10 resolvidos no código local; BI, previsão, insights, copiloto, narrativa, relatórios salvos e construtor de automações implementados e testados; permissões e isolamento multiempresa cobertos por testes e pelo banco isolado; migration aditiva validada em PostgreSQL; 830 testes, typecheck, lint, prisma, build e audit aprovados; documentação atualizada; Preview gerado; nenhuma operação em Production.

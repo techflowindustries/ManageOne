@@ -286,11 +286,12 @@ describe("Etapa 7 — runBiAutomations", () => {
     expect(mocks.audit).toHaveBeenCalledWith(
       expect.objectContaining({
         companyId: COMPANY_A,
-        actorUserId: USER_A,
+        actorUserId: null,
         action: "bi.automation_triggered",
         entity: "BiAutomationRule",
         entityId: "rule_1",
         metadata: expect.objectContaining({
+          origin: "system",
           metric: "ESTOQUE_BAIXO",
           value: 4,
           action: "ENVIAR_NOTIFICACAO",
