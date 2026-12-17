@@ -59,18 +59,26 @@ export default async function AiPage() {
     <div className="space-y-4">
       <PageHeader
         title="ManageOne IA"
-        description="Análises sobre os dados reais da sua empresa. Somente leitura: nenhuma alteração é feita pela IA."
+        description="Consultas e análises inteligentes sobre os dados reais da sua empresa. Para executar ações com aprovação e automações, acesse Operações Autônomas."
         actions={
-          conversation && configured ? (
-            <form action={resetConversationAction}>
-              <button
-                type="submit"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-slate-600 hover:bg-surface"
-              >
-                <RotateCcw size={13} aria-hidden /> Nova conversa
-              </button>
-            </form>
-          ) : null
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/operacoes-autonomas"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-3 text-[13px] font-medium text-brand-700 hover:bg-brand-100"
+            >
+              <Sparkles size={13} aria-hidden /> Operações Autônomas
+            </Link>
+            {conversation && configured ? (
+              <form action={resetConversationAction}>
+                <button
+                  type="submit"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-slate-600 hover:bg-surface"
+                >
+                  <RotateCcw size={13} aria-hidden /> Nova conversa
+                </button>
+              </form>
+            ) : null}
+          </div>
         }
       />
 
