@@ -131,6 +131,8 @@ describe("parsing do payload da Meta", () => {
   it("trata payloads malformados ou desconhecidos sem lançar exceção", () => {
     expect(parseWhatsAppWebhook(null)).toEqual([]);
     expect(parseWhatsAppWebhook("texto")).toEqual([]);
+    expect(parseWhatsAppWebhook({ ...payload, object: "page" })).toEqual([]);
+    expect(parseWhatsAppWebhook({ ...payload, object: undefined })).toEqual([]);
     expect(parseWhatsAppWebhook({ entry: "não é lista" })).toEqual([]);
     expect(parseWhatsAppWebhook({ entry: [{ changes: [{ value: {} }] }] })).toEqual([]);
     expect(parseWhatsAppWebhook({ entry: [{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "1" }, messages: [], statuses: [] } }] }] })).toEqual([]);

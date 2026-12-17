@@ -242,13 +242,9 @@ export async function handleInboundMessage(
       status: "ABERTA",
       lastMessageAt: now,
       lastMessagePreview: preview,
-      unreadCount: 1,
+      unreadCount: 0,
     },
-    update: {
-      lastMessageAt: now,
-      lastMessagePreview: preview,
-      unreadCount: { increment: 1 },
-    },
+    update: {},
     select: { id: true, status: true },
   });
 
@@ -274,6 +270,17 @@ export async function handleInboundMessage(
     if (isUniqueConstraintError(error)) return { duplicate: true, replied: null };
     throw error;
   }
+
+  // A conversa só é atualizada depois de confirmar que a mensagem é inédita,
+  // para que uma entrega duplicata da Meta não infle não lidas nem a prévia.
+  await db.whatsAppConversation.updateMany({
+    where: { companyId, id: conversation.id },
+    data: {
+      lastMessageAt: now,
+      lastMessagePreview: preview,
+      unreadCount: { increment: 1 },
+    },
+  });
 
   // Conversa encerrada volta a ficar aberta quando o contato manda nova mensagem.
   let status: "ABERTA" | "EM_ATENDIMENTO" | "ENCERRADA" = conversation.status;
@@ -385,12 +392,11 @@ export async function processWhatsAppWebhook(
         await applyStatusUpdate(account, update);
         statuses += 1;
       } catch (error) {
-        console.error(
-          "[whatsapp] falha ao atualizar status",
-          account.companyId,
-          update.waMessageId,
-          error instanceof Error ? error.message : "erro",
-        );
+        console.error("[whatsapp] falha ao atualizar status", {
+          companyId: account.companyId,
+          waMessageId: update.waMessageId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     }
 
@@ -399,12 +405,11 @@ export async function processWhatsAppWebhook(
         await handleInboundMessage(account, message, options);
         messages += 1;
       } catch (error) {
-        console.error(
-          "[whatsapp] falha ao processar mensagem",
-          account.companyId,
-          message.waMessageId,
-          error instanceof Error ? error.message : "erro",
-        );
+        console.error("[whatsapp] falha ao processar mensagem", {
+          companyId: account.companyId,
+          waMessageId: message.waMessageId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     }
   }

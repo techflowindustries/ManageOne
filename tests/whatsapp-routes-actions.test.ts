@@ -20,9 +20,13 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   sendManualWhatsAppMessage: vi.fn(),
   processWhatsAppWebhook: vi.fn(),
+  consumeRateLimit: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ db: mocks.db }));
+vi.mock("@/lib/security/rate-limit", () => ({
+  consumeRateLimit: (...args: unknown[]) => mocks.consumeRateLimit(...args),
+}));
 vi.mock("@/lib/audit", () => ({ audit: (...args: unknown[]) => mocks.audit(...args) }));
 vi.mock("@/lib/auth/guards", () => ({ requireModule: (...args: unknown[]) => mocks.requireModule(...args) }));
 vi.mock("@/lib/auth/session", () => ({
@@ -94,6 +98,7 @@ beforeEach(() => {
   mocks.db.whatsAppAutomation.updateMany.mockResolvedValue({ count: 1 });
   mocks.db.whatsAppAutomation.deleteMany.mockResolvedValue({ count: 1 });
   mocks.processWhatsAppWebhook.mockResolvedValue({ messages: 1, statuses: 0 });
+  mocks.consumeRateLimit.mockResolvedValue({ ok: true, count: 1, limit: 300 });
 });
 
 afterEach(() => {
@@ -161,6 +166,17 @@ describe("webhook — eventos POST", () => {
   it("fica desligado (503) quando WHATSAPP_APP_SECRET não está configurado", async () => {
     const response = await POST(requestWith(body));
     expect(response.status).toBe(503);
+    expect(mocks.processWhatsAppWebhook).not.toHaveBeenCalled();
+  });
+
+  it("aplica rate limit por IP e responde 429 sem processar o evento", async () => {
+    process.env.WHATSAPP_APP_SECRET = "app-secret";
+    mocks.consumeRateLimit.mockResolvedValueOnce({ ok: false, count: 301, limit: 300 });
+
+    const response = await POST(requestWith(body, sign(body, "app-secret")));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(mocks.processWhatsAppWebhook).not.toHaveBeenCalled();
   });
 
@@ -420,7 +436,7 @@ describe("actions: atendimento humano", () => {
     expect((await reopenConversationAction({}, formData({ conversationId: "conv_b" }))).error).toBeTruthy();
     expect(mocks.db.whatsAppConversation.updateMany).not.toHaveBeenCalled();
 
-    mocks.db.whatsAppConversation.findFirst.mockResolvedValueOnce({ id: "conv_1" });
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValueOnce({ id: "conv_1", assignedToId: USER_A });
     const state = await reopenConversationAction({}, formData({ conversationId: "conv_1" }));
     expect(state.success).toBeTruthy();
     expect(mocks.db.whatsAppConversation.updateMany).toHaveBeenCalledWith({
@@ -429,15 +445,30 @@ describe("actions: atendimento humano", () => {
     });
   });
 
-  it("marcar como lida usa updateMany com companyId e informa quando não encontrou", async () => {
-    mocks.db.whatsAppConversation.updateMany.mockResolvedValueOnce({ count: 0 });
+  it("reabrir é restrito ao responsável ou gestor", async () => {
+    mocks.requireModule.mockResolvedValueOnce(session("FUNCIONARIO", "user_b"));
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValueOnce({ id: "conv_1", assignedToId: USER_A });
+    const state = await reopenConversationAction({}, formData({ conversationId: "conv_1" }));
+    expect(state.error).toBeTruthy();
+    expect(mocks.db.whatsAppConversation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("marcar como lida exige conversa da empresa, responsável ou gestor", async () => {
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValueOnce(null);
     expect((await markConversationReadAction({}, formData({ conversationId: "conv_b" }))).error).toBeTruthy();
-    mocks.db.whatsAppConversation.updateMany.mockResolvedValueOnce({ count: 1 });
+    expect(mocks.db.whatsAppConversation.updateMany).not.toHaveBeenCalled();
+
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValueOnce({ id: "conv_1", assignedToId: USER_A });
     expect((await markConversationReadAction({}, formData({ conversationId: "conv_1" }))).success).toBeTruthy();
     expect(mocks.db.whatsAppConversation.updateMany).toHaveBeenLastCalledWith({
       where: { id: "conv_1", companyId: COMPANY_A },
       data: { unreadCount: 0 },
     });
+
+    mocks.requireModule.mockResolvedValueOnce(session("FUNCIONARIO", "user_b"));
+    mocks.db.whatsAppConversation.findFirst.mockResolvedValueOnce({ id: "conv_1", assignedToId: USER_A });
+    const denied = await markConversationReadAction({}, formData({ conversationId: "conv_1" }));
+    expect(denied.error).toBeTruthy();
   });
 });
 

@@ -239,11 +239,15 @@ export async function reopenConversationAction(_prev: ActionState, formData: For
   if (!parsed.success) return { error: "Conversa inválida." };
 
   const companyId = session.membership.companyId;
+  const userId = session.user.id;
   const conversation = await db.whatsAppConversation.findFirst({
     where: { id: parsed.data.conversationId, companyId },
-    select: { id: true },
+    select: { id: true, assignedToId: true },
   });
   if (!conversation) return { error: "Conversa não encontrada nesta empresa." };
+  if (conversation.assignedToId !== userId && !isManager(session.membership.role)) {
+    return { error: "Somente o responsável pelo atendimento ou um gestor pode reabri-la." };
+  }
 
   await db.whatsAppConversation.updateMany({
     where: { id: conversation.id, companyId, status: "ENCERRADA" },
@@ -266,11 +270,20 @@ export async function markConversationReadAction(_prev: ActionState, formData: F
   if (!parsed.success) return { error: "Conversa inválida." };
 
   const companyId = session.membership.companyId;
-  const updated = await db.whatsAppConversation.updateMany({
+  const userId = session.user.id;
+  const conversation = await db.whatsAppConversation.findFirst({
     where: { id: parsed.data.conversationId, companyId },
+    select: { id: true, assignedToId: true },
+  });
+  if (!conversation) return { error: "Conversa não encontrada nesta empresa." };
+  if (conversation.assignedToId !== userId && !isManager(session.membership.role)) {
+    return { error: "Somente o responsável pelo atendimento ou um gestor pode marcá-la como lida." };
+  }
+
+  await db.whatsAppConversation.updateMany({
+    where: { id: conversation.id, companyId },
     data: { unreadCount: 0 },
   });
-  if (updated.count === 0) return { error: "Conversa não encontrada nesta empresa." };
   revalidateWhatsApp();
   return { success: "Conversa marcada como lida." };
 }

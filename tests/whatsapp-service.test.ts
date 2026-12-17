@@ -146,6 +146,7 @@ describe("handleInboundMessage", () => {
     const { fetchImpl, calls } = fakeFetch({ messages: [{ id: "wamid.out" }] });
     const outcome = await handleInboundMessage(makeAccount(), makeMessage(), optionsWith(fetchImpl));
     expect(outcome.duplicate).toBe(true);
+    expect(mocks.db.whatsAppConversation.updateMany).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
   });
 
@@ -354,7 +355,12 @@ describe("falhas de envio", () => {
       errorCode: "131047",
       waMessageId: null,
     });
-    expect(mocks.db.whatsAppConversation.updateMany).not.toHaveBeenCalled();
+    // Apenas o incremento de não lidas da mensagem recebida; falha de envio não atualiza a prévia.
+    expect(mocks.db.whatsAppConversation.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.db.whatsAppConversation.updateMany).toHaveBeenCalledWith({
+      where: { companyId: COMPANY_A, id: "conv_1" },
+      data: expect.objectContaining({ unreadCount: { increment: 1 } }),
+    });
   });
 
   it("falha fechado sem chave de criptografia e não chama a rede", async () => {
@@ -378,6 +384,7 @@ describe("processWhatsAppWebhook", () => {
     });
 
     const payload = {
+      object: "whatsapp_business_account",
       entry: [
         {
           changes: [
@@ -442,6 +449,7 @@ describe("processWhatsAppWebhook", () => {
     mocks.db.whatsAppContact.upsert.mockRejectedValueOnce(new Error("db down")).mockResolvedValue({ id: "contact_1" });
 
     const payload = {
+      object: "whatsapp_business_account",
       entry: [
         {
           changes: [

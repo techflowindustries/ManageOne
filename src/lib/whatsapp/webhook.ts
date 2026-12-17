@@ -48,7 +48,7 @@ export type ParsedWhatsAppWebhook = {
 };
 
 const webhookSchema = z.object({
-  object: z.string().optional(),
+  object: z.literal("whatsapp_business_account"),
   entry: z
     .array(
       z.object({

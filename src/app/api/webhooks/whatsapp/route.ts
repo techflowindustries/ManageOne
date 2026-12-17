@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
+import { resolveClientIp } from "@/lib/security/client-ip";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { resolveWhatsAppRuntimeConfig } from "@/lib/whatsapp/config";
 import { hashWhatsAppVerifyToken } from "@/lib/whatsapp/crypto";
 import { processWhatsAppWebhook } from "@/lib/whatsapp/service";
@@ -23,9 +25,21 @@ export const runtime = "nodejs";
 const NO_STORE = { "cache-control": "no-store" } as const;
 const MAX_WEBHOOK_BYTES = 1_000_000;
 const CHALLENGE_PATTERN = /^[A-Za-z0-9._-]{1,256}$/;
+// Proteção contra flood: a Meta pode reenviar lotes, então o limite é generoso por IP.
+const WEBHOOK_RATE_LIMIT = 300;
+const WEBHOOK_RATE_WINDOW_SECONDS = 60;
 
 function json(payload: Record<string, unknown>, status = 200) {
   return NextResponse.json(payload, { status, headers: NO_STORE });
+}
+
+function resolveRequestIp(request: NextRequest): string {
+  return resolveClientIp({
+    vercel: process.env.VERCEL === "1",
+    trustProxy: process.env.TRUST_PROXY === "1",
+    realIp: request.headers.get("x-real-ip"),
+    forwardedFor: request.headers.get("x-forwarded-for"),
+  });
 }
 
 export async function GET(request: NextRequest) {
@@ -59,6 +73,21 @@ export async function POST(request: NextRequest) {
     return json({ ok: false, reason: "webhook_nao_configurado" }, 503);
   }
 
+  const limit = await consumeRateLimit(
+    `whatsapp-webhook:${resolveRequestIp(request)}`,
+    WEBHOOK_RATE_LIMIT,
+    WEBHOOK_RATE_WINDOW_SECONDS,
+  );
+  if (!limit.ok) {
+    return NextResponse.json(
+      { ok: false, reason: "rate_limited" },
+      {
+        status: 429,
+        headers: { ...NO_STORE, "retry-after": String(WEBHOOK_RATE_WINDOW_SECONDS) },
+      },
+    );
+  }
+
   let rawBody: string;
   try {
     rawBody = await request.text();
@@ -85,10 +114,9 @@ export async function POST(request: NextRequest) {
     const result = await processWhatsAppWebhook(payload);
     return json({ received: true, messages: result.messages, statuses: result.statuses });
   } catch (error) {
-    console.error(
-      "[whatsapp] webhook falhou",
-      error instanceof Error ? error.message : "erro",
-    );
+    console.error("[whatsapp] webhook falhou", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
     return json({ ok: false, reason: "processamento_falhou" }, 500);
   }
 }
