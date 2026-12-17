@@ -88,8 +88,8 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 | 22 | Nenhuma alteração no Mercado Pago, sem funcionalidades simuladas, sem serviços pagos | Atendido | Revisão de código e escopo (`docs/ETAPA-9-ECOSSISTEMA-ESCALA.md` §9) |
 | 23 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: 24 testes novos em 3 arquivos novos + 3 estendidos; 64 arquivos / 888 testes |
 | 24 | Validações obrigatórias (test, typecheck, lint, prisma validate/generate, build, audit) | Atendido | Local (seção 9) |
-| 25 | Checks do GitHub (validate e CodeQL) no PR, sem supressão | Pendente | Será atualizado após o push/PR (seção 12) |
-| 26 | Preview Vercel gerado e bloqueios registrados | Pendente | Será atualizado após o deploy de Preview (seção 10) |
+| 25 | Checks do GitHub (validate e CodeQL) no PR, sem supressão | Atendido | GitHub Actions no PR #55: `validate` (run `50098306219`, job `154462830989`) e CodeQL (runs `154463219960` e `50098299794`), 0 alertas abertos no branch em `5ac4e3f` |
+| 26 | Preview Vercel gerado e bloqueios registrados | Atendido | Vercel `manageone-80wwdry1p-menu-flow1.vercel.app` (`dpl_GvXnLD7PvKk2Di4Z3vkiSghvi63b`, target `preview`, Ready); validação autenticada bloqueada por Deployment Protection (seção 10) |
 
 ## 8. Testes e resultados (local)
 
@@ -112,9 +112,14 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 
 ## 10. Preview Vercel
 
-- Pendente de execução no momento deste commit; será atualizado com a URL, o deployment e o status após o deploy de Preview (escopo `menu-flow1`, projeto `manageone`, sem `--prod`).
-- A URL de Preview permanece sob Deployment Protection da Vercel; a validação visual autenticada de `/configuracoes/plano`, `/configuracoes/ia`, `/assinatura`, `/crm`, `/compras`, `/equipe` e `/admin` depende de login do proprietário.
-- Production **não** será alterada.
+- Deploy de Preview (escopo `menu-flow1`, projeto `manageone`, **sem `--prod`**):
+  `https://manageone-80wwdry1p-menu-flow1.vercel.app` (deployment
+  `dpl_GvXnLD7PvKk2Di4Z3vkiSghvi63b`, target `preview`, status **Ready**, build de 1m35s, commit `5ac4e3f`).
+- A URL está sob Deployment Protection da Vercel (redireciona para login sem
+  sessão autorizada), portanto a validação visual autenticada de
+  `/configuracoes/plano`, `/configuracoes/ia`, `/assinatura`, `/crm`, `/compras`,
+  `/equipe` e `/admin` no Preview depende de login no navegador do proprietário.
+- Production **não** foi alterada.
 
 ## 11. Migrations e dados
 
@@ -125,8 +130,11 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 
 ## 12. GitHub Actions (PR)
 
-- Pendente de execução no momento deste commit; será atualizado com o número do PR, o SHA do commit e o resultado de `validate` e CodeQL após o push.
-- Sem supressão de alertas CodeQL.
+- **PR:** [#55](https://github.com/techflowindustries/ManageOne/pull/55), aberto para `main` sem merge (dependente dos PRs #50, #51, #52, #53 e #54, ainda abertos).
+- **Commit de código:** `5ac4e3f` (este relatório foi atualizado em commit de documentação posterior).
+- **`validate`:** passou no GitHub Actions (run `50098306219`, job `154462830989`; PostgreSQL descartável + testes + typecheck + ESLint + build).
+- **CodeQL:** passou no commit `5ac4e3f` (run `154463219960`; `Analyze (actions)` e `Analyze (javascript-typescript)` verdes no run `50098299794`, jobs `154462818251` e `154462819009`), sem supressão de alertas. A consulta à API de code scanning do GitHub retornou **0 alertas abertos** no branch `feature/manage-one-ecosystem-scale`.
+- **Mergeability:** PR `MERGEABLE`, estado `CLEAN` no commit `5ac4e3f`; sem merge automático. `main` não foi alterada.
 
 ## 13. Riscos residuais e pendências
 
@@ -148,5 +156,6 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 
 ## 15. Estado da branch e critérios de conclusão
 
-- Branch `feature/manage-one-ecosystem-scale` com commits próprios; PR aberto para revisão **sem merge** (número e SHA serão registrados na seção 12 após o push). `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
-- Critérios atendidos no código local: auditoria documentada; A1–A9 resolvidos ou registrados como bloqueio externo; catálogo de planos/limites, página de plano, governança de IA e paginação implementados; índices aditivos validados em PostgreSQL isolado; 888 testes, typecheck, lint, prisma e build aprovados; documentação atualizada; nenhuma operação em Production. Checks do GitHub e Preview serão registrados após o push.
+- Branch `feature/manage-one-ecosystem-scale` com commits próprios (`5ac4e3f` de código e o commit de atualização deste relatório); PR #55 aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
+- Critérios atendidos: auditoria documentada; A1–A9 resolvidos ou registrados como bloqueio externo; catálogo de planos/limites, página de plano, governança de IA e paginação implementados; índices aditivos validados em PostgreSQL isolado; 888 testes, typecheck, lint, prisma e build aprovados; `validate` e CodeQL verdes no GitHub Actions sem supressão; Preview `Ready`; documentação atualizada; nenhuma operação em Production.
+- Bloqueios externos registrados: validação visual autenticada do Preview (Deployment Protection), Neon sandbox (portão de banco com empresas reais), marketplace externo, planos múltiplos/cupons/faturas e cobrança por plano no Mercado Pago, teste de carga real.
