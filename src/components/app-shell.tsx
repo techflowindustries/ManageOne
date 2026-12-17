@@ -13,6 +13,8 @@ import {
   ClipboardList,
   CreditCard,
   FileText,
+  FolderOpen,
+  IdCard,
   Inbox,
   LayoutDashboard,
   LifeBuoy,
@@ -20,9 +22,12 @@ import {
   Menu,
   Search,
   Settings,
+  ShoppingCart,
   Sparkles,
+  Target,
   UserCog,
   Users,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
@@ -48,6 +53,11 @@ const icons: Record<string, LucideIcon> = {
   Settings,
   CreditCard,
   LifeBuoy,
+  Wallet,
+  Target,
+  ShoppingCart,
+  FolderOpen,
+  IdCard,
 };
 
 export type ShellUser = {

@@ -6,6 +6,7 @@ export * from "@/lib/ai/core/tool-registry";
 export {
   GroqProviderAdapter,
   getAiProvider,
+  getAiResilienceSnapshot,
   registerAiProvider,
   clearAiProviderOverrides,
   type AiProviderAdapter,
@@ -28,7 +29,13 @@ export {
 export {
   recordAiUsageLog,
   getCompanyAiMetrics,
+  sanitizeObservabilityMetadata,
+  resolveEstimatedCostRates,
 } from "@/lib/ai/core/observability";
+export {
+  getAiHealthReport,
+  emitAiHealthAlerts,
+} from "@/lib/ai/core/health";
 export {
   ManageOneIntelligenceCore,
   intelligenceCore,

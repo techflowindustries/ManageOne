@@ -6,4 +6,8 @@ export const MODULES = [
   { key: "ORDENS", label: "Ordens de Serviço" },
   { key: "RELATORIOS", label: "Relatórios" },
   { key: "IA", label: "ManageOne IA" },
+  { key: "FINANCEIRO", label: "Financeiro" },
+  { key: "CRM", label: "CRM" },
+  { key: "COMPRAS", label: "Compras" },
+  { key: "DOCUMENTOS", label: "Documentos" },
 ] as const;

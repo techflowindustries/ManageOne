@@ -58,11 +58,11 @@ function buildApprovalCreateData(input: CreateApprovalRequestInput) {
   const ttlHours = input.ttlHours ?? DEFAULT_APPROVAL_TTL_HOURS;
   const expiresAt = new Date(Date.now() + ttlHours * 3_600_000);
 
-  const allowedApprovers = input.requiredRoles.filter((r) =>
+  // Sem fallback ampliativo: armazena apenas a interseção efetiva entre os perfis
+  // exigidos pela operação e os autorizados pela política da empresa.
+  const effectiveRoles: CompanyRole[] = input.requiredRoles.filter((r) =>
     input.policy.approverRoles.includes(r),
   );
-  const effectiveRoles: CompanyRole[] =
-    allowedApprovers.length > 0 ? allowedApprovers : ["PROPRIETARIO", "ADMINISTRADOR"];
 
   return {
     expiresAt,
@@ -131,6 +131,12 @@ export async function createApprovalRequest(
   },
 ) {
   const prepared = buildApprovalCreateData(input);
+  if (prepared.data.requiredRoles.length === 0) {
+    // Fail-closed: sem interseção válida entre operação e política, não cria aprovação.
+    throw new Error(
+      "APPROVER_ROLES_UNCONFIGURED: nenhum perfil aprovador compatível entre a operação e a política da empresa.",
+    );
+  }
   const client = options?.tx ?? db;
   const approval = await client.autonomousApproval.create({ data: prepared.data });
 

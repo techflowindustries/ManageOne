@@ -1,4 +1,17 @@
-import type { AppointmentStatus, Priority, QuoteStatus, SubscriptionStatus, WorkOrderStatus } from "@prisma/client";
+import type {
+  AppointmentStatus,
+  BankAccountType,
+  CrmStage,
+  DocumentCategory,
+  EmployeeContractType,
+  FinancialEntryKind,
+  FinancialEntryStatus,
+  Priority,
+  PurchaseOrderStatus,
+  QuoteStatus,
+  SubscriptionStatus,
+  WorkOrderStatus,
+} from "@prisma/client";
 import type { Tone } from "@/components/ui/badge";
 
 export const appointmentStatusLabel: Record<AppointmentStatus, string> = {
@@ -89,6 +102,10 @@ export const moduleLabel = {
   ORDENS: "Ordens de Serviço",
   RELATORIOS: "Relatórios",
   IA: "ManageOne IA",
+  FINANCEIRO: "Financeiro",
+  CRM: "CRM",
+  COMPRAS: "Compras",
+  DOCUMENTOS: "Documentos",
 } as const;
 
 export const moduleDescription = {
@@ -99,7 +116,61 @@ export const moduleDescription = {
   ORDENS: "Ordens de serviço, prazos e prioridades",
   RELATORIOS: "Indicadores e exportações",
   IA: "Análises e recomendações da operação",
+  FINANCEIRO: "Contas a receber e a pagar, categorias e contas",
+  CRM: "Pipeline de oportunidades e segmentação de clientes",
+  COMPRAS: "Fornecedores, pedidos de compra e recebimento",
+  DOCUMENTOS: "Arquivos da empresa com controle de acesso",
 } as const;
+
+export const financialKindLabel: Record<FinancialEntryKind, string> = {
+  RECEBER: "A receber",
+  PAGAR: "A pagar",
+};
+
+export const financialStatusLabel: Record<FinancialEntryStatus, string> = {
+  PENDENTE: "Pendente",
+  PAGO: "Pago",
+  CANCELADO: "Cancelado",
+};
+
+export const bankAccountTypeLabel: Record<BankAccountType, string> = {
+  CONTA_CORRENTE: "Conta corrente",
+  POUPANCA: "Poupança",
+  CAIXA: "Caixa",
+  OUTRO: "Outro",
+};
+
+export const crmStageLabel: Record<CrmStage, string> = {
+  NOVO: "Novo",
+  CONTATO_FEITO: "Contato feito",
+  PROPOSTA: "Proposta",
+  NEGOCIACAO: "Negociação",
+  GANHO: "Ganho",
+  PERDIDO: "Perdido",
+};
+
+export const purchaseOrderStatusLabel: Record<PurchaseOrderStatus, string> = {
+  RASCUNHO: "Rascunho",
+  ENVIADO: "Enviado",
+  RECEBIDO: "Recebido",
+  CANCELADO: "Cancelado",
+};
+
+export const employeeContractTypeLabel: Record<EmployeeContractType, string> = {
+  CLT: "CLT",
+  PJ: "PJ",
+  AUTONOMO: "Autônomo",
+  ESTAGIO: "Estágio",
+  OUTRO: "Outro",
+};
+
+export const documentCategoryLabel: Record<DocumentCategory, string> = {
+  CONTRATO: "Contrato",
+  FISCAL: "Fiscal",
+  RH: "RH",
+  CLIENTE: "Cliente",
+  OUTRO: "Outro",
+};
 
 export const roleLabel = {
   PROPRIETARIO: "Proprietário",

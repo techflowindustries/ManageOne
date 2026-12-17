@@ -6,15 +6,30 @@ import { resolveRange, type ReportRange } from "@/lib/report-range";
 
 export { resolveRange, type ReportRange };
 
-export async function getOperationalReport(companyId: string, range: ReportRange) {
+export async function getOperationalReport(
+  companyId: string,
+  range: ReportRange,
+  options: { includeFinance?: boolean; includeCrm?: boolean } = {},
+) {
   const completedWhere = {
     companyId,
     status: "CONCLUIDO" as AppointmentStatus,
     startsAt: { gte: range.from, lte: range.to },
   };
 
-  const [appointmentTotals, noShow, completedByService, completedByEmployee, quoteTotals, newCustomers, orderTotals, revenueByDay] =
-    await Promise.all([
+  const [
+    appointmentTotals,
+    noShow,
+    completedByService,
+    completedByEmployee,
+    quoteTotals,
+    newCustomers,
+    orderTotals,
+    revenueByDay,
+    financeReceived,
+    financePaid,
+    crmWon,
+  ] = await Promise.all([
       db.appointment.aggregate({ where: completedWhere, _sum: { priceCents: true }, _count: { _all: true } }),
       db.appointment.count({ where: { companyId, status: "NAO_COMPARECEU", startsAt: { gte: range.from, lte: range.to } } }),
       db.appointment.groupBy({
@@ -55,6 +70,27 @@ export async function getOperationalReport(companyId: string, range: ReportRange
         GROUP BY day
         ORDER BY day ASC
       `,
+      options.includeFinance
+        ? db.financialEntry.aggregate({
+            where: { companyId, kind: "RECEBER", status: "PAGO", paidAt: { gte: range.from, lte: range.to } },
+            _sum: { amountCents: true },
+            _count: { _all: true },
+          })
+        : Promise.resolve(null),
+      options.includeFinance
+        ? db.financialEntry.aggregate({
+            where: { companyId, kind: "PAGAR", status: "PAGO", paidAt: { gte: range.from, lte: range.to } },
+            _sum: { amountCents: true },
+            _count: { _all: true },
+          })
+        : Promise.resolve(null),
+      options.includeCrm
+        ? db.crmOpportunity.aggregate({
+            where: { companyId, stage: "GANHO", closedAt: { gte: range.from, lte: range.to } },
+            _sum: { valueCents: true },
+            _count: { _all: true },
+          })
+        : Promise.resolve(null),
     ]);
 
   const serviceIds = completedByService.map((row) => row.serviceId).filter((id): id is string => Boolean(id));
@@ -97,6 +133,21 @@ export async function getOperationalReport(companyId: string, range: ReportRange
       revenueCents: row._sum.priceCents ?? 0,
     })),
     revenueByDay: revenueByDay.map((row) => ({ day: row.day, totalCents: Number(row.total) })),
+    finance:
+      financeReceived && financePaid
+        ? {
+            receivedCents: financeReceived._sum.amountCents ?? 0,
+            receivedCount: financeReceived._count._all,
+            paidCents: financePaid._sum.amountCents ?? 0,
+            paidCount: financePaid._count._all,
+          }
+        : null,
+    crm: crmWon
+      ? {
+          wonCount: crmWon._count._all,
+          wonValueCents: crmWon._sum.valueCents ?? 0,
+        }
+      : null,
   };
 }
 

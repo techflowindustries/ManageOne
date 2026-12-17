@@ -18,11 +18,20 @@ export async function GET(request: Request) {
     rawStatus && (AUTONOMOUS_APPROVAL_STATUSES as readonly string[]).includes(rawStatus)
       ? (rawStatus as AutonomousApprovalStatus)
       : undefined;
+  const rawLimit = Number(searchParams.get("limit") ?? 40);
+  const rawOffset = Number(searchParams.get("offset") ?? 0);
 
-  const approvals = await autonomousOperationsEngine.listApprovals(
+  const page = await autonomousOperationsEngine.listApprovals(
     auth.data.ctx.companyId,
     status,
+    {
+      limit: Number.isFinite(rawLimit) ? rawLimit : 40,
+      offset: Number.isFinite(rawOffset) ? rawOffset : 0,
+    },
   );
 
-  return jsonNoStore({ ok: true, approvals }, 200);
+  return jsonNoStore(
+    { ok: true, approvals: page.items, pagination: page.pagination },
+    200,
+  );
 }

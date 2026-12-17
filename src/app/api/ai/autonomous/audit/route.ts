@@ -19,10 +19,14 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const limit = Number(searchParams.get("limit") ?? 50);
-  const logs = await autonomousOperationsEngine.listAuditLogs(
-    ctx.companyId,
-    Number.isFinite(limit) ? limit : 50,
-  );
+  const offset = Number(searchParams.get("offset") ?? 0);
+  const page = await autonomousOperationsEngine.listAuditLogs(ctx.companyId, {
+    limit: Number.isFinite(limit) ? limit : 50,
+    offset: Number.isFinite(offset) ? offset : 0,
+  });
 
-  return jsonNoStore({ ok: true, logs }, 200);
+  return jsonNoStore(
+    { ok: true, logs: page.items, pagination: page.pagination },
+    200,
+  );
 }

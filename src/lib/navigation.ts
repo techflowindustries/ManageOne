@@ -35,11 +35,21 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
+    title: "Gestão",
+    items: [
+      { href: "/financeiro", label: "Financeiro", icon: "Wallet", module: "FINANCEIRO" },
+      { href: "/crm", label: "CRM", icon: "Target", module: "CRM" },
+      { href: "/compras", label: "Compras", icon: "ShoppingCart", module: "COMPRAS" },
+      { href: "/documentos", label: "Documentos", icon: "FolderOpen", module: "DOCUMENTOS" },
+    ],
+  },
+  {
     title: "Rotina",
     items: [
       { href: "/lembretes", label: "Lembretes", icon: "BellRing", badge: "reminders" },
       { href: "/notificacoes", label: "Notificações", icon: "Inbox" },
       { href: "/equipe", label: "Equipe", icon: "UserCog" },
+      { href: "/rh", label: "RH", icon: "IdCard" },
     ],
   },
   {
@@ -68,4 +78,9 @@ export const pageTitles: Record<string, string> = {
   "/assinatura": "Assinatura",
   "/suporte": "Suporte",
   "/relatorios": "Relatórios",
+  "/financeiro": "Financeiro",
+  "/crm": "CRM",
+  "/compras": "Compras",
+  "/documentos": "Documentos",
+  "/rh": "RH",
 };

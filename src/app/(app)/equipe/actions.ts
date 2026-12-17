@@ -13,7 +13,19 @@ import type { ActionState } from "@/lib/action-state";
 import type { ModuleKey } from "@prisma/client";
 
 function readModules(formData: FormData): ModuleKey[] {
-  const allowed: ModuleKey[] = ["AGENDA", "ORCAMENTOS", "CLIENTES", "ESTOQUE", "ORDENS", "RELATORIOS", "IA"];
+  const allowed: ModuleKey[] = [
+    "AGENDA",
+    "ORCAMENTOS",
+    "CLIENTES",
+    "ESTOQUE",
+    "ORDENS",
+    "RELATORIOS",
+    "IA",
+    "FINANCEIRO",
+    "CRM",
+    "COMPRAS",
+    "DOCUMENTOS",
+  ];
   return allowed.filter((key) => formData.get(`module_${key}`) === "on");
 }
 
