@@ -31,7 +31,15 @@ export async function createApiKeyAction(_prev: ActionState, formData: FormData)
     where: { companyId },
     select: { plan: true },
   });
-  const plan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code) ?? CURRENT_PLAN;
+  // Sem assinatura registrada, usa o plano vigente; com assinatura em código
+  // desconhecido, falha fechado em vez de conceder limites por engano.
+  const plan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code);
+  if (!plan) {
+    return {
+      error:
+        "O plano registrado para a empresa não está no catálogo atual. Fale com o suporte antes de criar novas chaves de API.",
+    };
+  }
 
   const generated = await generateApiKeyToken();
   // Contagem e criação na mesma transação com lock da empresa: duas abas

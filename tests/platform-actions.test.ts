@@ -388,6 +388,22 @@ describe("chaves de API", () => {
     expect(ok.revealedSecret).toBeTruthy();
   });
 
+  it("falha fechado quando a assinatura tem código de plano desconhecido", async () => {
+    mocks.db.subscription.findUnique.mockResolvedValueOnce({ plan: "PLANO_LEGADO" });
+    const state = await createApiKeyAction(INITIAL, formData({ name: "ERP", scopes: ["CUSTOMERS_READ"] }));
+    expect(state.error).toMatch(/plano/i);
+    expect(mocks.db.$transaction).not.toHaveBeenCalled();
+    expect(mocks.db.apiKey.create).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("usa o plano vigente quando a empresa ainda não tem assinatura registrada", async () => {
+    mocks.db.subscription.findUnique.mockResolvedValueOnce(null);
+    const state = await createApiKeyAction(INITIAL, formData({ name: "ERP", scopes: ["CUSTOMERS_READ"] }));
+    expect(state.revealedSecret).toBeTruthy();
+    expect(mocks.db.apiKey.create).toHaveBeenCalledTimes(1);
+  });
+
   it("revoga somente chave ativa da própria empresa e audita", async () => {
     const state = await revokeApiKeyAction(INITIAL, formData({ keyId: "key_1" }));
     expect(state.success).toMatch(/revogada/i);

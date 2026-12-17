@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, KeyRound, ShieldCheck } from "lucide-react";
 import { requireManager } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -39,7 +40,7 @@ export default async function ApiKeysPage() {
     db.apiKey.count({ where: { companyId, active: true, revokedAt: null } }),
     db.subscription.findUnique({ where: { companyId }, select: { plan: true } }),
   ]);
-  const plan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code) ?? CURRENT_PLAN;
+  const resolvedPlan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code);
 
   return (
     <div className="space-y-4">
@@ -62,11 +63,20 @@ export default async function ApiKeysPage() {
             <KeyRound size={15} className="text-muted" aria-hidden /> Nova chave
           </CardTitle>
           <span className="text-[11.5px] text-muted">
-            {activeKeyCount} de {plan.maxActiveApiKeys} chaves ativas
+            {resolvedPlan
+              ? `${activeKeyCount} de ${resolvedPlan.maxActiveApiKeys} chaves ativas`
+              : `${activeKeyCount} chave(s) ativa(s)`}
           </span>
         </CardHeader>
         <CardBody>
-          <CreateApiKeyForm />
+          {resolvedPlan ? (
+            <CreateApiKeyForm />
+          ) : (
+            <Alert tone="warning" title="Código de plano não reconhecido">
+              O plano registrado para a empresa não está no catálogo atual. A criação de novas chaves
+              fica bloqueada até a regularização do plano; fale com o suporte.
+            </Alert>
+          )}
         </CardBody>
       </Card>
 

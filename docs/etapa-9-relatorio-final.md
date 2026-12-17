@@ -16,7 +16,7 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 | Área | Entregue |
 |---|---|
 | Fonte única de planos/limites | `src/lib/plans.ts` com `PLAN_CODE`, `PLANS`, `CURRENT_PLAN`, `resolvePlan` (sem fallback silencioso) e `isApiKeyLimitReached`. Valores do plano vêm de `config.ts`; `aiMonthlyLimit` padrão 100 e `maxActiveApiKeys` 20. |
-| Padrões centralizados | Literal `100` substituído por `CURRENT_PLAN.aiMonthlyLimit` em `services/ai.ts`, `ai/core/orchestrator.ts`, `ai/tools.ts`, `ai/core/observability.ts` e `configuracoes/page.tsx`; limite de chaves em `configuracoes/api/actions.ts` e `configuracoes/api/page.tsx` passa a usar o plano da empresa (precedência preservada). |
+| Padrões centralizados | Literal `100` substituído por `CURRENT_PLAN.aiMonthlyLimit` em `services/ai.ts`, `ai/core/orchestrator.ts`, `ai/tools.ts`, `ai/core/observability.ts` e `configuracoes/page.tsx`; limite de chaves em `configuracoes/api/actions.ts` e `configuracoes/api/page.tsx` passa a usar o plano da empresa: assinatura ausente usa o plano vigente e código de plano desconhecido falha fechado (erro na action e aviso na tela, sem conceder limites por engano; precedência de `CompanySettings.aiMonthlyLimit` preservada). |
 | Tela `/configuracoes/plano` | Plano vigente, descrição, preço, código, status/período da assinatura, alertas para código desconhecido/sem assinatura e consumo real (IA no mês, chaves ativas, unidades, pessoas). Leitura para membros ativos; atalhos de gestão só para gestores. |
 | Tela `/configuracoes/ia` | Página e actions com `requireManager`: disponibilidade da IA na empresa (`AiSettings.enabled`), permissões por perfil (`AiPermissionSetting.canUseAi`), catálogo dos 12 agentes com disponibilidade real, módulos/perfis/ferramentas/limitações, configuração de agente (`enabled`, `maxTokens`, `temperature`, `contextLimit` em `AiAgentConfig`) e métricas dos últimos 30 dias (`getCompanyAgentMetrics`) com estado vazio. |
 | Auditoria | Eventos `ai.settings_updated`, `ai.permission_updated` e `ai.agent_config_updated` com empresa/ator/alvo e metadados não sensíveis. |
@@ -86,22 +86,22 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 | 20 | Admin com empresas (`page`) paginadas preservando `q`/`status` | Atendido | Local (typecheck/build + revisão de código) |
 | 21 | Migration aditiva com três índices, sem comandos destrutivos | Atendido | PostgreSQL 18.7 em WSL (`manageone_staging`) + `tests/tenant-integrity-migrations.test.ts` |
 | 22 | Nenhuma alteração no Mercado Pago, sem funcionalidades simuladas, sem serviços pagos | Atendido | Revisão de código e escopo (`docs/ETAPA-9-ECOSSISTEMA-ESCALA.md` §9) |
-| 23 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: suíte completa com 66 arquivos / 921 testes (ver seção 8 e revisão final) |
+| 23 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: suíte completa com 66 arquivos / 929 testes (ver seção 8 e revisão final) |
 | 24 | Validações obrigatórias (test, typecheck, lint, prisma validate/generate, build, audit) | Atendido | Local (seção 9) |
 | 25 | Checks do GitHub (validate e CodeQL) no PR, sem supressão | Atendido | GitHub Actions no PR #55: `validate` (run `50098306219`, job `154462830989`) e CodeQL (runs `154463219960` e `50098299794`), 0 alertas abertos no branch em `5ac4e3f` |
 | 26 | Preview Vercel gerado e bloqueios registrados | Atendido | Vercel `manageone-80wwdry1p-menu-flow1.vercel.app` (`dpl_GvXnLD7PvKk2Di4Z3vkiSghvi63b`, target `preview`, Ready); validação autenticada bloqueada por Deployment Protection (seção 10) |
 
 ## 8. Testes e resultados (local)
 
-- **Suíte completa:** `npm test` → **66 arquivos, 921 testes passando** na revisão final (eram 61/864 na Etapa 8; a Etapa 9 em si adicionou 24 testes: 4 em `plans.test.ts`, 11 em `ai-governance-actions.test.ts`, 7 em `pagination.test.ts`, 1 em `ai-api-routes.test.ts` e 1 em `tenant-integrity-migrations.test.ts`; as etapas cumulativas somam o restante).
-- **Cobertura dos novos testes:** catálogo de planos e resolução sem fallback; limite de chaves por plano; guarda de gestor nas três actions; recusa de booleanos ausentes/inválidos; isolamento por `companyId` da sessão (com `companyId` malicioso no formulário); upserts e auditorias sem dados sensíveis; campos numéricos opcionais vazios/omitidos; faixas de tokens/temperatura/contexto; contrato de paginação e `pageParam`; `PATCH /api/ai/agents` válido e inválido (400) com o schema compartilhado; contrato SQL da migration.
+- **Suíte completa:** `npm test` → **66 arquivos, 929 testes passando** na revisão final (eram 63/900 na Etapa 8; a Etapa 9 adicionou 27 testes: 4 em `plans.test.ts`, 11 em `ai-governance-actions.test.ts`, 7 em `pagination.test.ts`, 1 em `ai-api-routes.test.ts` e 1 contrato em `tenant-integrity-migrations.test.ts`, além de 2 testes em `platform-actions.test.ts` para plano desconhecido fail-closed e empresa sem assinatura; as etapas cumulativas somam o restante).
+- **Cobertura dos novos testes:** catálogo de planos e resolução sem fallback; limite de chaves por plano e falha fechada para código de plano desconhecido (com uso do plano vigente quando não há assinatura); guarda de gestor nas três actions; recusa de booleanos ausentes/inválidos; isolamento por `companyId` da sessão (com `companyId` malicioso no formulário); upserts e auditorias sem dados sensíveis; campos numéricos opcionais vazios/omitidos; faixas de tokens/temperatura/contexto; contrato de paginação e `pageParam`; `PATCH /api/ai/agents` válido e inválido (400) com o schema compartilhado; contrato SQL da migration.
 - **Suíte existente:** sem regressões.
 
 ## 9. Validações de build e estáticas (local)
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | Passou — 66 arquivos, 921 testes |
+| `npm test` | Passou — 66 arquivos, 929 testes |
 | `npm run typecheck` | Passou (0 erros) |
 | `npm run lint` | Passou (0 erros) |
 | `npx prisma validate` | Schema válido |
@@ -141,7 +141,7 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 - A validação autenticada das novas telas e da paginação no Preview depende de login do proprietário; comportamento de UI (layout dos formulários `details`, barras de consumo) não foi verificado visualmente em ambiente autenticado.
 - O catálogo contempla apenas o plano único vigente; planos múltiplos, cupons, faturas e cobrança por plano no Mercado Pago dependem de decisão de produto e autorização para alterar o Mercado Pago.
 - Marketplace externo de integrações/agentes de terceiros permanece bloqueado por ausência de provedores reais e credenciais; não há vitrine simulada.
-- `resolvePlan` depende de `Subscription.plan` em texto; assinaturas antigas com outro código exibem aviso explícito e usam os valores do plano vigente como referência.
+- `resolvePlan` depende de `Subscription.plan` em texto; assinaturas antigas com outro código exibem aviso explícito e usam os valores do plano vigente apenas como referência, e a criação de chaves de API falha fechada até a regularização do plano.
 - A paginação por `offset`/`limit` atende os volumes atuais; volumes muito maiores podem exigir paginação por cursor, como já registrado para a API pública.
 - Sem teste de carga real; permanecem as limitações dos benchmarks locais anteriores.
 - A migration não foi validada em Neon (sandbox bloqueado) nem em Production (proibido).
@@ -157,11 +157,11 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 ## 15. Estado da branch e critérios de conclusão
 
 - Branch `feature/manage-one-ecosystem-scale` com commits próprios (`5ac4e3f` de código e o commit de atualização deste relatório); PR #55 aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
-- Critérios atendidos: auditoria documentada; A1–A9 resolvidos ou registrados como bloqueio externo; catálogo de planos/limites, página de plano, governança de IA e paginação implementados; índices aditivos validados em PostgreSQL isolado; 921 testes, typecheck, lint, prisma e build aprovados; `validate` e CodeQL verdes no GitHub Actions sem supressão; Preview `Ready`; documentação atualizada; nenhuma operação em Production.
+- Critérios atendidos: auditoria documentada; A1–A9 resolvidos ou registrados como bloqueio externo; catálogo de planos/limites, página de plano, governança de IA e paginação implementados; índices aditivos validados em PostgreSQL isolado; 929 testes, typecheck, lint, prisma e build aprovados; `validate` e CodeQL verdes no GitHub Actions sem supressão; Preview `Ready`; documentação atualizada; nenhuma operação em Production.
 - Bloqueios externos registrados: validação visual autenticada do Preview (Deployment Protection), Neon sandbox (portão de banco com empresas reais), marketplace externo, planos múltiplos/cupons/faturas e cobrança por plano no Mercado Pago, teste de carga real.
 
 ### Revisão final — agendamentos de não-gestores no cron
 
 - **Problema:** a rota de criação de automações agendadas passou a exigir gestor (`isManager`), mas `runDueSchedules` reconstruía o contexto direto do `membership.role`; agendamentos antigos criados por `FUNCIONARIO` continuariam executando pelo cron.
 - **Correção:** em `src/lib/ai/autonomous/engine.ts`, `runDueSchedules` desativa o agendamento (`enabled: false`, `lastStatus: "CANCELLED"`, `lastError` explicativo) e não o executa quando o responsável não é `PROPRIETARIO`/`ADMINISTRADOR` (fail-closed, mesma linha da inativação por responsável inativo).
-- **Teste:** `tests/ai-production-reliability.test.ts` — agendamento de `FUNCIONARIO` é desativado sem criar tarefa; suíte completa em **66 arquivos / 921 testes**.
+- **Teste:** `tests/ai-production-reliability.test.ts` — agendamento de `FUNCIONARIO` é desativado sem criar tarefa; suíte completa em **66 arquivos / 929 testes**.
