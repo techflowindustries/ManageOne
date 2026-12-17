@@ -330,8 +330,8 @@ describe("chaves de API", () => {
     expect(createArg.companyId).toBe(COMPANY_A);
     expect(createArg.createdById).toBe(USER_A);
     expect(createArg.scopes).toEqual(["CUSTOMERS_READ", "ORDERS_READ"]);
-    expect(createArg.keyHash).toHaveLength(64);
-    expect(createArg.keyHash).not.toBe(token);
+    expect(createArg.keyHash.startsWith("scrypt$")).toBe(true);
+    expect(createArg.keyHash).not.toContain(token);
     expect(token.startsWith(createArg.keyPrefix)).toBe(true);
     expect(createArg.keyPrefix).toHaveLength(16);
     expect(createArg.active).toBeUndefined();

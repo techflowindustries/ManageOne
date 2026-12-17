@@ -1915,4 +1915,5 @@ model ApiKey {
 
   @@unique([companyId, id])
   @@index([companyId, createdAt])
+  @@index([keyPrefix])
 }

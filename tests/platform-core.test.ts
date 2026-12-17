@@ -6,7 +6,7 @@ import {
   extractBearerToken,
   generateApiKeyToken,
 } from "@/lib/security/api-keys";
-import { hashToken } from "@/lib/auth/tokens";
+import { verifyPassword } from "@/lib/auth/password";
 import {
   API_SCOPES,
   apiKeySchema,
@@ -37,24 +37,26 @@ describe("cor da marca", () => {
 });
 
 describe("chaves de API", () => {
-  it("gera token com prefixo conhecido, prefixo curto e hash SHA-256", () => {
-    const generated = generateApiKeyToken();
+  it("gera token com prefixo conhecido, prefixo curto e hash lento scrypt", async () => {
+    const generated = await generateApiKeyToken();
     expect(generated.token.startsWith(API_KEY_PREFIX)).toBe(true);
     expect(generated.prefix).toBe(generated.token.slice(0, API_KEY_PREFIX_LENGTH));
     expect(generated.prefix).toHaveLength(API_KEY_PREFIX_LENGTH);
     expect(generated.prefix.endsWith("_")).toBe(false);
-    expect(generated.hash).toBe(hashToken(generated.token));
-    expect(generated.hash).not.toBe(generated.token);
-    expect(generated.hash).toHaveLength(64);
+    expect(generated.hash.startsWith("scrypt$")).toBe(true);
+    expect(generated.hash).not.toContain(generated.token);
+    expect(await verifyPassword(generated.token, generated.hash)).toBe(true);
+    expect(await verifyPassword(`${generated.token}x`, generated.hash)).toBe(false);
   });
 
-  it("gera tokens distintos a cada chamada", () => {
-    const tokens = new Set(Array.from({ length: 20 }, () => generateApiKeyToken().token));
-    expect(tokens.size).toBe(20);
+  it("gera tokens distintos a cada chamada", async () => {
+    const generated = await Promise.all(Array.from({ length: 10 }, () => generateApiKeyToken()));
+    expect(new Set(generated.map((item) => item.token)).size).toBe(10);
+    expect(new Set(generated.map((item) => item.hash)).size).toBe(10);
   });
 
-  it("extrai o token apenas de Authorization: Bearer válido", () => {
-    const token = generateApiKeyToken().token;
+  it("extrai o token apenas de Authorization: Bearer válido", async () => {
+    const token = (await generateApiKeyToken()).token;
     expect(extractBearerToken(`Bearer ${token}`)).toBe(token);
     expect(extractBearerToken(`bearer   ${token}`)).toBe(token);
     expect(extractBearerToken(null)).toBeNull();

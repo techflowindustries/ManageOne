@@ -36,7 +36,7 @@ export async function createApiKeyAction(_prev: ActionState, formData: FormData)
     };
   }
 
-  const generated = generateApiKeyToken();
+  const generated = await generateApiKeyToken();
   const created = await db.apiKey.create({
     data: {
       companyId,

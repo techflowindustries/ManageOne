@@ -317,4 +317,12 @@ describe("contratos de integridade entre empresas", () => {
     expect(platform).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(platform).not.toMatch(/\bTRUNCATE\b/i);
   });
+
+  it("Etapa 8: índice de prefixo para localizar chaves de API candidatas", () => {
+    const prefixIndex = migration("20261217233000_api_key_prefix_index");
+
+    expect(prefixIndex).toContain('CREATE INDEX "ApiKey_keyPrefix_idx" ON "ApiKey"("keyPrefix")');
+    expect(prefixIndex).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
+    expect(prefixIndex).not.toMatch(/\bTRUNCATE\b/i);
+  });
 });

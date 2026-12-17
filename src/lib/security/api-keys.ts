@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { hashToken } from "@/lib/auth/tokens";
+import { hashPassword } from "@/lib/auth/password";
 
 /**
  * Geração e leitura de chaves de API pública (Etapa 8).
  * O token completo só existe no momento da criação; o banco guarda apenas o
- * hash SHA-256 e o prefixo para identificação na tela.
+ * prefixo (para localizar candidatos) e o hash lento scrypt do token.
  */
 
 export const API_KEY_PREFIX = "moc_live_";
@@ -16,12 +16,12 @@ export type GeneratedApiKey = {
   hash: string;
 };
 
-export function generateApiKeyToken(): GeneratedApiKey {
+export async function generateApiKeyToken(): Promise<GeneratedApiKey> {
   const token = `${API_KEY_PREFIX}${randomBytes(24).toString("base64url")}`;
   return {
     token,
     prefix: token.slice(0, API_KEY_PREFIX_LENGTH),
-    hash: hashToken(token),
+    hash: await hashPassword(token),
   };
 }
 

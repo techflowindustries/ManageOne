@@ -1,16 +1,17 @@
 import "server-only";
 import type { ApiScope } from "@prisma/client";
 import { db } from "@/lib/db";
-import { hashToken } from "@/lib/auth/tokens";
+import { burnPasswordCheck, verifyPassword } from "@/lib/auth/password";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
-import { extractBearerToken } from "@/lib/security/api-keys";
+import { API_KEY_PREFIX_LENGTH, extractBearerToken } from "@/lib/security/api-keys";
 import { getOperationalReport, resolveRange } from "@/lib/services/reports";
 import { analyzeCompany } from "@/lib/services/insights";
 
 /**
  * API pública v1 (Etapa 8): somente leitura, autenticada por chave da empresa.
  *
- * - A chave é procurada pelo hash SHA-256 (nunca pelo token em claro).
+ * - A chave é localizada pelo prefixo e validada com scrypt + tempo constante;
+ *   o token em claro nunca é comparado nem armazenado.
  * - Chave inexistente, inativa ou revogada recebe 401 genérico.
  * - Cada recurso exige um escopo explícito; sem o escopo, 403.
  * - Rate limit por chave (120 req/min) com `consumeRateLimit`.
@@ -52,11 +53,33 @@ export async function authenticatePublicApiRequest(request: Request): Promise<Pu
   const token = extractBearerToken(request.headers.get("authorization"));
   if (!token) return { ok: false, status: 401, error: "unauthorized" };
 
-  const key = await db.apiKey.findUnique({
-    where: { keyHash: hashToken(token) },
-    select: { id: true, companyId: true, name: true, scopes: true, active: true, revokedAt: true },
+  const candidates = await db.apiKey.findMany({
+    where: { keyPrefix: token.slice(0, API_KEY_PREFIX_LENGTH) },
+    take: 10,
+    select: {
+      id: true,
+      companyId: true,
+      name: true,
+      scopes: true,
+      active: true,
+      revokedAt: true,
+      keyHash: true,
+    },
   });
-  if (!key || !key.active || key.revokedAt) {
+
+  let key: (typeof candidates)[number] | null = null;
+  for (const candidate of candidates) {
+    if (await verifyPassword(token, candidate.keyHash)) {
+      key = candidate;
+      break;
+    }
+  }
+  if (!key) {
+    // Sem candidato, executa o mesmo custo de scrypt para não revelar por tempo.
+    if (candidates.length === 0) await burnPasswordCheck(token);
+    return { ok: false, status: 401, error: "unauthorized" };
+  }
+  if (!key.active || key.revokedAt) {
     return { ok: false, status: 401, error: "unauthorized" };
   }
 

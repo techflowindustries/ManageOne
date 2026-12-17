@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Etapa 8 — API pública v1 (somente leitura).
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   db: {
-    apiKey: { findUnique: vi.fn(), updateMany: vi.fn() },
+    apiKey: { findMany: vi.fn(), updateMany: vi.fn() },
     customer: { findMany: vi.fn() },
     appointment: { findMany: vi.fn() },
     quote: { findMany: vi.fn() },
@@ -45,7 +45,6 @@ import {
   parsePublicApiLimit,
 } from "@/lib/services/public-api";
 import { generateApiKeyToken } from "@/lib/security/api-keys";
-import { hashToken } from "@/lib/auth/tokens";
 
 const COMPANY_A = "company_a";
 const COMPANY_B = "company_b";
@@ -59,7 +58,8 @@ const ALL_SCOPES = [
   "REPORTS_READ",
 ] as const;
 
-const generated = generateApiKeyToken();
+let generated: Awaited<ReturnType<typeof generateApiKeyToken>>;
+let auth = "";
 
 function context(resource: string) {
   return { params: Promise.resolve({ resource }) };
@@ -79,13 +79,19 @@ function keyRecord(overrides: Record<string, unknown> = {}) {
     scopes: [...ALL_SCOPES],
     active: true,
     revokedAt: null,
+    keyHash: generated.hash,
     ...overrides,
   };
 }
 
+beforeAll(async () => {
+  generated = await generateApiKeyToken();
+  auth = `Bearer ${generated.token}`;
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.db.apiKey.findUnique.mockResolvedValue(keyRecord());
+  mocks.db.apiKey.findMany.mockResolvedValue([keyRecord()]);
   mocks.db.apiKey.updateMany.mockResolvedValue({ count: 1 });
   mocks.consumeRateLimit.mockResolvedValue({ ok: true, count: 1, limit: PUBLIC_API_RATE_LIMIT });
   mocks.db.customer.findMany.mockResolvedValue([]);
@@ -124,28 +130,35 @@ describe("autenticação da API pública", () => {
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toEqual({ error: "unauthorized" });
     }
-    expect(mocks.db.apiKey.findUnique).not.toHaveBeenCalled();
+    expect(mocks.db.apiKey.findMany).not.toHaveBeenCalled();
     expect(mocks.consumeRateLimit).not.toHaveBeenCalled();
   });
 
-  it("procura a chave pelo hash SHA-256, nunca pelo token em claro", async () => {
-    mocks.db.apiKey.findUnique.mockResolvedValueOnce(null);
+  it("procura a chave pelo prefixo e valida com scrypt, nunca pelo token em claro", async () => {
+    mocks.db.apiKey.findMany.mockResolvedValueOnce([]);
     const response = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(response.status).toBe(401);
-    expect(mocks.db.apiKey.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { keyHash: hashToken(generated.token) } }),
+    expect(mocks.db.apiKey.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { keyPrefix: generated.prefix }, take: 10 }),
     );
-    const call = JSON.stringify(mocks.db.apiKey.findUnique.mock.calls[0][0]);
+    const call = JSON.stringify(mocks.db.apiKey.findMany.mock.calls[0][0]);
     expect(call).not.toContain(generated.token);
+
+    // Candidato com mesmo prefixo mas hash diferente do token não autentica.
+    mocks.db.apiKey.findMany.mockResolvedValueOnce([
+      keyRecord({ keyHash: "scrypt$32768$8$1$c2FsdA==$aGFzaA==" }),
+    ]);
+    const wrong = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
+    expect(wrong.status).toBe(401);
   });
 
   it("recusa chave inativa ou revogada com 401 genérico", async () => {
-    mocks.db.apiKey.findUnique.mockResolvedValueOnce(keyRecord({ active: false }));
+    mocks.db.apiKey.findMany.mockResolvedValueOnce([keyRecord({ active: false })]);
     const inactive = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(inactive.status).toBe(401);
     expect(await inactive.json()).toEqual({ error: "unauthorized" });
 
-    mocks.db.apiKey.findUnique.mockResolvedValueOnce(keyRecord({ revokedAt: new Date() }));
+    mocks.db.apiKey.findMany.mockResolvedValueOnce([keyRecord({ revokedAt: new Date() })]);
     const revoked = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(revoked.status).toBe(401);
     expect(mocks.consumeRateLimit).not.toHaveBeenCalled();
@@ -177,8 +190,6 @@ describe("autenticação da API pública", () => {
 });
 
 describe("autorização, recurso e limite", () => {
-  const auth = `Bearer ${generated.token}`;
-
   it("recusa recurso desconhecido com 404", async () => {
     const response = await GET(request("invoices", { auth }), context("invoices"));
     expect(response.status).toBe(404);
@@ -187,7 +198,7 @@ describe("autorização, recurso e limite", () => {
   });
 
   it("exige o escopo do recurso e responde 403 com o escopo exigido", async () => {
-    mocks.db.apiKey.findUnique.mockResolvedValue(keyRecord({ scopes: ["CUSTOMERS_READ"] }));
+    mocks.db.apiKey.findMany.mockResolvedValue([keyRecord({ scopes: ["CUSTOMERS_READ"] })]);
 
     const forbidden = await GET(request("orders", { auth }), context("orders"));
     expect(forbidden.status).toBe(403);
@@ -206,7 +217,7 @@ describe("autorização, recurso e limite", () => {
       ["products", "PRODUCTS_READ"],
       ["summary", "REPORTS_READ"],
     ] as const) {
-      mocks.db.apiKey.findUnique.mockResolvedValueOnce(keyRecord({ scopes: [scope] }));
+      mocks.db.apiKey.findMany.mockResolvedValueOnce([keyRecord({ scopes: [scope] })]);
       const ok = await GET(request(resource, { auth }), context(resource));
       expect(ok.status).toBe(200);
     }
