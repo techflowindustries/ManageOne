@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SPECIALIZED_AGENT_IDS } from "@/lib/ai/agents";
+import { isManager } from "@/lib/permissions";
 import {
   AUTONOMOUS_SCHEDULE_FREQUENCIES,
   autonomousOperationsEngine,
@@ -51,6 +52,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const auth = await requireAiApiSession();
   if (!auth.ok) return auth.response;
+
+  if (!isManager(auth.data.ctx.role)) {
+    return jsonNoStore(
+      { ok: false, code: "FORBIDDEN", message: "Apenas gestores podem criar automações agendadas." },
+      403,
+    );
+  }
 
   let rawBody: unknown;
   try {

@@ -33,6 +33,8 @@ function mapErrorStatus(code: string): number {
       return 429;
     case "PROVIDER_TIMEOUT":
       return 504;
+    case "NO_AGENT_AVAILABLE":
+      return 403;
     case "NOT_CONFIGURED":
     case "PROVIDER_UNAVAILABLE":
       return 503;

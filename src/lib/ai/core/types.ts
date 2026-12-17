@@ -46,6 +46,7 @@ export type AiErrorCode =
   | "PROVIDER_ERROR"
   | "EMPTY_RESPONSE"
   | "CONVERSATION_NOT_FOUND"
+  | "NO_AGENT_AVAILABLE"
   | "INTERNAL_ERROR";
 
 export type AiRequestStatusType =
@@ -99,7 +100,8 @@ export type AiCompletionFailure = {
     | "PROVIDER_RATE_LIMITED"
     | "PROVIDER_UNAVAILABLE"
     | "PROVIDER_ERROR"
-    | "EMPTY_RESPONSE";
+    | "EMPTY_RESPONSE"
+    | "NO_AGENT_AVAILABLE";
   statusCode?: number;
   retryAfterSeconds?: number;
   message: string;

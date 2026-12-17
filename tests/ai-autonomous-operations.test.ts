@@ -1561,6 +1561,19 @@ describe("Etapa 3 — Verificações estruturais de segurança, rotas, cron e mi
     }
   });
 
+  it("exige gestor para criar, pausar e remover automações agendadas", () => {
+    const createRoute = readFileSync(
+      path.join(root, "src/app/api/ai/autonomous/schedules/route.ts"),
+      "utf8",
+    );
+    const itemRoute = readFileSync(
+      path.join(root, "src/app/api/ai/autonomous/schedules/[id]/route.ts"),
+      "utf8",
+    );
+    expect(createRoute).toContain("isManager");
+    expect(itemRoute).toContain("isManager");
+  });
+
   it("restringe /api/ai/health a gestores e usa paginação padrão nos endpoints autônomos", () => {
     const healthRoute = readFileSync(
       path.join(root, "src/app/api/ai/health/route.ts"),

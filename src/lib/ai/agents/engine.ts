@@ -84,7 +84,8 @@ export type AgentEngineFailure = {
     | "PROVIDER_RATE_LIMITED"
     | "PROVIDER_UNAVAILABLE"
     | "PROVIDER_ERROR"
-    | "EMPTY_RESPONSE";
+    | "EMPTY_RESPONSE"
+    | "NO_AGENT_AVAILABLE";
   message: string;
   provider: AiCompletionResult["provider"];
   model: string;
@@ -415,11 +416,39 @@ export class SpecializedAgentEngine {
     const availableAgents = this.agentRegistry.listAvailableAgents(params.ctx, overrides);
     const availableMap = new Map(availableAgents.map((a) => [a.id, a]));
 
-    // Garante pelo menos 1 agente de fallback (Gestão Executiva ou primeiro catálogo) se tudo estiver desativado.
+    // Falha fechada: se a empresa desativou todos os agentes ou o perfil/módulos
+    // não liberam nenhum, não força um agente ignorando essas restrições.
     if (availableAgents.length === 0) {
-      const fallback = this.agentRegistry.get("gestao") ?? this.agentRegistry.listAll()[0]!;
-      availableAgents.push(fallback);
-      availableMap.set(fallback.id, fallback);
+      const reason = "Nenhum agente de IA está disponível para este perfil ou configuração da empresa.";
+      const routing: RoutingDecision = {
+        primaryAgentId: params.explicitAgentId ?? "gestao",
+        collaboratorAgentIds: [],
+        isMultiAgent: false,
+        method: "heuristic",
+        confidence: 0,
+        reason,
+        needsClarification: false,
+      };
+      return {
+        ok: false,
+        code: "NO_AGENT_AVAILABLE",
+        message: reason,
+        provider: params.provider.id,
+        model: params.model,
+        durationMs: Date.now() - startedAt,
+        routing,
+        multiAgent: {
+          correlationId,
+          primaryAgentId: routing.primaryAgentId,
+          primaryAgentName: "",
+          participatingAgents: [],
+          isMultiAgent: false,
+          routingMethod: routing.method,
+          routingReason: reason,
+          toolsUsed: [],
+          toolRecords: [],
+        },
+      };
     }
 
     // 2) Roteamento inteligente.
