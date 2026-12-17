@@ -20,6 +20,7 @@ import {
   computeParametersHash,
   evaluateOperationPolicy,
 } from "@/lib/ai/autonomous/policy";
+import { redactSecrets } from "@/lib/ai/policy";
 import { notifyAutonomousEvent, recordAutonomousAudit } from "@/lib/ai/autonomous/audit";
 import {
   defaultOperationRegistry,
@@ -40,6 +41,46 @@ import {
 } from "@/lib/ai/autonomous/scheduler";
 
 const LOCK_STALE_MS = 10 * 60_000;
+
+export type ListPaginationMeta = {
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+};
+
+export type PaginatedList<T> = {
+  items: T[];
+  pagination: ListPaginationMeta;
+};
+
+function normalizePagination(
+  options: { limit?: number; offset?: number } | undefined,
+  defaultLimit: number,
+  maxLimit: number,
+): { limit: number; offset: number } {
+  const rawLimit = Number(options?.limit ?? defaultLimit);
+  const rawOffset = Number(options?.offset ?? 0);
+  const limit = Number.isFinite(rawLimit)
+    ? Math.min(maxLimit, Math.max(1, Math.trunc(rawLimit)))
+    : defaultLimit;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0;
+  return { limit, offset };
+}
+
+function toPage<T>(rows: T[], limit: number, offset: number): PaginatedList<T> {
+  const hasMore = rows.length > limit;
+  const items = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    items,
+    pagination: {
+      limit,
+      offset,
+      hasMore,
+      nextOffset: hasMore ? offset + limit : null,
+    },
+  };
+}
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -682,6 +723,30 @@ export class ManageOneAutonomousOperationsEngine {
       // falhar, a transição da etapa é revertida junto (rollback).
       if (decision.mode === "REQUIRES_APPROVAL" && currentStatus !== "APPROVED") {
         if (currentStatus !== "WAITING_APPROVAL") {
+          // Sem fallback ampliativo: somente perfis que são simultaneamente exigidos
+          // pela operação e autorizados pela política da empresa podem aprovar.
+          const eligibleApproverRoles = op.requiredRoles.filter((role) =>
+            policy.approverRoles.includes(role as AiRole),
+          );
+          if (eligibleApproverRoles.length === 0) {
+            const configMsg =
+              "Nenhum perfil aprovador compatível entre a operação e a política da empresa. Ajuste os perfis aprovadores nas configurações de autonomia.";
+            await db.autonomousTaskStep.update({
+              where: { id: step.id },
+              data: { status: "FAILED", errorMessage: configMsg, completedAt: new Date() },
+            });
+            stepStatusMap.set(step.id, "FAILED");
+            stepResults.push({
+              stepOrder: step.stepOrder,
+              operationId: step.operationId,
+              agentId: step.agentId,
+              status: "FAILED",
+              summary: configMsg,
+              error: configMsg,
+            });
+            continue;
+          }
+
           const approvalRequestInput = {
             policy,
             correlationId: task.correlationId,
@@ -694,7 +759,7 @@ export class ManageOneAutonomousOperationsEngine {
             reason: decision.reason,
             parameters: parsedParams.data as Record<string, unknown>,
             riskLevel: decision.effectiveRisk,
-            requiredRoles: op.requiredRoles as readonly CompanyRole[],
+            requiredRoles: eligibleApproverRoles as readonly CompanyRole[],
             impact,
           };
 
@@ -863,8 +928,14 @@ export class ManageOneAutonomousOperationsEngine {
     const totalDurationMs = Date.now() - runStartedAt.getTime();
     const existingResult = (task.result ?? {}) as Record<string, unknown>;
 
-    await db.autonomousTask.update({
-      where: { id: task.id },
+    // Atualização condicional: nunca sobrescreve uma tarefa cancelada/rejeitada
+    // por outra requisição enquanto esta execução estava em andamento.
+    const finalUpdate = await db.autonomousTask.updateMany({
+      where: {
+        id: task.id,
+        companyId: ctx.companyId,
+        status: { notIn: ["COMPLETED", "CANCELLED", "REJECTED"] },
+      },
       data: {
         status: finalStatus,
         durationMs: totalDurationMs,
@@ -879,6 +950,23 @@ export class ManageOneAutonomousOperationsEngine {
             : null,
       },
     });
+
+    if ((finalUpdate?.count ?? 0) !== 1) {
+      // Tarefa encerrada concorrentemente: respeita o estado persistido e não notifica.
+      const persisted = await db.autonomousTask.findFirst({
+        where: { id: task.id, companyId: ctx.companyId },
+        select: { status: true },
+      });
+      const persistedStatus = persisted?.status as AutonomousTaskStatus | undefined;
+      if (
+        persistedStatus === "CANCELLED" ||
+        persistedStatus === "REJECTED" ||
+        persistedStatus === "COMPLETED"
+      ) {
+        return persistedStatus;
+      }
+      return "CANCELLED";
+    }
 
     if (finalStatus === "COMPLETED") {
       await notifyAutonomousEvent({
@@ -991,6 +1079,283 @@ export class ManageOneAutonomousOperationsEngine {
     });
 
     return { ok: true as const };
+  }
+
+  // =========================================================================
+  // RECUPERAÇÃO E CONFIABILIDADE (ETAPA 4)
+  // =========================================================================
+
+  /**
+   * Recupera etapas/tarefas presas após crash/timeout.
+   *
+   * Regras:
+   * - Lock expirado = etapa em `RUNNING` com `startedAt` nulo ou anterior ao limite.
+   * - Retry somente para operações idempotentes com tentativas restantes (volta a `PENDING`).
+   * - Operações não idempotentes ou sem tentativas restantes são marcadas `FAILED`
+   *   (nunca repetimos efeitos colaterais sem idempotência).
+   * - Tarefas presas são reconciliadas por reexecução condicional (`executeTaskSteps`),
+   *   que reivindica etapas atomicamente e nunca sobrescreve estados encerrados.
+   */
+  async recoverStuckOperations(now: Date = new Date()): Promise<{
+    requeuedSteps: number;
+    failedSteps: number;
+    resumedTasks: number;
+    skippedTasks: number;
+  }> {
+    const staleBefore = new Date(now.getTime() - LOCK_STALE_MS);
+    const staleStepWhere = {
+      status: "RUNNING" as const,
+      OR: [{ startedAt: null }, { startedAt: { lt: staleBefore } }],
+    };
+
+    const staleSteps = await db.autonomousTaskStep.findMany({
+      where: staleStepWhere,
+      orderBy: { startedAt: "asc" },
+      take: 50,
+      select: {
+        id: true,
+        companyId: true,
+        taskId: true,
+        operationId: true,
+        agentId: true,
+        attempts: true,
+        maxAttempts: true,
+        startedAt: true,
+        task: {
+          select: {
+            id: true,
+            userId: true,
+            correlationId: true,
+            source: true,
+            policyVersion: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    let requeuedSteps = 0;
+    let failedSteps = 0;
+    const tasksToResume = new Map<string, { companyId: string; userId: string }>();
+
+    for (const step of staleSteps) {
+      if (step.task?.status === "CANCELLED" || step.task?.status === "REJECTED") {
+        // Tarefa já encerrada: apenas libera o lock da etapa sem reexecutar nada.
+        await db.autonomousTaskStep.updateMany({
+          where: { id: step.id, companyId: step.companyId, taskId: step.taskId, ...staleStepWhere },
+          data: { status: "CANCELLED", completedAt: now },
+        });
+        continue;
+      }
+
+      const op = this.registry.get(step.operationId);
+      const remainingAttempts = Math.max(1, step.maxAttempts) - step.attempts;
+      const canRetry = Boolean(op?.idempotent) && remainingAttempts > 0;
+
+      if (canRetry) {
+        const requeued = await db.autonomousTaskStep.updateMany({
+          where: { id: step.id, companyId: step.companyId, taskId: step.taskId, ...staleStepWhere },
+          data: { status: "PENDING", startedAt: null, errorMessage: null },
+        });
+        if (requeued.count !== 1) continue;
+        requeuedSteps += 1;
+        await recordAutonomousAudit({
+          correlationId: step.task.correlationId,
+          companyId: step.companyId,
+          taskId: step.taskId,
+          stepId: step.id,
+          actorUserId: step.task.userId,
+          agentId: step.agentId,
+          operationId: step.operationId,
+          action: "step_lock_recovered",
+          outcome: "PENDING",
+          parameters: { attempts: step.attempts, maxAttempts: step.maxAttempts },
+          source: step.task.source || "UI",
+          policyVersion: step.task.policyVersion,
+        });
+      } else {
+        const reason = !op?.idempotent
+          ? "Execução interrompida por expiração de lock; operação não idempotente não será repetida."
+          : "Execução interrompida por expiração de lock; tentativas esgotadas.";
+        const failed = await db.autonomousTaskStep.updateMany({
+          where: { id: step.id, companyId: step.companyId, taskId: step.taskId, ...staleStepWhere },
+          data: { status: "FAILED", errorMessage: reason, completedAt: now },
+        });
+        if (failed.count !== 1) continue;
+        failedSteps += 1;
+        await recordAutonomousAudit({
+          correlationId: step.task.correlationId,
+          companyId: step.companyId,
+          taskId: step.taskId,
+          stepId: step.id,
+          actorUserId: step.task.userId,
+          agentId: step.agentId,
+          operationId: step.operationId,
+          action: "step_lock_expired",
+          outcome: "FAILED",
+          errorMessage: reason,
+          parameters: { attempts: step.attempts, maxAttempts: step.maxAttempts },
+          source: step.task.source || "UI",
+          policyVersion: step.task.policyVersion,
+        });
+      }
+
+      tasksToResume.set(step.taskId, {
+        companyId: step.companyId,
+        userId: step.task.userId,
+      });
+    }
+
+    // Tarefas presas sem etapa em execução (crash antes/depois da reivindicação).
+    const staleTasks = await db.autonomousTask.findMany({
+      where: {
+        status: { in: ["PENDING", "PLANNING", "RUNNING"] },
+        OR: [
+          { startedAt: null, createdAt: { lt: staleBefore } },
+          { startedAt: { lt: staleBefore } },
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+      take: 10,
+      select: { id: true, companyId: true, userId: true },
+    });
+    for (const staleTask of staleTasks) {
+      if (!tasksToResume.has(staleTask.id)) {
+        tasksToResume.set(staleTask.id, {
+          companyId: staleTask.companyId,
+          userId: staleTask.userId,
+        });
+      }
+    }
+
+    let resumedTasks = 0;
+    let skippedTasks = 0;
+
+    for (const [taskId, scope] of Array.from(tasksToResume.entries()).slice(0, 20)) {
+      const membership = await db.membership.findUnique({
+        where: {
+          companyId_userId: { companyId: scope.companyId, userId: scope.userId },
+        },
+        include: { company: { include: { modules: { select: { key: true, enabled: true } } } } },
+      });
+
+      if (!membership || !membership.active) {
+        await db.autonomousTask.updateMany({
+          where: {
+            id: taskId,
+            companyId: scope.companyId,
+            status: { in: ["PENDING", "PLANNING", "RUNNING"] },
+          },
+          data: {
+            status: "FAILED",
+            completedAt: now,
+            errorMessage: "Responsável inativo durante a recuperação da tarefa.",
+          },
+        });
+        skippedTasks += 1;
+        continue;
+      }
+
+      const tenantCtx: AiTenantContext = {
+        companyId: membership.companyId,
+        userId: membership.userId,
+        role: membership.role as AiRole,
+        moduleAccess: membership.moduleAccess,
+        enabledModules: membership.company.modules.map((m) => ({
+          key: m.key,
+          enabled: m.enabled,
+        })),
+      };
+
+      try {
+        const policy = await this.getCompanyPolicy(scope.companyId);
+        await this.executeTaskSteps(tenantCtx, taskId, policy);
+        resumedTasks += 1;
+      } catch (error) {
+        skippedTasks += 1;
+        console.error("[autonomous:recovery] falha ao retomar tarefa", {
+          taskId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+      }
+    }
+
+    return { requeuedSteps, failedSteps, resumedTasks, skippedTasks };
+  }
+
+  /**
+   * Expira em lote aprovações vencidas (`PENDING` com `expiresAt <= now`) de forma
+   * atômica e condicional, liberando etapa/tarefa em `WAITING_APPROVAL` para `EXPIRED`.
+   */
+  async expireOverdueApprovals(now: Date = new Date()): Promise<{ expired: number }> {
+    const overdue = await db.autonomousApproval.findMany({
+      where: { status: "PENDING", expiresAt: { lte: now } },
+      orderBy: { expiresAt: "asc" },
+      take: 100,
+      select: {
+        id: true,
+        companyId: true,
+        taskId: true,
+        stepId: true,
+        agentId: true,
+        operationId: true,
+        task: { select: { correlationId: true } },
+      },
+    });
+
+    let expired = 0;
+    for (const approval of overdue) {
+      const transitioned = await db.$transaction(async (tx) => {
+        const updated = await tx.autonomousApproval.updateMany({
+          where: {
+            id: approval.id,
+            companyId: approval.companyId,
+            taskId: approval.taskId,
+            stepId: approval.stepId,
+            status: "PENDING",
+            expiresAt: { lte: now },
+          },
+          data: { status: "EXPIRED", decidedAt: now },
+        });
+        if (updated.count !== 1) return false;
+
+        await tx.autonomousTaskStep.updateMany({
+          where: {
+            id: approval.stepId,
+            companyId: approval.companyId,
+            taskId: approval.taskId,
+            status: "WAITING_APPROVAL",
+          },
+          data: { status: "EXPIRED", completedAt: now },
+        });
+        await tx.autonomousTask.updateMany({
+          where: {
+            id: approval.taskId,
+            companyId: approval.companyId,
+            status: "WAITING_APPROVAL",
+          },
+          data: { status: "EXPIRED", completedAt: now },
+        });
+        return true;
+      });
+
+      if (!transitioned) continue;
+      expired += 1;
+
+      await recordAutonomousAudit({
+        correlationId: approval.task.correlationId,
+        companyId: approval.companyId,
+        taskId: approval.taskId,
+        stepId: approval.stepId,
+        agentId: approval.agentId,
+        operationId: approval.operationId,
+        action: "approval_expired",
+        outcome: "EXPIRED",
+        source: "SCHEDULE",
+      });
+    }
+
+    return { expired };
   }
 
   // =========================================================================
@@ -1187,7 +1552,8 @@ export class ManageOneAutonomousOperationsEngine {
             nextRunAt,
             enabled: !shouldDisable,
             lastStatus: runResult.ok ? runResult.status : "FAILED",
-            lastError: runResult.ok ? null : runResult.message,
+            // Mensagens persistidas são redigidas para evitar vazamento de segredos.
+            lastError: runResult.ok ? null : redactSecrets(runResult.message).slice(0, 300),
           },
         });
 
@@ -1221,7 +1587,9 @@ export class ManageOneAutonomousOperationsEngine {
             lockedAt: null,
             lastRunAt: now,
             lastStatus: "FAILED",
-            lastError: err instanceof Error ? err.message.slice(0, 300) : "Erro inesperado",
+            lastError: redactSecrets(
+              err instanceof Error ? err.message : "Erro inesperado",
+            ).slice(0, 300),
           },
         });
       }
@@ -1269,21 +1637,26 @@ export class ManageOneAutonomousOperationsEngine {
     };
   }
 
-  async listTasks(companyId: string, options: { status?: AutonomousTaskStatus; limit?: number } = {}) {
-    const take = Math.min(50, Math.max(1, options.limit ?? 25));
-    return db.autonomousTask.findMany({
+  async listTasks(
+    companyId: string,
+    options: { status?: AutonomousTaskStatus; limit?: number; offset?: number } = {},
+  ) {
+    const { limit, offset } = normalizePagination(options, 25, 50);
+    const rows = await db.autonomousTask.findMany({
       where: {
         companyId,
         ...(options.status ? { status: options.status } : {}),
       },
-      orderBy: { createdAt: "desc" },
-      take,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: offset,
+      take: limit + 1,
       include: {
         user: { select: { id: true, name: true } },
         steps: { orderBy: { stepOrder: "asc" } },
         approvals: { orderBy: { createdAt: "desc" } },
       },
     });
+    return toPage(rows, limit, offset);
   }
 
   async getTaskDetail(companyId: string, taskId: string) {
@@ -1304,36 +1677,49 @@ export class ManageOneAutonomousOperationsEngine {
     });
   }
 
-  async listApprovals(companyId: string, status?: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "CANCELLED") {
-    return db.autonomousApproval.findMany({
+  async listApprovals(
+    companyId: string,
+    status?: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "CANCELLED",
+    options: { limit?: number; offset?: number } = {},
+  ) {
+    const { limit, offset } = normalizePagination(options, 40, 100);
+    const rows = await db.autonomousApproval.findMany({
       where: { companyId, ...(status ? { status } : {}) },
-      orderBy: { createdAt: "desc" },
-      take: 40,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: offset,
+      take: limit + 1,
       include: {
         task: { select: { id: true, title: true, correlationId: true } },
         requestedBy: { select: { name: true } },
         approver: { select: { name: true } },
       },
     });
+    return toPage(rows, limit, offset);
   }
 
-  async listSchedules(companyId: string) {
-    return db.autonomousSchedule.findMany({
+  async listSchedules(companyId: string, options: { limit?: number; offset?: number } = {}) {
+    const { limit, offset } = normalizePagination(options, 30, 100);
+    const rows = await db.autonomousSchedule.findMany({
       where: { companyId },
-      orderBy: { createdAt: "desc" },
-      take: 30,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: offset,
+      take: limit + 1,
       include: {
         user: { select: { name: true } },
       },
     });
+    return toPage(rows, limit, offset);
   }
 
-  async listAuditLogs(companyId: string, limit = 50) {
-    return db.autonomousAuditLog.findMany({
+  async listAuditLogs(companyId: string, options: { limit?: number; offset?: number } = {}) {
+    const { limit, offset } = normalizePagination(options, 50, 100);
+    const rows = await db.autonomousAuditLog.findMany({
       where: { companyId },
-      orderBy: { createdAt: "desc" },
-      take: Math.min(100, Math.max(1, limit)),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: offset,
+      take: limit + 1,
     });
+    return toPage(rows, limit, offset);
   }
 }
 

@@ -15,7 +15,10 @@ function monthRange(offset = 0) {
   return { start: new Date(start.getTime() - 3 * 3_600_000), end };
 }
 
-export async function getDashboardData(companyId: string) {
+export async function getDashboardData(
+  companyId: string,
+  options: { includeFinance?: boolean; includeCrm?: boolean } = {},
+) {
   const todayKey = toDateKey(new Date());
   const dayStart = zonedDateTimeToUtc(todayKey, "00:00");
   const dayEnd = new Date(dayStart.getTime() + 86_400_000);
@@ -45,6 +48,10 @@ export async function getDashboardData(companyId: string) {
     revenueSeries,
     counts,
     aiUsage,
+    financeReceivable,
+    financePayable,
+    financeOverdue,
+    crmOpen,
   ] = await Promise.all([
     db.appointment.findMany({
       where: { companyId, startsAt: { gte: dayStart, lt: dayEnd } },
@@ -140,6 +147,32 @@ export async function getDashboardData(companyId: string) {
       db.appointment.count({ where: { companyId } }),
     ]),
     db.aiUsage.findUnique({ where: { companyId_period: { companyId, period: monthKey() } } }),
+    options.includeFinance
+      ? db.financialEntry.aggregate({
+          where: { companyId, kind: "RECEBER", status: "PENDENTE" },
+          _sum: { amountCents: true },
+        })
+      : Promise.resolve(null),
+    options.includeFinance
+      ? db.financialEntry.aggregate({
+          where: { companyId, kind: "PAGAR", status: "PENDENTE" },
+          _sum: { amountCents: true },
+        })
+      : Promise.resolve(null),
+    options.includeFinance
+      ? db.financialEntry.aggregate({
+          where: { companyId, status: "PENDENTE", dueDate: { lt: dayStart } },
+          _sum: { amountCents: true },
+          _count: { _all: true },
+        })
+      : Promise.resolve(null),
+    options.includeCrm
+      ? db.crmOpportunity.aggregate({
+          where: { companyId, stage: { notIn: ["GANHO", "PERDIDO"] } },
+          _sum: { valueCents: true },
+          _count: { _all: true },
+        })
+      : Promise.resolve(null),
   ]);
 
   const todayByStatus = Object.fromEntries(todayStats.map((row) => [row.status, row._count._all])) as Record<string, number>;
@@ -181,6 +214,20 @@ export async function getDashboardData(companyId: string) {
       totalRecords,
     },
     aiUsage: aiUsage?.messageCount ?? 0,
+    finance: financeReceivable && financePayable && financeOverdue
+      ? {
+          receivableCents: financeReceivable._sum.amountCents ?? 0,
+          payableCents: financePayable._sum.amountCents ?? 0,
+          overdueCents: financeOverdue._sum.amountCents ?? 0,
+          overdueCount: financeOverdue._count._all,
+        }
+      : null,
+    crm: crmOpen
+      ? {
+          openCount: crmOpen._count._all,
+          openValueCents: crmOpen._sum.valueCents ?? 0,
+        }
+      : null,
   };
 }
 
