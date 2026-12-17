@@ -85,8 +85,14 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
-  const deleted = await db.autonomousSchedule.deleteMany({
-    where: { id, companyId: ctx.companyId },
+  const deleted = await db.$transaction(async (tx) => {
+    await tx.autonomousTask.updateMany({
+      where: { companyId: ctx.companyId, scheduleId: id },
+      data: { scheduleId: null },
+    });
+    return tx.autonomousSchedule.deleteMany({
+      where: { id, companyId: ctx.companyId },
+    });
   });
   if (deleted.count === 0) {
     return jsonNoStore({ ok: false, code: "NOT_FOUND", message: "Automação não encontrada." }, 404);

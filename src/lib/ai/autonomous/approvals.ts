@@ -11,17 +11,25 @@ import type {
 } from "@/lib/ai/autonomous/types";
 
 /**
- * ApprovalManager — Sistema de Aprovação Humana (Etapa 3).
+ * ApprovalManager — Sistema de Aprovação Humana com Atomicidade Estrita (Etapa 3).
  *
- * Regras obrigatórias garantidas no backend:
- * 1. Aprovação vinculada a `companyId`, `taskId`, `stepId` e `parametersHash` (SHA-256).
- * 2. Expiração automática: aprovações vencidas não podem ser usadas.
- * 3. Alteração nos parâmetros após criação/aprovação invalida a aprovação.
- * 4. Apenas perfis autorizados (`requiredRoles` ∩ `policy.approverRoles`) podem aprovar/rejeitar.
- * 5. Aprovações já decididas não podem ser reutilizadas.
+ * Garantias obrigatórias de concorrência e integridade no backend:
+ * 1. Somente aprovações em estado `PENDING` podem transicionar para `APPROVED`, `REJECTED`, `EXPIRED` ou `CANCELLED`.
+ * 2. Toda transição usa `updateMany` condicional (id + companyId + taskId + stepId + status = PENDING [+ expiresAt + parametersHash])
+ *    dentro de transação, verificando `count === 1` antes de prosseguir.
+ * 3. Se `count !== 1`, retorna conflito de estado (`ALREADY_DECIDED`) e nenhuma operação é executada.
+ * 4. Qualquer alteração nos parâmetros invalida o hash SHA-256 e impede aprovação/execução.
+ * 5. Apenas perfis autorizados (`requiredRoles` ∩ `policy.approverRoles`) podem aprovar ou rejeitar.
  */
 
 const DEFAULT_APPROVAL_TTL_HOURS = 24;
+
+class ApprovalStateConflictError extends Error {
+  constructor(message = "Conflito de estado na aprovação.") {
+    super(message);
+    this.name = "ApprovalStateConflictError";
+  }
+}
 
 export async function createApprovalRequest(input: {
   policy: AutonomousPolicyConfig;
@@ -100,19 +108,47 @@ export async function createApprovalRequest(input: {
 }
 
 export type ApprovalValidationResult =
-  | { ok: true; approvalId: string; taskId: string; stepId: string }
-  | { ok: false; code: "NOT_FOUND" | "FORBIDDEN" | "ALREADY_DECIDED" | "EXPIRED" | "PARAMETERS_MISMATCH"; message: string };
+  | {
+      ok: true;
+      approvalId: string;
+      taskId: string;
+      stepId: string;
+      parametersHash: string;
+      approvedParameters: Record<string, unknown>;
+    }
+  | {
+      ok: false;
+      code:
+        | "NOT_FOUND"
+        | "FORBIDDEN"
+        | "ALREADY_DECIDED"
+        | "EXPIRED"
+        | "PARAMETERS_MISMATCH";
+      message: string;
+    };
 
 export async function validateAndApproveRequest(input: {
   ctx: AiTenantContext;
   policy: AutonomousPolicyConfig;
   approvalId: string;
+  now?: Date;
 }): Promise<ApprovalValidationResult> {
+  const now = input.now ?? new Date();
   const approval = await db.autonomousApproval.findFirst({
     where: { id: input.approvalId, companyId: input.ctx.companyId },
     include: {
-      step: { select: { id: true, operationId: true, parameters: true, parametersHash: true } },
-      task: { select: { id: true, correlationId: true } },
+      step: {
+        select: {
+          id: true,
+          companyId: true,
+          taskId: true,
+          operationId: true,
+          parameters: true,
+          parametersHash: true,
+          status: true,
+        },
+      },
+      task: { select: { id: true, companyId: true, correlationId: true } },
     },
   });
 
@@ -124,6 +160,20 @@ export async function validateAndApproveRequest(input: {
     };
   }
 
+  // Defesa em profundidade: confirma vínculo consistente entre empresa, tarefa e etapa.
+  if (
+    approval.companyId !== input.ctx.companyId ||
+    approval.task.companyId !== input.ctx.companyId ||
+    approval.step.companyId !== input.ctx.companyId ||
+    approval.step.taskId !== approval.taskId
+  ) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      message: "Vínculo de aprovação inconsistente para esta empresa.",
+    };
+  }
+
   if (approval.status !== "PENDING") {
     return {
       ok: false,
@@ -132,21 +182,67 @@ export async function validateAndApproveRequest(input: {
     };
   }
 
-  if (approval.expiresAt.getTime() <= Date.now()) {
-    await db.$transaction([
-      db.autonomousApproval.update({
-        where: { id: approval.id },
-        data: { status: "EXPIRED", decidedAt: new Date() },
-      }),
-      db.autonomousTaskStep.update({
-        where: { id: approval.stepId },
-        data: { status: "EXPIRED" },
-      }),
-      db.autonomousTask.update({
-        where: { id: approval.taskId },
-        data: { status: "EXPIRED", completedAt: new Date() },
-      }),
-    ]);
+  // 1) Expiração atômica: somente transiciona se ainda estiver PENDING e expirada.
+  if (approval.expiresAt.getTime() <= now.getTime()) {
+    const expiredResult = await db.$transaction(async (tx) => {
+      const expired = await tx.autonomousApproval.updateMany({
+        where: {
+          id: approval.id,
+          companyId: input.ctx.companyId,
+          taskId: approval.taskId,
+          stepId: approval.stepId,
+          status: "PENDING",
+          expiresAt: { lte: now },
+        },
+        data: { status: "EXPIRED", decidedAt: now },
+      });
+
+      if (expired.count !== 1) {
+        return "CONFLICT" as const;
+      }
+
+      await tx.autonomousTaskStep.updateMany({
+        where: {
+          id: approval.stepId,
+          companyId: input.ctx.companyId,
+          taskId: approval.taskId,
+          status: "WAITING_APPROVAL",
+        },
+        data: { status: "EXPIRED", completedAt: now },
+      });
+
+      await tx.autonomousTask.updateMany({
+        where: {
+          id: approval.taskId,
+          companyId: input.ctx.companyId,
+          status: "WAITING_APPROVAL",
+        },
+        data: { status: "EXPIRED", completedAt: now },
+      });
+
+      return "EXPIRED" as const;
+    });
+
+    if (expiredResult === "CONFLICT") {
+      return {
+        ok: false,
+        code: "ALREADY_DECIDED",
+        message: "Esta aprovação já foi processada por outra requisição concorrente.",
+      };
+    }
+
+    await recordAutonomousAudit({
+      correlationId: approval.task.correlationId,
+      companyId: input.ctx.companyId,
+      taskId: approval.taskId,
+      stepId: approval.stepId,
+      actorUserId: input.ctx.userId,
+      agentId: approval.agentId,
+      operationId: approval.operationId,
+      action: "approval_expired",
+      outcome: "EXPIRED",
+      policyVersion: input.policy.policyVersion,
+    });
 
     return {
       ok: false,
@@ -155,7 +251,7 @@ export async function validateAndApproveRequest(input: {
     };
   }
 
-  // Verifica autorização do aprovador (perfil atual da sessão).
+  // 2) Verifica autorização do aprovador (perfil atual da sessão).
   if (
     !approval.requiredRoles.includes(input.ctx.role as CompanyRole) ||
     !input.policy.approverRoles.includes(input.ctx.role)
@@ -180,18 +276,29 @@ export async function validateAndApproveRequest(input: {
     };
   }
 
-  // Verifica integridade criptográfica dos parâmetros (impede alteração pós-solicitação).
+  // 3) Verifica integridade criptográfica SHA-256 entre aprovação e etapa.
+  const approvedParams = (approval.parameters ?? {}) as Record<string, unknown>;
+  const approvalPayloadHash = computeParametersHash(approval.operationId, approvedParams);
   const currentStepHash = computeParametersHash(
     approval.step.operationId,
     (approval.step.parameters ?? {}) as Record<string, unknown>,
   );
-  if (currentStepHash !== approval.parametersHash || approval.step.parametersHash !== approval.parametersHash) {
-    await db.autonomousApproval.update({
-      where: { id: approval.id },
+
+  if (
+    approvalPayloadHash !== approval.parametersHash ||
+    currentStepHash !== approval.parametersHash ||
+    approval.step.parametersHash !== approval.parametersHash
+  ) {
+    await db.autonomousApproval.updateMany({
+      where: {
+        id: approval.id,
+        companyId: input.ctx.companyId,
+        status: "PENDING",
+      },
       data: {
         status: "CANCELLED",
         rejectionReason: "Parâmetros alterados após solicitação de aprovação.",
-        decidedAt: new Date(),
+        decidedAt: now,
       },
     });
     return {
@@ -201,28 +308,57 @@ export async function validateAndApproveRequest(input: {
     };
   }
 
-  // Marca aprovação de forma atômica (impede corrida / dupla aprovação).
-  const updated = await db.autonomousApproval.updateMany({
-    where: { id: approval.id, companyId: input.ctx.companyId, status: "PENDING" },
-    data: {
-      status: "APPROVED",
-      approverUserId: input.ctx.userId,
-      decidedAt: new Date(),
-    },
-  });
+  // 4) Transição atômica única: PENDING -> APPROVED + etapa WAITING_APPROVAL -> APPROVED.
+  //    Se qualquer condição falhar (corrida com aprovação, rejeição, expiração ou tampering),
+  //    nenhuma linha é confirmada e a transação é revertida.
+  try {
+    await db.$transaction(async (tx) => {
+      const updated = await tx.autonomousApproval.updateMany({
+        where: {
+          id: approval.id,
+          companyId: input.ctx.companyId,
+          taskId: approval.taskId,
+          stepId: approval.stepId,
+          status: "PENDING",
+          expiresAt: { gt: now },
+          parametersHash: approval.parametersHash,
+        },
+        data: {
+          status: "APPROVED",
+          approverUserId: input.ctx.userId,
+          decidedAt: now,
+        },
+      });
 
-  if (updated.count !== 1) {
-    return {
-      ok: false,
-      code: "ALREADY_DECIDED",
-      message: "Esta aprovação já foi decidida por outro usuário.",
-    };
+      if (updated.count !== 1) {
+        throw new ApprovalStateConflictError("Aprovação já decidida ou expirada concorrentemente.");
+      }
+
+      const stepUpdated = await tx.autonomousTaskStep.updateMany({
+        where: {
+          id: approval.stepId,
+          companyId: input.ctx.companyId,
+          taskId: approval.taskId,
+          status: "WAITING_APPROVAL",
+          parametersHash: approval.parametersHash,
+        },
+        data: { status: "APPROVED" },
+      });
+
+      if (stepUpdated.count !== 1) {
+        throw new ApprovalStateConflictError("Etapa não está mais aguardando aprovação ou teve parâmetros alterados.");
+      }
+    });
+  } catch (err) {
+    if (err instanceof ApprovalStateConflictError) {
+      return {
+        ok: false,
+        code: "ALREADY_DECIDED",
+        message: "Esta aprovação já foi processada por outra requisição concorrente.",
+      };
+    }
+    throw err;
   }
-
-  await db.autonomousTaskStep.update({
-    where: { id: approval.stepId },
-    data: { status: "APPROVED" },
-  });
 
   await recordAutonomousAudit({
     correlationId: approval.task.correlationId,
@@ -235,7 +371,7 @@ export async function validateAndApproveRequest(input: {
     operationId: approval.operationId,
     action: "approval_granted",
     outcome: "APPROVED",
-    parameters: (approval.parameters ?? {}) as Record<string, unknown>,
+    parameters: approvedParams,
     policyVersion: input.policy.policyVersion,
   });
 
@@ -244,6 +380,8 @@ export async function validateAndApproveRequest(input: {
     approvalId: approval.id,
     taskId: approval.taskId,
     stepId: approval.stepId,
+    parametersHash: approval.parametersHash,
+    approvedParameters: approvedParams,
   };
 }
 
@@ -252,13 +390,15 @@ export async function rejectApprovalRequest(input: {
   policy: AutonomousPolicyConfig;
   approvalId: string;
   reason?: string;
+  now?: Date;
 }): Promise<ApprovalValidationResult> {
+  const now = input.now ?? new Date();
   const approval = await db.autonomousApproval.findFirst({
     where: { id: input.approvalId, companyId: input.ctx.companyId },
-    include: { task: { select: { id: true, correlationId: true } } },
+    include: { task: { select: { id: true, companyId: true, correlationId: true } } },
   });
 
-  if (!approval) {
+  if (!approval || approval.task.companyId !== input.ctx.companyId) {
     return { ok: false, code: "NOT_FOUND", message: "Solicitação de aprovação não encontrada." };
   }
 
@@ -270,30 +410,75 @@ export async function rejectApprovalRequest(input: {
     !approval.requiredRoles.includes(input.ctx.role as CompanyRole) ||
     !input.policy.approverRoles.includes(input.ctx.role)
   ) {
+    await recordAutonomousAudit({
+      correlationId: approval.task.correlationId,
+      companyId: input.ctx.companyId,
+      taskId: approval.taskId,
+      stepId: approval.stepId,
+      actorUserId: input.ctx.userId,
+      agentId: approval.agentId,
+      operationId: approval.operationId,
+      action: "approval_reject_denied_unauthorized",
+      outcome: "FORBIDDEN",
+      policyVersion: input.policy.policyVersion,
+    });
     return { ok: false, code: "FORBIDDEN", message: "Sem permissão para rejeitar esta operação." };
   }
 
   const rejectionReason = input.reason?.trim() || "Rejeitada pelo aprovador.";
 
-  await db.$transaction([
-    db.autonomousApproval.update({
-      where: { id: approval.id },
-      data: {
-        status: "REJECTED",
-        approverUserId: input.ctx.userId,
-        rejectionReason,
-        decidedAt: new Date(),
-      },
-    }),
-    db.autonomousTaskStep.update({
-      where: { id: approval.stepId },
-      data: { status: "REJECTED", errorMessage: rejectionReason, completedAt: new Date() },
-    }),
-    db.autonomousTask.update({
-      where: { id: approval.taskId },
-      data: { status: "REJECTED", errorMessage: rejectionReason, completedAt: new Date() },
-    }),
-  ]);
+  // Transição atômica condicional PENDING -> REJECTED.
+  try {
+    await db.$transaction(async (tx) => {
+      const updated = await tx.autonomousApproval.updateMany({
+        where: {
+          id: approval.id,
+          companyId: input.ctx.companyId,
+          taskId: approval.taskId,
+          stepId: approval.stepId,
+          status: "PENDING",
+        },
+        data: {
+          status: "REJECTED",
+          approverUserId: input.ctx.userId,
+          rejectionReason,
+          decidedAt: now,
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new ApprovalStateConflictError("Aprovação já decidida concorrentemente.");
+      }
+
+      await tx.autonomousTaskStep.updateMany({
+        where: {
+          id: approval.stepId,
+          companyId: input.ctx.companyId,
+          taskId: approval.taskId,
+          status: "WAITING_APPROVAL",
+        },
+        data: { status: "REJECTED", errorMessage: rejectionReason, completedAt: now },
+      });
+
+      await tx.autonomousTask.updateMany({
+        where: {
+          id: approval.taskId,
+          companyId: input.ctx.companyId,
+          status: { in: ["WAITING_APPROVAL", "PENDING", "PLANNING"] },
+        },
+        data: { status: "REJECTED", errorMessage: rejectionReason, completedAt: now },
+      });
+    });
+  } catch (err) {
+    if (err instanceof ApprovalStateConflictError) {
+      return {
+        ok: false,
+        code: "ALREADY_DECIDED",
+        message: "Esta aprovação já foi processada por outra requisição concorrente.",
+      };
+    }
+    throw err;
+  }
 
   await recordAutonomousAudit({
     correlationId: approval.task.correlationId,
@@ -315,5 +500,7 @@ export async function rejectApprovalRequest(input: {
     approvalId: approval.id,
     taskId: approval.taskId,
     stepId: approval.stepId,
+    parametersHash: approval.parametersHash,
+    approvedParameters: (approval.parameters ?? {}) as Record<string, unknown>,
   };
 }

@@ -3,6 +3,7 @@ import { SPECIALIZED_AGENT_IDS } from "@/lib/ai/agents";
 import {
   AUTONOMOUS_SCHEDULE_FREQUENCIES,
   autonomousOperationsEngine,
+  isValidIanaTimeZone,
 } from "@/lib/ai/autonomous";
 import { jsonNoStore, requireAiApiSession } from "@/app/api/ai/_auth";
 
@@ -15,7 +16,15 @@ const createScheduleSchema = z.strictObject({
   requestPrompt: z.string().trim().min(5).max(800),
   agentId: z.enum(SPECIALIZED_AGENT_IDS),
   frequency: z.enum(AUTONOMOUS_SCHEDULE_FREQUENCIES),
-  timezone: z.string().trim().min(3).max(60).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(3)
+    .max(64)
+    .refine((tz) => isValidIanaTimeZone(tz), {
+      message: "Timezone IANA inválido.",
+    })
+    .optional(),
   startsAt: z.string().datetime().optional(),
   endsAt: z.string().datetime().nullable().optional(),
   maxRuns: z.number().int().min(1).max(365).nullable().optional(),

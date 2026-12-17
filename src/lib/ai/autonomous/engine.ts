@@ -32,8 +32,10 @@ import {
   validateAndApproveRequest,
 } from "@/lib/ai/autonomous/approvals";
 import {
+  DEFAULT_SCHEDULE_TIMEZONE,
   buildScheduleIdempotencyKey,
   computeNextRunAt,
+  isValidIanaTimeZone,
 } from "@/lib/ai/autonomous/scheduler";
 
 const LOCK_STALE_MS = 10 * 60_000;
@@ -468,13 +470,20 @@ export class ManageOneAutonomousOperationsEngine {
 
   /**
    * Executa as etapas prontas da tarefa respeitando dependências, aprovações,
-   * retry exponencial limitado (apenas para operações idempotentes) e falha parcial.
+   * lock atômico por etapa (evita dupla execução concorrente), revalidação de
+   * `parametersHash` no momento da execução, retry exponencial limitado (apenas
+   * para operações idempotentes) e falha parcial.
    */
   async executeTaskSteps(
     ctx: AiTenantContext,
     taskId: string,
     policyOverride?: AutonomousPolicyConfig,
     approvedByUserId?: string | null,
+    approvedStepLock?: {
+      stepId: string;
+      parametersHash: string;
+      approvedParameters: Record<string, unknown>;
+    } | null,
   ): Promise<AutonomousTaskStatus> {
     const policy = policyOverride ?? (await this.getCompanyPolicy(ctx.companyId));
     const task = await db.autonomousTask.findFirst({
@@ -488,8 +497,12 @@ export class ManageOneAutonomousOperationsEngine {
     }
 
     const runStartedAt = task.startedAt ?? new Date();
-    await db.autonomousTask.update({
-      where: { id: task.id },
+    await db.autonomousTask.updateMany({
+      where: {
+        id: task.id,
+        companyId: ctx.companyId,
+        status: { notIn: ["COMPLETED", "CANCELLED", "REJECTED"] },
+      },
       data: { status: "RUNNING", startedAt: runStartedAt },
     });
 
@@ -581,13 +594,43 @@ export class ManageOneAutonomousOperationsEngine {
         continue;
       }
 
-      const parsedParams = op.parametersSchema.safeParse(step.parameters);
+      const rawStepParams =
+        approvedStepLock && approvedStepLock.stepId === step.id
+          ? approvedStepLock.approvedParameters
+          : ((step.parameters ?? {}) as Record<string, unknown>);
+
+      const parsedParams = op.parametersSchema.safeParse(rawStepParams);
       if (!parsedParams.success) {
         await db.autonomousTaskStep.update({
           where: { id: step.id },
           data: { status: "FAILED", errorMessage: "Parâmetros inválidos na revalidação.", completedAt: new Date() },
         });
         stepStatusMap.set(step.id, "FAILED");
+        continue;
+      }
+
+      // Revalida integridade criptográfica SHA-256 dos parâmetros antes de executar.
+      const recomputedHash = computeParametersHash(op.id, parsedParams.data);
+      const expectedHash =
+        approvedStepLock && approvedStepLock.stepId === step.id
+          ? approvedStepLock.parametersHash
+          : step.parametersHash;
+
+      if (expectedHash && (recomputedHash !== expectedHash || step.parametersHash !== expectedHash)) {
+        const integrityMsg = "Parâmetros divergentes do hash validado. Execução bloqueada por segurança.";
+        await db.autonomousTaskStep.update({
+          where: { id: step.id },
+          data: { status: "FAILED", errorMessage: integrityMsg, completedAt: new Date() },
+        });
+        stepStatusMap.set(step.id, "FAILED");
+        stepResults.push({
+          stepOrder: step.stepOrder,
+          operationId: step.operationId,
+          agentId: step.agentId,
+          status: "FAILED",
+          summary: integrityMsg,
+          error: integrityMsg,
+        });
         continue;
       }
 
@@ -666,13 +709,34 @@ export class ManageOneAutonomousOperationsEngine {
         continue;
       }
 
+      // Reivindica atomicamente a etapa antes de executar (impede dupla execução concorrente).
+      const claimed = await db.autonomousTaskStep.updateMany({
+        where: {
+          id: step.id,
+          companyId: ctx.companyId,
+          taskId: task.id,
+          status: currentStatus,
+          ...(expectedHash ? { parametersHash: expectedHash } : {}),
+        },
+        data: { status: "RUNNING", startedAt: new Date() },
+      });
+
+      if (claimed.count !== 1) {
+        // Outra execução concorrente já reivindicou ou finalizou esta etapa.
+        stepStatusMap.set(step.id, "RUNNING");
+        stepResults.push({
+          stepOrder: step.stepOrder,
+          operationId: step.operationId,
+          agentId: step.agentId,
+          status: "RUNNING",
+          summary: "Etapa já em execução concorrente; execução duplicada evitada.",
+        });
+        continue;
+      }
+
       // Executa operação real com retry limitado + backoff exponencial (apenas se idempotente).
       const maxAttempts = op.idempotent ? Math.max(1, step.maxAttempts) : 1;
       const stepStartedAt = Date.now();
-      await db.autonomousTaskStep.update({
-        where: { id: step.id },
-        data: { status: "RUNNING", startedAt: new Date() },
-      });
 
       let outcome = null as Awaited<ReturnType<typeof op.execute>> | null;
       let attemptsUsed = 0;
@@ -756,7 +820,9 @@ export class ManageOneAutonomousOperationsEngine {
     // Determina status consolidado da tarefa.
     const statuses = Array.from(stepStatusMap.values());
     let finalStatus: AutonomousTaskStatus;
-    if (statuses.includes("WAITING_APPROVAL")) {
+    if (statuses.includes("RUNNING")) {
+      return "RUNNING";
+    } else if (statuses.includes("WAITING_APPROVAL")) {
       finalStatus = "WAITING_APPROVAL";
     } else if (statuses.every((s) => s === "COMPLETED")) {
       finalStatus = "COMPLETED";
@@ -820,7 +886,17 @@ export class ManageOneAutonomousOperationsEngine {
     const validation = await validateAndApproveRequest({ ctx, policy, approvalId });
     if (!validation.ok) return validation;
 
-    const taskStatus = await this.executeTaskSteps(ctx, validation.taskId, policy, ctx.userId);
+    const taskStatus = await this.executeTaskSteps(
+      ctx,
+      validation.taskId,
+      policy,
+      ctx.userId,
+      {
+        stepId: validation.stepId,
+        parametersHash: validation.parametersHash,
+        approvedParameters: validation.approvedParameters,
+      },
+    );
     return {
       ok: true as const,
       approvalId: validation.approvalId,
@@ -846,20 +922,35 @@ export class ManageOneAutonomousOperationsEngine {
       return { ok: false as const, message: `Tarefa já encerrada (${task.status}).` };
     }
 
-    await db.$transaction([
-      db.autonomousTask.update({
-        where: { id: task.id },
+    const cancelled = await db.$transaction(async (tx) => {
+      const res = await tx.autonomousTask.updateMany({
+        where: {
+          id: task.id,
+          companyId: ctx.companyId,
+          status: { notIn: ["COMPLETED", "CANCELLED", "REJECTED"] },
+        },
         data: { status: "CANCELLED", completedAt: new Date() },
-      }),
-      db.autonomousTaskStep.updateMany({
-        where: { taskId: task.id, status: { in: ["PENDING", "WAITING_APPROVAL", "APPROVED"] } },
+      });
+      if (res.count !== 1) return false;
+
+      await tx.autonomousTaskStep.updateMany({
+        where: {
+          taskId: task.id,
+          companyId: ctx.companyId,
+          status: { in: ["PENDING", "WAITING_APPROVAL", "APPROVED"] },
+        },
         data: { status: "CANCELLED", completedAt: new Date() },
-      }),
-      db.autonomousApproval.updateMany({
-        where: { taskId: task.id, status: "PENDING" },
+      });
+      await tx.autonomousApproval.updateMany({
+        where: { taskId: task.id, companyId: ctx.companyId, status: "PENDING" },
         data: { status: "CANCELLED", decidedAt: new Date() },
-      }),
-    ]);
+      });
+      return true;
+    });
+
+    if (!cancelled) {
+      return { ok: false as const, message: "A tarefa já foi encerrada por outra operação." };
+    }
 
     await recordAutonomousAudit({
       correlationId: task.correlationId,
@@ -901,11 +992,21 @@ export class ManageOneAutonomousOperationsEngine {
       };
     }
 
+    const timezone = input.timezone?.trim() || DEFAULT_SCHEDULE_TIMEZONE;
+    if (!isValidIanaTimeZone(timezone)) {
+      return {
+        ok: false as const,
+        code: "INVALID_TIMEZONE",
+        message: `Timezone IANA inválido: "${timezone}". Informe um identificador como America/Sao_Paulo.`,
+      };
+    }
+
     const now = new Date();
     const startsAt = input.startsAt ?? now;
     const nextRunAt = computeNextRunAt({
       frequency: input.frequency,
       from: now,
+      timezone,
       startsAt,
       endsAt: input.endsAt ?? null,
       runCount: 0,
@@ -922,7 +1023,7 @@ export class ManageOneAutonomousOperationsEngine {
         requestPrompt: input.requestPrompt,
         agentId: input.agentId,
         frequency: input.frequency,
-        timezone: input.timezone ?? "America/Sao_Paulo",
+        timezone,
         enabled: true,
         startsAt,
         endsAt: input.endsAt ?? null,
@@ -1020,11 +1121,16 @@ export class ManageOneAutonomousOperationsEngine {
           })),
         };
 
+        const scheduledAnchor = sched.nextRunAt ?? now;
+        const safeTimezone = isValidIanaTimeZone(sched.timezone)
+          ? sched.timezone
+          : DEFAULT_SCHEDULE_TIMEZONE;
+
         const runResult = await this.submitRequest({
           ctx: tenantCtx,
           request: sched.requestPrompt,
           explicitAgentId: sched.agentId as SpecializedAgentId,
-          idempotencyKey: buildScheduleIdempotencyKey(sched.id, now),
+          idempotencyKey: buildScheduleIdempotencyKey(sched.id, scheduledAnchor),
           scheduleId: sched.id,
           source: "SCHEDULE",
         });
@@ -1033,6 +1139,7 @@ export class ManageOneAutonomousOperationsEngine {
         const nextRunAt = computeNextRunAt({
           frequency: sched.frequency as AutonomousScheduleFrequency,
           from: now,
+          timezone: safeTimezone,
           startsAt: sched.startsAt,
           endsAt: sched.endsAt,
           runCount: nextRunCount,

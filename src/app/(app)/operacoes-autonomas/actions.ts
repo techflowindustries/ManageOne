@@ -189,8 +189,14 @@ export async function deleteScheduleAction(formData: FormData): Promise<ActionFe
   }
 
   const scheduleId = String(formData.get("scheduleId") ?? "").trim();
-  await db.autonomousSchedule.deleteMany({
-    where: { id: scheduleId, companyId: ctx.companyId },
+  await db.$transaction(async (tx) => {
+    await tx.autonomousTask.updateMany({
+      where: { companyId: ctx.companyId, scheduleId },
+      data: { scheduleId: null },
+    });
+    await tx.autonomousSchedule.deleteMany({
+      where: { id: scheduleId, companyId: ctx.companyId },
+    });
   });
 
   await recordAutonomousAudit({

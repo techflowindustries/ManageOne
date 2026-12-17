@@ -310,6 +310,10 @@ model Membership {
   aiAgentExecutions AiAgentExecution[] @relation("AiAgentExecutionUserMembership")
   autonomousTasks   AutonomousTask[]   @relation("AutonomousTaskUserMembership")
   autonomousSchedules AutonomousSchedule[] @relation("AutonomousScheduleUserMembership")
+  autonomousApprovalsRequested AutonomousApproval[] @relation("AutonomousApprovalRequesterMembership")
+  autonomousApprovalsDecided   AutonomousApproval[] @relation("AutonomousApprovalApproverMembership")
+  autonomousAuditActors        AutonomousAuditLog[] @relation("AutonomousAuditActorMembership")
+  autonomousAuditApprovers     AutonomousAuditLog[] @relation("AutonomousAuditApproverMembership")
   supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
 
   @@unique([userId, companyId])
@@ -970,11 +974,12 @@ model AutonomousTask {
   company          Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   userMembership   Membership           @relation("AutonomousTaskUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AutonomousTask_companyId_userId_membership_fkey")
-  schedule         AutonomousSchedule?  @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  schedule         AutonomousSchedule?  @relation(fields: [companyId, scheduleId], references: [companyId, id], onDelete: Restrict, map: "AutonomousTask_companyId_scheduleId_tenant_fkey")
   steps            AutonomousTaskStep[]
   approvals        AutonomousApproval[]
   auditLogs        AutonomousAuditLog[]
 
+  @@unique([companyId, id])
   @@unique([companyId, idempotencyKey])
   @@index([companyId, status, createdAt])
   @@index([companyId, userId, createdAt])
@@ -1004,43 +1009,48 @@ model AutonomousTaskStep {
   durationMs          Int?
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
-  task                AutonomousTask       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task                AutonomousTask       @relation(fields: [companyId, taskId], references: [companyId, id], onDelete: Cascade, map: "AutonomousTaskStep_companyId_taskId_tenant_fkey")
   approvals           AutonomousApproval[]
+  auditLogs           AutonomousAuditLog[]
 
+  @@unique([companyId, id])
+  @@unique([companyId, taskId, id])
   @@index([taskId, stepOrder])
   @@index([companyId, status])
 }
 
 model AutonomousApproval {
-  id                String                   @id @default(cuid())
-  companyId         String
-  taskId            String
-  stepId            String
-  requestedByUserId String
-  approverUserId    String?
-  operationId       String
-  operationName     String
-  agentId           String
-  reason            String                   @db.Text
-  parameters        Json
-  parametersHash    String
-  changesSummary    String[]                 @default([])
-  recipientsSummary String?
-  estimatedImpact   String?
-  risks             String[]                 @default([])
-  requiredRoles     CompanyRole[]            @default([PROPRIETARIO, ADMINISTRADOR])
-  riskLevel         AutonomousRiskLevel      @default(MEDIUM)
-  status            AutonomousApprovalStatus @default(PENDING)
-  rejectionReason   String?                  @db.Text
-  expiresAt         DateTime
-  decidedAt         DateTime?
-  createdAt         DateTime                 @default(now())
-  updatedAt         DateTime                 @updatedAt
-  company           Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  task              AutonomousTask           @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  step              AutonomousTaskStep       @relation(fields: [stepId], references: [id], onDelete: Cascade)
-  requestedBy       User                     @relation("AutonomousApprovalRequester", fields: [requestedByUserId], references: [id], onDelete: Cascade)
-  approver          User?                    @relation("AutonomousApprovalApprover", fields: [approverUserId], references: [id], onDelete: SetNull)
+  id                  String                   @id @default(cuid())
+  companyId           String
+  taskId              String
+  stepId              String
+  requestedByUserId   String
+  approverUserId      String?
+  operationId         String
+  operationName       String
+  agentId             String
+  reason              String                   @db.Text
+  parameters          Json
+  parametersHash      String
+  changesSummary      String[]                 @default([])
+  recipientsSummary   String?
+  estimatedImpact     String?
+  risks               String[]                 @default([])
+  requiredRoles       CompanyRole[]            @default([PROPRIETARIO, ADMINISTRADOR])
+  riskLevel           AutonomousRiskLevel      @default(MEDIUM)
+  status              AutonomousApprovalStatus @default(PENDING)
+  rejectionReason     String?                  @db.Text
+  expiresAt           DateTime
+  decidedAt           DateTime?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  company             Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  task                AutonomousTask           @relation(fields: [companyId, taskId], references: [companyId, id], onDelete: Cascade, map: "AutonomousApproval_companyId_taskId_tenant_fkey")
+  step                AutonomousTaskStep       @relation(fields: [companyId, taskId, stepId], references: [companyId, taskId, id], onDelete: Cascade, map: "AutonomousApproval_companyId_taskId_stepId_tenant_fkey")
+  requestedBy         User                     @relation("AutonomousApprovalRequester", fields: [requestedByUserId], references: [id], onDelete: Cascade)
+  approver            User?                    @relation("AutonomousApprovalApprover", fields: [approverUserId], references: [id], onDelete: SetNull)
+  requesterMembership Membership               @relation("AutonomousApprovalRequesterMembership", fields: [companyId, requestedByUserId], references: [companyId, userId], onDelete: Restrict, map: "AutonomousApproval_companyId_requestedByUserId_membership_fkey")
+  approverMembership  Membership?              @relation("AutonomousApprovalApproverMembership", fields: [companyId, approverUserId], references: [companyId, userId], onDelete: Restrict, map: "AutonomousApproval_companyId_approverUserId_membership_fkey")
 
   @@index([companyId, status, expiresAt])
   @@index([taskId])
@@ -1073,31 +1083,35 @@ model AutonomousSchedule {
   userMembership Membership                 @relation("AutonomousScheduleUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AutonomousSchedule_companyId_userId_membership_fkey")
   tasks         AutonomousTask[]
 
+  @@unique([companyId, id])
   @@index([companyId, enabled, nextRunAt])
   @@index([enabled, nextRunAt])
 }
 
 model AutonomousAuditLog {
-  id               String          @id @default(cuid())
-  correlationId    String
-  companyId        String
-  taskId           String?
-  stepId           String?
-  actorUserId      String?
-  approverUserId   String?
-  agentId          String?
-  operationId      String?
-  action           String
-  outcome          String
-  parameters       Json?
-  previousState    Json?
-  nextState        Json?
-  errorMessage     String?         @db.Text
-  source           String          @default("UI")
-  policyVersion    Int             @default(1)
-  createdAt        DateTime        @default(now())
-  company          Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  task             AutonomousTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  id                 String              @id @default(cuid())
+  correlationId      String
+  companyId          String
+  taskId             String?
+  stepId             String?
+  actorUserId        String?
+  approverUserId     String?
+  agentId            String?
+  operationId        String?
+  action             String
+  outcome            String
+  parameters         Json?
+  previousState      Json?
+  nextState          Json?
+  errorMessage       String?             @db.Text
+  source             String              @default("UI")
+  policyVersion      Int                 @default(1)
+  createdAt          DateTime            @default(now())
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  task               AutonomousTask?     @relation(fields: [companyId, taskId], references: [companyId, id], onDelete: Restrict, map: "AutonomousAuditLog_companyId_taskId_tenant_fkey")
+  step               AutonomousTaskStep? @relation(fields: [companyId, stepId], references: [companyId, id], onDelete: Restrict, map: "AutonomousAuditLog_companyId_stepId_tenant_fkey")
+  actorMembership    Membership?         @relation("AutonomousAuditActorMembership", fields: [companyId, actorUserId], references: [companyId, userId], onDelete: Restrict, map: "AutonomousAuditLog_companyId_actorUserId_membership_fkey")
+  approverMembership Membership?         @relation("AutonomousAuditApproverMembership", fields: [companyId, approverUserId], references: [companyId, userId], onDelete: Restrict, map: "AutonomousAuditLog_companyId_approverUserId_membership_fkey")
 
   @@index([companyId, createdAt])
   @@index([companyId, taskId, createdAt])

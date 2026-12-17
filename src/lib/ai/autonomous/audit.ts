@@ -14,20 +14,20 @@ import type { AutonomousPolicyConfig } from "@/lib/ai/autonomous/types";
  * `notifyCompany` sem nunca registrar segredos ou credenciais.
  */
 
-function sanitizeValue(value: unknown): unknown {
+export function sanitizeAuditValue(value: unknown): unknown {
   if (typeof value === "string") {
     return redactSecrets(value).slice(0, 1000);
   }
   if (Array.isArray(value)) {
-    return value.slice(0, 30).map(sanitizeValue);
+    return value.slice(0, 30).map(sanitizeAuditValue);
   }
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (/(password|secret|token|apikey|authorization|credential)/i.test(k)) {
+      if (/(password|passwd|secret|token|apikey|api_key|authorization|credential|cookie|private_?key|jwt|bearer|cron_?secret)/i.test(k)) {
         out[k] = "[REDACTED]";
       } else {
-        out[k] = sanitizeValue(v);
+        out[k] = sanitizeAuditValue(v);
       }
     }
     return out;
@@ -54,13 +54,13 @@ export async function recordAutonomousAudit(entry: {
   policyVersion?: number;
 }): Promise<void> {
   const safeParams = entry.parameters
-    ? (sanitizeValue(entry.parameters) as Prisma.InputJsonValue)
+    ? (sanitizeAuditValue(entry.parameters) as Prisma.InputJsonValue)
     : undefined;
   const safePrev = entry.previousState
-    ? (sanitizeValue(entry.previousState) as Prisma.InputJsonValue)
+    ? (sanitizeAuditValue(entry.previousState) as Prisma.InputJsonValue)
     : undefined;
   const safeNext = entry.nextState
-    ? (sanitizeValue(entry.nextState) as Prisma.InputJsonValue)
+    ? (sanitizeAuditValue(entry.nextState) as Prisma.InputJsonValue)
     : undefined;
   const safeError = entry.errorMessage
     ? redactSecrets(entry.errorMessage).slice(0, 500)
