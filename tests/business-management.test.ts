@@ -786,7 +786,7 @@ describe("Etapa 5 — Documentos", () => {
       {},
       documentForm(
         { description: "Contrato assinado", expiryDate: "2027-12-31" },
-        { name: "..\\..\\pasta/contrato final.pdf", type: "application/pdf", bytes: "%PDF-1.7 conteúdo" },
+        { name: "..\\..\\pasta/contrato final.pdf", type: "application/pdf", bytes: "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n" },
       ),
     );
 
@@ -799,7 +799,7 @@ describe("Etapa 5 — Documentos", () => {
         category: "CONTRATO",
         fileName: "contrato final.pdf",
         mimeType: "application/pdf",
-        sizeBytes: Buffer.byteLength("%PDF-1.7 conteúdo"),
+        sizeBytes: Buffer.byteLength("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"),
         createdById: USER_A,
       }),
     );

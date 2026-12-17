@@ -13,6 +13,7 @@ import {
   MAX_DOCUMENT_BYTES,
   isAllowedDocumentType,
   sanitizeDocumentFileName,
+  validateDocumentContent,
 } from "@/lib/document-files";
 import type { ActionState } from "@/lib/action-state";
 
@@ -59,6 +60,17 @@ export async function uploadDocumentAction(_prev: ActionState, formData: FormDat
   const buffer = Buffer.from(await file.arrayBuffer());
   if (buffer.byteLength <= 0 || buffer.byteLength > MAX_DOCUMENT_BYTES) {
     return { fieldErrors: { file: "Não foi possível ler o arquivo." } };
+  }
+
+  // Validação do conteúdo real (magic bytes / estrutura OOXML), além de
+  // extensão, MIME declarado e tamanho.
+  const contentCheck = validateDocumentContent({ bytes: buffer, mimeType, fileName });
+  if (!contentCheck.ok) {
+    return {
+      fieldErrors: {
+        file: "O conteúdo do arquivo não corresponde ao tipo informado ou o arquivo está corrompido/inválido.",
+      },
+    };
   }
 
   const companyId = session.membership.companyId;
