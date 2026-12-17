@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { analyzeCompany } from "@/lib/services/insights";
 import { formatCurrency, monthKey, toDateKey, zonedDateTimeToUtc } from "@/lib/format";
+import { CURRENT_PLAN } from "@/lib/plans";
 import {
   describeToolCall,
   evaluateToolCall,
@@ -351,7 +352,7 @@ export async function buildSnapshot(ctx: AiTenantContext): Promise<AiSnapshot> {
     servicosMaisConcluidos30d: resumoData.servicosMaisConcluidos30d,
     estoqueBaixo: estoque.ok ? estoque.data : [],
     usoIa: {
-      limiteMensal: settings?.aiMonthlyLimit ?? 100,
+      limiteMensal: settings?.aiMonthlyLimit ?? CURRENT_PLAN.aiMonthlyLimit,
       mensagensNoMes: usage?.messageCount ?? 0,
       periodo: monthKey(),
     },

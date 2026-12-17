@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { monthKey } from "@/lib/format";
+import { CURRENT_PLAN } from "@/lib/plans";
 import { redactSecrets } from "@/lib/ai/policy";
 import type {
   AiEstimatedCost,
@@ -200,7 +201,7 @@ async function safeCount(fn: () => Promise<number>): Promise<number> {
 
 async function loadQuota(companyId: string): Promise<AiMetricsSummary["quotas"]> {
   const period = monthKey();
-  let limit = 100;
+  let limit = CURRENT_PLAN.aiMonthlyLimit;
   let used = 0;
   try {
     const [settings, usage] = await Promise.all([

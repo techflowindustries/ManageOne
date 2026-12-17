@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { monthKey } from "@/lib/format";
 import { computeAiUsage } from "@/lib/ai-limit";
+import { CURRENT_PLAN } from "@/lib/plans";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import {
   buildSystemPrompt,
@@ -52,7 +53,7 @@ async function getCompanyMonthlyUsage(companyId: string, period = monthKey()) {
     db.companySettings.findUnique({ where: { companyId }, select: { aiMonthlyLimit: true } }),
     db.aiUsage.findUnique({ where: { companyId_period: { companyId, period } } }),
   ]);
-  const limit = settings?.aiMonthlyLimit ?? 100;
+  const limit = settings?.aiMonthlyLimit ?? CURRENT_PLAN.aiMonthlyLimit;
   const used = usage?.messageCount ?? 0;
   return { ...computeAiUsage(limit, used), period };
 }

@@ -23,13 +23,12 @@ import {
   MP_CARD_RECURRING_ENABLED,
   MP_PIX_ORDERS_ENABLED,
   PIX_PROVIDER,
-  PLAN_NAME,
   PLAN_PRICE_CENTS,
-  PLAN_PRICE_LABEL,
   SUBSCRIPTION_GRACE_DAYS,
   PREVIEW_SUBSCRIPTION_SIMULATION_ENABLED,
 } from "@/lib/config";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { CURRENT_PLAN, resolvePlan } from "@/lib/plans";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import {
   canStartPix,
@@ -122,6 +121,9 @@ export default async function SubscriptionPage() {
     : null;
 
   const amountCents = subscription?.amountCents ?? PLAN_PRICE_CENTS;
+  const resolvedPlan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code);
+  const currentPlan = resolvedPlan ?? CURRENT_PLAN;
+  const unknownPlanCode = Boolean(subscription?.plan) && !resolvedPlan;
   const recurringActive = isRecurringActive(subscription);
   const isSimulatedRecurring = Boolean(subscription?.providerPreapprovalId?.startsWith("preview_sim_"));
   const recurringCancelled = (subscription?.providerStatus ?? "").toLowerCase() === "cancelled";
@@ -223,7 +225,7 @@ export default async function SubscriptionPage() {
         enabled={MP_CARD_RECURRING_ENABLED}
         amountCents={amountCents}
         payerEmail={session.user.email}
-        planName={PLAN_NAME}
+        planName={currentPlan.name}
       />
       {subscription?.providerPreapprovalId ? (
         <RecurringControls
@@ -252,11 +254,20 @@ export default async function SubscriptionPage() {
         </Alert>
       ) : null}
 
+      {unknownPlanCode ? (
+        <Alert tone="warning" title="Código de plano não reconhecido">
+          O código <code className="rounded bg-white/70 px-1">{subscription?.plan}</code> registrado na
+          assinatura não está no catálogo atual. Os valores exibidos usam o plano {CURRENT_PLAN.name} como
+          referência; fale com o suporte antes de qualquer alteração.
+        </Alert>
+      ) : null}
+
       <Card>
         <CardHeader>
           <div>
-            <CardTitle>{PLAN_NAME}</CardTitle>
-            <p className="mt-0.5 text-[12.5px] text-muted">{PLAN_PRICE_LABEL} por mês · sem fidelidade</p>
+            <CardTitle>{currentPlan.name}</CardTitle>
+            <p className="mt-0.5 text-[12.5px] text-muted">{currentPlan.priceLabel} por mês · sem fidelidade</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-muted">{currentPlan.description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="neutral">{billingModeLabel[recurringActive ? "CARD_RECURRING" : "PIX_MANUAL"]}</Badge>
@@ -292,6 +303,13 @@ export default async function SubscriptionPage() {
                 ? `${daysLeft} dia${daysLeft === 1 ? "" : "s"} restante${daysLeft === 1 ? "" : "s"}`
                 : "Acesso operacional bloqueado"}
             </p>
+          </div>
+          <div className="border-t border-line pt-3 text-[12px] leading-relaxed text-muted sm:col-span-3">
+            Inclui IA com {currentPlan.aiMonthlyLimit} mensagens/mês por padrão e até{" "}
+            {currentPlan.maxActiveApiKeys} chaves de API ativas.{" "}
+            <Link href="/configuracoes/plano" className="font-medium text-brand hover:text-brand-strong">
+              Ver plano e limites
+            </Link>
           </div>
         </CardBody>
       </Card>

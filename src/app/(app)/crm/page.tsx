@@ -5,8 +5,10 @@ import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
+import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { crmStageLabel } from "@/lib/labels";
+import { parsePage } from "@/lib/pagination";
 import { OpportunityForm, TagForms } from "./crm-forms";
 import { removeCustomerTagAction, updateOpportunityStageAction } from "./actions";
 import type { CrmStage } from "@prisma/client";
@@ -15,6 +17,8 @@ export const metadata: Metadata = { title: "CRM" };
 
 const STAGES: CrmStage[] = ["NOVO", "CONTATO_FEITO", "PROPOSTA", "NEGOCIACAO", "GANHO", "PERDIDO"];
 const TERMINAL: CrmStage[] = ["GANHO", "PERDIDO"];
+const PAGE_SIZE = 24;
+const LINKS_PAGE_SIZE = 20;
 
 const stageTone: Record<CrmStage, "neutral" | "brand" | "navy" | "warning" | "success" | "danger"> = {
   NOVO: "neutral",
@@ -25,20 +29,44 @@ const stageTone: Record<CrmStage, "neutral" | "brand" | "navy" | "warning" | "su
   PERDIDO: "danger",
 };
 
-export default async function CrmPage() {
+type SearchParams = Promise<{ page?: string; linksPage?: string }>;
+
+export default async function CrmPage({ searchParams }: { searchParams: SearchParams }) {
   const session = await requireModule("CRM");
   const companyId = session.membership.companyId;
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);
+  const params = await searchParams;
+  const page = parsePage(params.page);
+  const linksPage = parsePage(params.linksPage);
 
-  const [opportunities, customers, memberships, tags, links, openAgg, wonMonth] = await Promise.all([
+  const [
+    opportunities,
+    opportunitiesTotal,
+    stageGroups,
+    customers,
+    memberships,
+    tags,
+    links,
+    linksTotal,
+    openAgg,
+    wonMonth,
+  ] = await Promise.all([
     db.crmOpportunity.findMany({
       where: { companyId },
       orderBy: [{ updatedAt: "desc" }],
-      take: 300,
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
       include: {
         customer: { select: { name: true } },
         owner: { select: { name: true } },
       },
+    }),
+    db.crmOpportunity.count({ where: { companyId } }),
+    db.crmOpportunity.groupBy({
+      by: ["stage"],
+      where: { companyId },
+      _count: { _all: true },
+      _sum: { valueCents: true },
     }),
     db.customer.findMany({ where: { companyId }, orderBy: { name: "asc" }, take: 500, select: { id: true, name: true } }),
     db.membership.findMany({
@@ -55,12 +83,14 @@ export default async function CrmPage() {
     db.customerTagLink.findMany({
       where: { companyId },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      skip: (linksPage - 1) * LINKS_PAGE_SIZE,
+      take: LINKS_PAGE_SIZE,
       include: {
         customer: { select: { name: true } },
         tag: { select: { name: true, color: true } },
       },
     }),
+    db.customerTagLink.count({ where: { companyId } }),
     db.crmOpportunity.aggregate({
       where: { companyId, stage: { notIn: TERMINAL } },
       _sum: { valueCents: true },
@@ -75,9 +105,17 @@ export default async function CrmPage() {
   }));
   const openCount = openAgg._count._all;
   const openValue = openAgg._sum.valueCents ?? 0;
-  const wonCount = opportunities.filter((o) => o.stage === "GANHO").length;
-  const lostCount = opportunities.filter((o) => o.stage === "PERDIDO").length;
+  const stageStats = new Map(
+    stageGroups.map((group) => [
+      group.stage,
+      { count: group._count._all, value: group._sum.valueCents ?? 0 },
+    ]),
+  );
+  const wonCount = stageStats.get("GANHO")?.count ?? 0;
+  const lostCount = stageStats.get("PERDIDO")?.count ?? 0;
   const conversion = wonCount + lostCount > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : null;
+  const pipelineParams = { linksPage: linksPage > 1 ? String(linksPage) : undefined };
+  const linksParams = { page: page > 1 ? String(page) : undefined };
 
   return (
     <div className="space-y-4">
@@ -112,18 +150,22 @@ export default async function CrmPage() {
         <div className="grid gap-4 sm:grid-cols-2">
           {STAGES.map((stage) => {
             const stageItems = opportunities.filter((o) => o.stage === stage);
-            const stageValue = stageItems.reduce((sum, o) => sum + o.valueCents, 0);
+            const stats = stageStats.get(stage) ?? { count: 0, value: 0 };
             return (
               <Card key={stage}>
                 <CardHeader className="px-4 py-3">
                   <div className="flex items-center gap-2">
                     <Badge tone={stageTone[stage]}>{crmStageLabel[stage]}</Badge>
-                    <span className="text-[11px] text-muted">{stageItems.length} · {formatCurrency(stageValue)}</span>
+                    <span className="text-[11px] text-muted">{stats.count} · {formatCurrency(stats.value)}</span>
                   </div>
                 </CardHeader>
                 <CardBody className="space-y-2.5 px-4 py-3">
                   {stageItems.length === 0 ? (
-                    <p className="text-[11.5px] text-muted">Nenhuma oportunidade neste estágio.</p>
+                    <p className="text-[11.5px] text-muted">
+                      {stats.count > 0
+                        ? "Nenhuma oportunidade neste estágio nesta página."
+                        : "Nenhuma oportunidade neste estágio."}
+                    </p>
                   ) : (
                     stageItems.map((opportunity) => (
                       <div key={opportunity.id} className="rounded-lg border border-line p-2.5">
@@ -167,6 +209,18 @@ export default async function CrmPage() {
           })}
         </div>
       </div>
+
+      {opportunitiesTotal > PAGE_SIZE ? (
+        <div className="overflow-hidden rounded-card border border-line bg-white shadow-card">
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={opportunitiesTotal}
+            basePath="/crm"
+            params={pipelineParams}
+          />
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -221,6 +275,16 @@ export default async function CrmPage() {
             </ul>
           )}
         </CardBody>
+        {linksTotal > LINKS_PAGE_SIZE ? (
+          <Pagination
+            page={linksPage}
+            pageSize={LINKS_PAGE_SIZE}
+            total={linksTotal}
+            basePath="/crm"
+            params={linksParams}
+            pageParam="linksPage"
+          />
+        ) : null}
       </Card>
     </div>
   );

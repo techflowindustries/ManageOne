@@ -1520,6 +1520,7 @@ model CrmOpportunity {
   @@index([companyId, stage])
   @@index([companyId, expectedCloseDate])
   @@index([companyId, customerId])
+  @@index([companyId, updatedAt])
 }
 
 model CustomerTag {
@@ -1547,6 +1548,7 @@ model CustomerTagLink {
 
   @@unique([companyId, customerId, tagId])
   @@index([companyId, tagId])
+  @@index([companyId, createdAt])
 }
 
 model Department {
@@ -1915,5 +1917,6 @@ model ApiKey {
 
   @@unique([companyId, id])
   @@index([companyId, createdAt])
+  @@index([companyId, active])
   @@index([keyPrefix])
 }

@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
 import { apiScopeLabel } from "@/lib/labels";
+import { CURRENT_PLAN, resolvePlan } from "@/lib/plans";
 import { CreateApiKeyForm, RevokeApiKeyForm } from "./api-key-forms";
 
 export const metadata: Metadata = { title: "API pública" };
@@ -18,22 +19,27 @@ export default async function ApiKeysPage() {
   const session = await requireManager();
   const companyId = session.membership.companyId;
 
-  const keys = await db.apiKey.findMany({
-    where: { companyId },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-    select: {
-      id: true,
-      name: true,
-      keyPrefix: true,
-      scopes: true,
-      active: true,
-      lastUsedAt: true,
-      revokedAt: true,
-      createdAt: true,
-      creatorMembership: { select: { user: { select: { name: true } } } },
-    },
-  });
+  const [keys, activeKeyCount, subscription] = await Promise.all([
+    db.apiKey.findMany({
+      where: { companyId },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: {
+        id: true,
+        name: true,
+        keyPrefix: true,
+        scopes: true,
+        active: true,
+        lastUsedAt: true,
+        revokedAt: true,
+        createdAt: true,
+        creatorMembership: { select: { user: { select: { name: true } } } },
+      },
+    }),
+    db.apiKey.count({ where: { companyId, active: true, revokedAt: null } }),
+    db.subscription.findUnique({ where: { companyId }, select: { plan: true } }),
+  ]);
+  const plan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code) ?? CURRENT_PLAN;
 
   return (
     <div className="space-y-4">
@@ -55,7 +61,9 @@ export default async function ApiKeysPage() {
           <CardTitle className="flex items-center gap-2">
             <KeyRound size={15} className="text-muted" aria-hidden /> Nova chave
           </CardTitle>
-          <span className="text-[11.5px] text-muted">Máximo de 20 chaves ativas</span>
+          <span className="text-[11.5px] text-muted">
+            {activeKeyCount} de {plan.maxActiveApiKeys} chaves ativas
+          </span>
         </CardHeader>
         <CardBody>
           <CreateApiKeyForm />

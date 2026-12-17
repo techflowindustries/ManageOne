@@ -325,4 +325,24 @@ describe("contratos de integridade entre empresas", () => {
     expect(prefixIndex).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(prefixIndex).not.toMatch(/\bTRUNCATE\b/i);
   });
+
+  it("Etapa 9: índices aditivos de escala para pipeline, tags e chaves ativas", () => {
+    const scale = migration("20261217234500_ecosystem_scale_indexes");
+
+    expect(scale).toContain(
+      'CREATE INDEX "ApiKey_companyId_active_idx" ON "ApiKey"("companyId", "active")',
+    );
+    expect(scale).toContain(
+      'CREATE INDEX "CrmOpportunity_companyId_updatedAt_idx" ON "CrmOpportunity"("companyId", "updatedAt")',
+    );
+    expect(scale).toContain(
+      'CREATE INDEX "CustomerTagLink_companyId_createdAt_idx" ON "CustomerTagLink"("companyId", "createdAt")',
+    );
+
+    // Migration aditiva: somente índices, sem alteração de colunas ou dados.
+    expect(scale).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
+    expect(scale).not.toMatch(/\bTRUNCATE\b/i);
+    expect(scale).not.toMatch(/\bDELETE\b/i);
+    expect(scale).not.toMatch(/\bALTER\s+TABLE\b/i);
+  });
 });

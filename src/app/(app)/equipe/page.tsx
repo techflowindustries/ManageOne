@@ -5,31 +5,42 @@ import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
+import { Pagination } from "@/components/ui/pagination";
 import { formatDate } from "@/lib/format";
 import { moduleLabel, roleLabel } from "@/lib/labels";
+import { parsePage } from "@/lib/pagination";
 import { MemberCreateForm } from "./member-create-form";
 import { MemberEditor } from "./member-editor";
 import type { Membership } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Equipe" };
 
-type MembershipWithUser = Membership & { user: { id: string; name: string; email: string; status: string } };
+const PAGE_SIZE = 20;
 
-export default async function TeamPage() {
+type MembershipWithUser = Membership & { user: { id: string; name: string; email: string; status: string } };
+type SearchParams = Promise<{ page?: string }>;
+
+export default async function TeamPage({ searchParams }: { searchParams: SearchParams }) {
   const session = await requireManager();
   const companyId = session.membership.companyId;
   const actorIsOwner = session.membership.role === "PROPRIETARIO";
+  const params = await searchParams;
+  const page = parsePage(params.page);
 
-  const memberships = (await db.membership.findMany({
-    where: { companyId },
-    include: { user: { select: { id: true, name: true, email: true, status: true } } },
-    orderBy: [{ role: "asc" }, { createdAt: "asc" }],
-    take: 500,
-  })) as MembershipWithUser[];
-
-  const activeCount = memberships.filter((member) => member.active).length;
-  const adminCount = memberships.filter((member) => member.role === "ADMINISTRADOR").length;
-  const employeeCount = memberships.filter((member) => member.role === "FUNCIONARIO").length;
+  const [memberships, totalMembers, activeCount, adminCount, employeeCount, ownerCount] = await Promise.all([
+    db.membership.findMany({
+      where: { companyId },
+      include: { user: { select: { id: true, name: true, email: true, status: true } } },
+      orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    }) as Promise<MembershipWithUser[]>,
+    db.membership.count({ where: { companyId } }),
+    db.membership.count({ where: { companyId, active: true } }),
+    db.membership.count({ where: { companyId, role: "ADMINISTRADOR" } }),
+    db.membership.count({ where: { companyId, role: "FUNCIONARIO" } }),
+    db.membership.count({ where: { companyId, role: "PROPRIETARIO" } }),
+  ]);
 
   return (
     <div className="space-y-4">
@@ -39,10 +50,10 @@ export default async function TeamPage() {
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Pessoas" value={String(memberships.length)} hint={`${activeCount} com acesso ativo`} />
+        <StatTile label="Pessoas" value={String(totalMembers)} hint={`${activeCount} com acesso ativo`} />
         <StatTile label="Administradores" value={String(adminCount)} tone="brand" />
         <StatTile label="Funcionários" value={String(employeeCount)} />
-        <StatTile label="Proprietário" value={String(memberships.filter((member) => member.role === "PROPRIETARIO").length)} hint="acesso total" />
+        <StatTile label="Proprietário" value={String(ownerCount)} hint="acesso total" />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.05fr_1fr]">
@@ -51,6 +62,7 @@ export default async function TeamPage() {
             <CardTitle className="flex items-center gap-2">
               <Users size={15} className="text-muted" aria-hidden /> Pessoas com acesso
             </CardTitle>
+            <span className="text-[11.5px] text-muted">{totalMembers} pessoa(s)</span>
           </CardHeader>
           <CardBody className="space-y-2.5">
             {memberships.map((member) => {
@@ -115,6 +127,13 @@ export default async function TeamPage() {
               );
             })}
           </CardBody>
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={totalMembers}
+            basePath="/equipe"
+            params={{}}
+          />
         </Card>
 
         <Card>

@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Building2, KeyRound, MapPin, ShieldCheck, Upload } from "lucide-react";
+import { Bot, Building2, Gauge, KeyRound, MapPin, ShieldCheck, Upload } from "lucide-react";
 import { requireActiveSubscription, isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatDate } from "@/lib/format";
+import { CURRENT_PLAN } from "@/lib/plans";
 import { roleLabel, subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import { CompanySettingsForm } from "./company-form";
 import { PasswordForm, ProfileForm } from "./account-forms";
@@ -67,6 +68,30 @@ export default async function SettingsPage() {
         </CardHeader>
         <CardBody className="grid gap-2 sm:grid-cols-3">
           <Link
+            href="/configuracoes/plano"
+            className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+          >
+            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+              <Gauge size={13} aria-hidden /> Plano e limites
+            </span>
+            <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+              Veja o plano vigente, o consumo real de IA e os limites da empresa.
+            </span>
+          </Link>
+          {manager ? (
+            <Link
+              href="/configuracoes/ia"
+              className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <Bot size={13} aria-hidden /> Governança de IA
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+                Controle o uso da IA, permissões por perfil e os agentes especializados.
+              </span>
+            </Link>
+          ) : null}
+          <Link
             href="/configuracoes/unidades"
             className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
           >
@@ -123,7 +148,7 @@ export default async function SettingsPage() {
                 brandColor: settings?.brandColor ?? "",
                 allowNegativeStock: settings?.allowNegativeStock ?? false,
                 lowStockAlerts: settings?.lowStockAlerts ?? true,
-                aiMonthlyLimit: settings?.aiMonthlyLimit ?? 100,
+                aiMonthlyLimit: settings?.aiMonthlyLimit ?? CURRENT_PLAN.aiMonthlyLimit,
                 appointmentReminderHours: settings?.appointmentReminderHours ?? 24,
               }}
             />

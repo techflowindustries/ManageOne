@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, Bot, Lightbulb, RotateCcw, Sparkles, UserRound, Users, Wrench } from "lucide-react";
+import { AlertTriangle, Bot, Lightbulb, RotateCcw, ShieldCheck, Sparkles, UserRound, Users, Wrench } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
+import { isManager } from "@/lib/auth/session";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
@@ -62,6 +63,14 @@ export default async function AiPage() {
         description="Consultas e análises inteligentes sobre os dados reais da sua empresa. Para executar ações com aprovação e automações, acesse Operações Autônomas."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {isManager(session.membership.role) ? (
+              <Link
+                href="/configuracoes/ia"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-slate-600 hover:bg-surface"
+              >
+                <ShieldCheck size={13} aria-hidden /> Governança de IA
+              </Link>
+            ) : null}
             <Link
               href="/operacoes-autonomas"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-3 text-[13px] font-medium text-brand-700 hover:bg-brand-100"

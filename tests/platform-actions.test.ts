@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     customer: { findFirst: vi.fn(), create: vi.fn() },
     product: { findFirst: vi.fn(), create: vi.fn() },
     stockMovement: { create: vi.fn() },
+    subscription: { findUnique: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
@@ -107,6 +108,7 @@ beforeEach(() => {
   mocks.db.apiKey.updateMany.mockResolvedValue({ count: 1 });
   mocks.db.customer.findFirst.mockResolvedValue(null);
   mocks.db.customer.create.mockResolvedValue({ id: "customer_1" });
+  mocks.db.subscription.findUnique.mockResolvedValue({ plan: "GESTAO360_COMPLETO" });
   mocks.db.$queryRaw.mockResolvedValue([]);
   mocks.db.$transaction.mockImplementation(async (callback: (tx: unknown) => unknown) =>
     callback({
@@ -368,12 +370,16 @@ describe("chaves de API", () => {
     expect(mocks.db.apiKey.create).not.toHaveBeenCalled();
   });
 
-  it("respeita o limite de 20 chaves ativas por empresa", async () => {
+  it("respeita o limite de 20 chaves ativas por empresa vindo do plano", async () => {
     mocks.db.apiKey.count.mockResolvedValueOnce(20);
     const state = await createApiKeyAction(INITIAL, formData({ name: "ERP", scopes: ["CUSTOMERS_READ"] }));
     expect(state.error).toMatch(/limite de 20/i);
     expect(mocks.db.apiKey.count).toHaveBeenCalledWith({
       where: { companyId: COMPANY_A, active: true, revokedAt: null },
+    });
+    expect(mocks.db.subscription.findUnique).toHaveBeenCalledWith({
+      where: { companyId: COMPANY_A },
+      select: { plan: true },
     });
     expect(mocks.db.apiKey.create).not.toHaveBeenCalled();
 

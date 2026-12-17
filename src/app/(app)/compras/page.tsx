@@ -9,8 +9,10 @@ import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, formatDate, monthKey } from "@/lib/format";
 import { purchaseOrderStatusLabel } from "@/lib/labels";
+import { parsePage } from "@/lib/pagination";
 import {
   receivePurchaseOrderAction,
   toggleSupplierAction,
@@ -21,6 +23,11 @@ import type { PurchaseOrderStatus } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Compras" };
 
+const ORDERS_PAGE_SIZE = 20;
+const SUPPLIERS_PAGE_SIZE = 20;
+
+type SearchParams = Promise<{ page?: string; spage?: string }>;
+
 const statusTone: Record<PurchaseOrderStatus, "neutral" | "brand" | "success" | "danger"> = {
   RASCUNHO: "neutral",
   ENVIADO: "brand",
@@ -28,19 +35,41 @@ const statusTone: Record<PurchaseOrderStatus, "neutral" | "brand" | "success" | 
   CANCELADO: "danger",
 };
 
-export default async function PurchasesPage() {
+export default async function PurchasesPage({ searchParams }: { searchParams: SearchParams }) {
   const session = await requireModule("COMPRAS");
   const companyId = session.membership.companyId;
   const canManage = isManager(session.membership.role);
   const monthStart = new Date(`${monthKey()}-01T00:00:00-03:00`);
+  const params = await searchParams;
+  const page = parsePage(params.page);
+  const spage = parsePage(params.spage);
 
-  const [suppliers, products, orders, openAgg, receivedMonth] = await Promise.all([
+  const [
+    suppliers,
+    suppliersTotal,
+    activeSupplierOptions,
+    activeSuppliersCount,
+    products,
+    orders,
+    ordersTotal,
+    openAgg,
+    receivedMonth,
+  ] = await Promise.all([
     db.supplier.findMany({
       where: { companyId },
       orderBy: [{ active: "desc" }, { name: "asc" }],
-      take: 500,
+      skip: (spage - 1) * SUPPLIERS_PAGE_SIZE,
+      take: SUPPLIERS_PAGE_SIZE,
       select: { id: true, name: true, document: true, phone: true, email: true, active: true },
     }),
+    db.supplier.count({ where: { companyId } }),
+    db.supplier.findMany({
+      where: { companyId, active: true },
+      orderBy: { name: "asc" },
+      take: 500,
+      select: { id: true, name: true },
+    }),
+    db.supplier.count({ where: { companyId, active: true } }),
     db.product.findMany({
       where: { companyId, active: true },
       orderBy: { name: "asc" },
@@ -50,12 +79,14 @@ export default async function PurchasesPage() {
     db.purchaseOrder.findMany({
       where: { companyId },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      skip: (page - 1) * ORDERS_PAGE_SIZE,
+      take: ORDERS_PAGE_SIZE,
       include: {
         supplier: { select: { name: true } },
         items: { select: { id: true, description: true, quantity: true, unitCostCents: true, totalCents: true } },
       },
     }),
+    db.purchaseOrder.count({ where: { companyId } }),
     db.purchaseOrder.aggregate({
       where: { companyId, status: { in: ["RASCUNHO", "ENVIADO"] } },
       _sum: { totalCents: true },
@@ -68,12 +99,13 @@ export default async function PurchasesPage() {
     }),
   ]);
 
-  const activeSuppliers = suppliers.filter((supplier) => supplier.active);
   const openCount = openAgg._count._all;
   const openValue = openAgg._sum.totalCents ?? 0;
   const receivedCount = receivedMonth._count._all;
   const receivedValue = receivedMonth._sum.totalCents ?? 0;
-  const supplierOptions = activeSuppliers.map((supplier) => ({ id: supplier.id, name: supplier.name }));
+  const supplierOptions = activeSupplierOptions.map((supplier) => ({ id: supplier.id, name: supplier.name }));
+  const ordersParams = { spage: spage > 1 ? String(spage) : undefined };
+  const suppliersParams = { page: page > 1 ? String(page) : undefined };
 
   return (
     <div className="space-y-4">
@@ -89,7 +121,7 @@ export default async function PurchasesPage() {
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Fornecedores ativos" value={String(activeSuppliers.length)} tone="brand" />
+        <StatTile label="Fornecedores ativos" value={String(activeSuppliersCount)} tone="brand" />
         <StatTile label="Pedidos em aberto" value={String(openCount)} hint="Rascunho ou enviado" />
         <StatTile label="Valor em aberto" value={formatCurrency(openValue)} tone="warning" />
         <StatTile
@@ -131,6 +163,7 @@ export default async function PurchasesPage() {
           <CardTitle className="flex items-center gap-2">
             <PackageCheck size={15} className="text-muted" aria-hidden /> Pedidos de compra
           </CardTitle>
+          <span className="text-[11.5px] text-muted">{ordersTotal} pedido(s)</span>
         </CardHeader>
         {orders.length === 0 ? (
           <EmptyState
@@ -233,11 +266,19 @@ export default async function PurchasesPage() {
             </TBody>
           </Table>
         )}
+        <Pagination
+          page={page}
+          pageSize={ORDERS_PAGE_SIZE}
+          total={ordersTotal}
+          basePath="/compras"
+          params={ordersParams}
+        />
       </Card>
 
       <Card>
         <CardHeader>
           <CardTitle>Fornecedores</CardTitle>
+          <span className="text-[11.5px] text-muted">{suppliersTotal} fornecedor(es)</span>
         </CardHeader>
         {suppliers.length === 0 ? (
           <EmptyState icon={Truck} title="Nenhum fornecedor" description="Cadastre fornecedores para emitir pedidos de compra." />
@@ -279,6 +320,14 @@ export default async function PurchasesPage() {
             </TBody>
           </Table>
         )}
+        <Pagination
+          page={spage}
+          pageSize={SUPPLIERS_PAGE_SIZE}
+          total={suppliersTotal}
+          basePath="/compras"
+          params={suppliersParams}
+          pageParam="spage"
+        />
       </Card>
     </div>
   );

@@ -7,10 +7,10 @@ import { audit } from "@/lib/audit";
 import { generateApiKeyToken } from "@/lib/security/api-keys";
 import { toFieldErrors } from "@/lib/validation/form";
 import { apiKeyIdSchema, apiKeySchema } from "@/lib/validation/platform";
+import { CURRENT_PLAN, isApiKeyLimitReached, resolvePlan } from "@/lib/plans";
 import type { ActionState } from "@/lib/action-state";
 
 const PATH = "/configuracoes/api";
-const MAX_ACTIVE_API_KEYS = 20;
 
 export async function createApiKeyAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireManager();
@@ -27,6 +27,12 @@ export async function createApiKeyAction(_prev: ActionState, formData: FormData)
     return { fieldErrors: toFieldErrors(parsed.error.issues), error: "Revise os campos destacados." };
   }
 
+  const subscription = await db.subscription.findUnique({
+    where: { companyId },
+    select: { plan: true },
+  });
+  const plan = resolvePlan(subscription?.plan ?? CURRENT_PLAN.code) ?? CURRENT_PLAN;
+
   const generated = await generateApiKeyToken();
   // Contagem e criação na mesma transação com lock da empresa: duas abas
   // simultâneas não conseguem ultrapassar o limite de chaves ativas.
@@ -35,7 +41,7 @@ export async function createApiKeyAction(_prev: ActionState, formData: FormData)
     const activeCount = await tx.apiKey.count({
       where: { companyId, active: true, revokedAt: null },
     });
-    if (activeCount >= MAX_ACTIVE_API_KEYS) return null;
+    if (isApiKeyLimitReached(activeCount, plan)) return null;
     return tx.apiKey.create({
       data: {
         companyId,
@@ -50,7 +56,7 @@ export async function createApiKeyAction(_prev: ActionState, formData: FormData)
   });
   if (!created) {
     return {
-      error: `Limite de ${MAX_ACTIVE_API_KEYS} chaves ativas por empresa. Revogue uma chave antes de criar outra.`,
+      error: `Limite de ${plan.maxActiveApiKeys} chaves ativas por empresa. Revogue uma chave antes de criar outra.`,
     };
   }
 
