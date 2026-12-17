@@ -37,7 +37,7 @@ Nunca há campo de perfil vindo do formulário para decidir permissão. O papel 
 
 1. `requireUser()` — sessão válida e usuário ativo.
 2. `requireMembership()` — usuário vinculado a uma empresa ativa.
-3. `requireActiveSubscription()` — assinatura `ATIVA` com período vigente ou dentro de `SUBSCRIPTION_GRACE_DAYS`, pela regra única `hasModuleAccess` (também usada no login, no shell, na tela `/assinatura` e na tela admin da empresa; PR #24).
+3. `requireActiveSubscription()` — assinatura `ATIVA` e `hasActiveAccess(subscription, now, SUBSCRIPTION_GRACE_DAYS)` (período vigente ou dentro da carência). O shell, a tela `/assinatura` e a tela admin da empresa usam `hasActiveAccess`; a unificação em `hasModuleAccess` está proposta na PR #24 (aberta).
 4. `requireModule(key)` — módulo habilitado na empresa e liberado para o perfil.
 5. `requireManager()` — ações de gestão (equipe, configurações, aprovar/recusar orçamento, reabrir/cancelar ordem).
 

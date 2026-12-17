@@ -3,8 +3,7 @@
 ## Automatizados
 
 ```bash
-npm test          # Vitest: 37 arquivos / 452 testes na sandbox (f91a9cf);
-                  # 457 na PR #24; 471 na PR #27 (cron); 484 na PR #28 (IA)
+npm test          # Vitest: 42 arquivos / 545 testes (CI #222, branch fix/mp-full-audit-20261216)
 npm run checklist:launch  # checklist automatizado de lançamento (PR #29; ver abaixo)
 npm run typecheck # tsc --noEmit
 npm run lint      # ESLint 9 (flat config em eslint.config.mjs)
@@ -22,9 +21,8 @@ npm run build     # build de produção
 | `tests/csv.test.ts` | aspas duplicadas, separador e quebra de linha dentro do campo, neutralização de fórmulas (`=`, `+`, `-`, `@`), dinheiro e data/hora |
 | `tests/report-range.test.ts` | presets mês/30/90/ano com datas determinísticas e fallback para mês atual |
 | `tests/ai-limit.test.ts`, `tests/ai-tools.test.ts`, `tests/ai-tools-runner.test.ts`, `tests/ai-security.test.ts` | saldo mensal e bloqueio no limite; allowlist de ferramentas de IA, confirmação explícita para escrita, isolamento entre empresas, bloqueio de operações financeiras e de segredos, guarda de saída e prompt do sistema |
-| `tests/payments-*.test.ts` | renovação mensal, tolerância, exclusividade de modo e regra única `hasModuleAccess` (carência no login, na sessão, no shell e na tela `/assinatura` — PR #24); criação/cancelamento/recorrência com banco e provedor simulados; separação sandbox × produção (fail-closed); webhook (HMAC, dedupe, tópicos), Orders API, mapeamento de status, ativação idempotente, cursor de conciliação, cliente sem credencial |
-| `tests/cron-payments-route.test.ts` | rota `GET /api/cron/payments` com mocks (PR #27, 19 testes): `503` sem `CRON_SECRET`, `401` com credencial errada, `Authorization: Bearer`/`x-cron-secret`, recorrência `CARD_RECURRING` (lote de 50), cursor Pix (keyset, compare-and-set, avanço só após o lote), expiração de `PENDENTE` vencida, idempotência/concorrência, falhas do provedor e auditoria `payments.reconciliation_run` |
-| `tests/ai-service.test.ts` | `src/lib/services/ai.ts` com mocks (PR #28, 32 testes): contexto da sessão, `not-configured`, política (`prompt_injection`, `cross_tenant`, `secret_request` inclusive `gsk_`), cota mensal (padrão 100, limite 0/atingido, reserva atômica, estorno), tokens, payload, histórico (8 mensagens), redação de segredo, isolamento por `companyId`, HTTP 429/500/503, erro de rede, timeout, JSON inválido, conteúdo vazio, guarda de saída e propostas, `confirmAiAction`, `getConversation`/`resetConversation` |
+| `tests/payments-*.test.ts` | renovação mensal, tolerância, exclusividade de modo e `hasActiveAccess` (carência por `SUBSCRIPTION_GRACE_DAYS`); criação/cancelamento/recorrência com banco e provedor simulados (incluindo escrita condicionada contra corrida de renovação); separação sandbox × produção (fail-closed); webhook (HMAC, dedupe, tópicos), Orders API, mapeamento de status, ativação idempotente, cursor de conciliação, cliente sem credencial |
+| `tests/payments-cron-route.test.ts` | rota `GET /api/cron/payments` com mocks: `503` sem `CRON_SECRET`, `401` com credencial errada, `Authorization: Bearer`/`x-cron-secret`, gate R5, recorrência `CARD_RECURRING` (lote de 50), cursor Pix (keyset, compare-and-set, avanço só após o lote), expiração de `PENDENTE` vencida (`pedido_pending`/`pedido_unknown`), idempotência/concorrência, falhas do provedor e auditoria `payments.reconciliation_run` |
 | `tests/pix-rules.test.ts`, `tests/pix-signature.test.ts` | regras do Pix legado (decisão de ativação, valor, período) e validação HMAC do webhook Pix (manifesto, tolerância, replay) |
 | `tests/preview-safety.test.ts` | guard fail-closed do banco em Preview (`PREVIEW_DATABASE_ISOLATED`) |
 | `tests/tenant-integrity-migrations.test.ts` | constraints de vínculo por empresa nas migrações |
@@ -53,6 +51,8 @@ O workflow `.github/workflows/preview-quality-checks.yml` roda a cada push/PR pa
 ## Último resultado registrado (16/12/2026 — missão 2)
 
 Resultados por branch/PR (todos sem merge; a `main` segue em `ff36a21`). A base é a `sandbox/mercadopago` (`f91a9cf`).
+
+> **Registro histórico da missão 2.** Estado atual da auditoria completa do Mercado Pago (branch `fix/mp-full-audit-20261216`, aberta sobre a `main` `732b4c7`, sem merge/deploy): CI #222 — `vitest run` **42 arquivos / 545 testes** aprovados; `tsc --noEmit`, `eslint .`, `prisma validate`, `prisma generate` e `next build` com exit 0. Nenhuma migration nova foi necessária.
 
 - `npx vitest run`: 37 arquivos / **452 testes** na `sandbox/mercadopago` (`f91a9cf`); 37 arquivos / **457 testes** no branch `fix/login-grace-access-rule` (`74ffb30`, PR #24), com `hasModuleAccess`, a regressão de `VENCIDA` dentro da carência e a verificação de que a tela `/assinatura` usa a regra única; 38 arquivos / **471 testes** no branch `test/cron-reconciliation-coverage` (`711672f`, PR #27), com 19 testes novos da rota de cron; 38 arquivos / **484 testes** no branch `test/ai-service-coverage` (`bba6656`, PR #28), com 32 testes novos de `ai.ts` (mocks, sem chamadas pagas). No branch `feat/launch-checklist` (`5f9348a`, PR #29) a base de 452 testes permanece e o script `.mjs` é validado separadamente.
 - `npx tsc --noEmit`: sem erros (nos branches das PRs #24, #27, #28 e #29).

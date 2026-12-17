@@ -1,14 +1,21 @@
 # Pendências operacionais — ManageOne
 
-Estado de referência: **16/12/2026** (horário de São Paulo), branch
-`sandbox/mercadopago` em `f91a9cf` (PR #23 mergeada), `main` em `ff36a21`.
-Atualização de 16/12/2026: a PR #24 foi validada em Preview isolada
-(49/49 asserções), com correção da tela `/assinatura` no commit `74ffb30`;
-ver §7. Na missão 2 também foram concluídas as auditorias de segurança do
-GitHub, Neon (somente leitura), performance, IA, cron/conciliação,
-monitoramento e organização do repositório, além do checklist automatizado
-de lançamento; as PRs #25 a #30 estão abertas para revisão (não mergeadas).
-O consolidado está em
+Estado de referência: **16/12/2026** (horário de São Paulo). A `main` está
+no commit `732b4c7` (PR #22 mergeada) e a versão foi publicada em Production
+com deployment READY, sem migration nem escrita no banco. A PR #39
+(`fix/mp-full-audit-20261216`) permanece aberta e não mergeada; seu relatório
+registra 545 testes aprovados na CI #222, TypeScript, ESLint, Prisma validate/generate e
+build aprovados. A PR #39 recebeu uma correção adicional de concorrência no
+espelho de preapproval e testes de regressão; a CI #222 terminou verde em
+16/12/2026, com 42 arquivos e 545 testes aprovados, além de Prisma, migrations
+descartáveis, constraints multi-tenant, TypeScript, ESLint e auditoria de
+dependências sem vulnerabilidades. O cron Production ainda aguarda
+evidência da primeira execução agendada (consulta de logs sem escrita; foi
+programada uma verificação para 17/12/2026 às 03:15, horário de São Paulo).
+As flags de pagamentos Pix Orders e cartão recorrente em Production foram
+consultadas e permanecem `false`; portanto não há conciliação/cobrança ativa
+por essas rotas. A validação de pagamento real continua bloqueada. O
+consolidado anterior está em
 [`docs/RELATORIO-PROGRESSO-MISSAO2.md`](RELATORIO-PROGRESSO-MISSAO2.md).
 Este documento reúne **apenas o que depende de pessoa, credencial, decisão
 humana ou serviço externo** — não é uma lista de tarefas de código.
@@ -40,7 +47,7 @@ humana ou serviço externo** — não é uma lista de tarefas de código.
 | OP-07 | Dados legais (`LEGAL_COMPANY_NAME`, `LEGAL_CNPJ`, `LEGAL_ADDRESS`) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-08 | Revisão jurídica de termos, privacidade, cancelamento e LGPD | `PENDENTE DE DECISÃO HUMANA` | Responsável / jurídico |
 | OP-09 | Plano da Vercel (Hobby não permite uso comercial; cron 1x/dia) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
-| OP-10 | Revisão/merge das PRs #22 (release `main`) e #24 a #29 (fix, docs, scripts, testes e checklist) | `PENDENTE DE DECISÃO HUMANA` | Revisão humana |
+| OP-10 | Revisão/merge das PRs abertas, incluindo #39 (auditoria Mercado Pago) | `PENDENTE DE DECISÃO HUMANA` | Revisão humana |
 | OP-11 | PRs Dependabot #14 e #15 (superseded pela PR #22) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-12 | Limpeza das branches remotas antigas (`delete_branch_on_merge` já ativado) | `PENDENTE DE DECISÃO HUMANA` | Responsável |
 | OP-13 | Backup de longo prazo, teste de restauração e higiene de índices do Neon | `PENDENTE DE DECISÃO HUMANA` | Responsável |
@@ -183,10 +190,14 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
   `https://<domínio-de-produção>/api/webhooks/mercadopago` com os quatro
   tópicos: `orders`, `payment`, `subscription_preapproval`,
   `subscription_authorized_payment`.
+- **Validação de Sandbox:** o operador informou conclusão dos cenários
+  aprovado, recusado, pendente, estorno, eventos fora de ordem e entrega/
+  assinatura/registros do webhook. Isso não equivale a validação financeira
+  em Production.
 - **Decisão pendente:** confirmar no painel do Mercado Pago a aplicação de
-  produção (credenciais/URL/chave secreta), a aprovação para Assinaturas e se
-  as flags de Production devem permanecer como estão até a validação em teste.
-  A validação real de cobrança (OP-17) não pode ser executada nesta missão.
+  produção (credenciais/URL/chave secreta), a aprovação para Assinaturas e
+  manter as flags desligadas até autorização explícita da responsável.
+  A validação real de cobrança (OP-17) permanece bloqueada.
 - **Evidência:** `vercel env ls --environment production` (nomes/escopos),
   `docs/PAGAMENTOS.md`, auditoria somente leitura dos bancos em 15/12/2026,
   CI `validate` (que inclui teste de concorrência de ativação).
@@ -234,23 +245,45 @@ existem apenas no escopo Preview. Nenhuma variável foi alterada nesta missão.
 
 ### OP-10 — Revisão/merge de PRs (`PENDENTE DE DECISÃO HUMANA`)
 
-| PR | Estado em 16/12/2026 | Ação humana |
-| --- | --- | --- |
-| #22 `main` ← `sandbox/mercadopago` (release) | ABERTA, `CLEAN`, 188 arquivos/100 commits | Revisar e fazer o merge quando aprovado; **não foi mergeada nesta missão** |
-| #23 `docs/validacao-funcional-preview-20261215` → `sandbox/mercadopago` | **MERGEADA** em `f91a9cf`; checks verdes | nada a fazer |
-| #24 `fix/login-grace-access-rule` → `sandbox/mercadopago` | ABERTA (`0993b94`, `CLEAN`); 10 arquivos; `validate`, CodeQL e Analyze verdes; validada em Preview isolada em 16/12/2026 — 49/49 asserções, com correção da tela `/assinatura` (`74ffb30`) e registro em `docs/VALIDACAO-FUNCIONAL-PREVIEW.md` no próprio branch | Revisar e mergear quando aprovado; **não foi mergeada nesta missão** |
-| #25 `docs/pendencias-operacionais-20261215` → `sandbox/mercadopago` | ABERTA (`6c4adf0`, `CLEAN`); `validate`, CodeQL e Analyze verdes; consolida pendências, Gmail, backup, validação da PR #24 e teste de restauração; só markdown | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #26 `fix/backup-scripts-vps` → `sandbox/mercadopago` | ABERTA (`cf7b543`, `CLEAN`); `validate`, CodeQL e Analyze verdes; corrige scripts de backup/restauração da VPS (redação de credencial no log, `read_env` tolerante a chave ausente, prune com `.dump.enc`, limpeza do banco de teste) | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #27 `test/cron-reconciliation-coverage` → `sandbox/mercadopago` | ABERTA (`711672f`, `CLEAN`); checks verdes; 19 testes novos da rota de cron/conciliação (auth, idempotência, lote/cursor, concorrência, falhas) — branch com **471 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #28 `test/ai-service-coverage` → `sandbox/mercadopago` | ABERTA (`bba6656`, `CLEAN`); checks verdes; 32 testes novos de `ai.ts` com mocks (sem chamadas pagas) — branch com **484 testes** | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #29 `feat/launch-checklist` → `sandbox/mercadopago` | ABERTA (`5f9348a`, `CLEAN`); `scripts/launch-checklist.mjs` + `npm run checklist:launch`; validado com env fictício/servidor mock/banco sandbox e `--tests --build`; ajuste de alerta CodeQL de clear-text logging | Revisar e mergear quando aprovado; **não foi mergeada** |
-| #30 `docs/relatorio-missao2-20261216` → `sandbox/mercadopago` | ABERTA; documentação desta missão (este arquivo, relatório, TESTES, LANCAMENTO, PAGAMENTOS, GMAIL e BACKUP-RECUPERACAO); só markdown; inclui os commits da PR #25 (branch empilhada) | Revisar e mergear quando aprovado; **não foi mergeada** |
+Estado consultado no GitHub em 16/12/2026. A `main` está no commit
+`732b4c7`; a PR #22 foi **mergeada** e publicada em Production com deployment
+READY. A PR #39 é a única PR aberta diretamente contra `main` nesta revisão.
 
-- A `main` local/remota permanece em `ff36a21` — **não foi modificada**.
-- Após o merge da #22, a `main` passa a ter `nodemailer ^10.6.7`,
-  `postcss 8.5.35` e `next 15.5.29` com `npm audit` limpo.
-- Nenhuma das PRs abertas foi mergeada e nenhuma foi fechada; as branches
-  continuam disponíveis para revisão.
+| PR | Estado atual | Ação |
+| --- | --- | --- |
+| #22 release para `main` | **MERGEADA**; commit `732b4c7` | Nenhuma; release já publicada |
+| #24 correção de login/carência | ABERTA contra `sandbox/mercadopago`; 19 commits atrás de `main`; Preview validado (49/49) | Rebase sobre `main`, CI e revisão antes de merge |
+| #26 scripts de backup/restore | ABERTA contra `sandbox/mercadopago`; 19 commits atrás de `main` | Corrigir proteção contra `dropdb` de banco preexistente; rebase e CI; não executar sem plano |
+| #27 testes de cron/conciliação | ABERTA contra `sandbox/mercadopago`; 19 commits atrás; arquivo de teste separado/duplicado em relação à suíte atual | Rebase e consolidar cobertura no teste atual do cron |
+| #28 testes da IA | ABERTA contra `sandbox/mercadopago`; 19 commits atrás de `main` | Rebase, CI e revisar mocks/isolamento antes de merge |
+| #39 auditoria Mercado Pago | ABERTA contra `main`; 12 arquivos; CI #222 verde (42 arquivos/545 testes) | Revisão final humana; **não mergear automaticamente** |
+| #23, #25, #29, #30 e #31 | **MERGEADAS** em `sandbox/mercadopago` | Nenhuma ação de merge pendente para essas PRs |
+
+A PR #39 teve uma execução CI intermediária com uma asserção antiga reprovada;
+a fixture e a expectativa foram corrigidas no commit `17dbf98`. A execução
+CI #222 posterior concluiu com sucesso: 42 arquivos / 545 testes aprovados,
+Prisma e migrations em PostgreSQL descartável, constraints multi-tenant,
+regressão de ativação concorrente, TypeScript, ESLint e auditoria de
+vulnerabilidades (0 encontradas). Não há reviews formais nem threads de revisão
+registradas na PR #39 nesta consulta.
+
+- Não fazer merge da PR #39 até a CI ficar verde e a revisão final ser aprovada.
+- As PRs #24/#26/#27/#28 têm como base `sandbox/mercadopago` e estavam 19
+  commits atrás da `main` na comparação de 16/12/2026. Não mergear como estão:
+  rebasear/recriar sobre `main` e executar CI novamente.
+- Revisão estática da PR #26 encontrou risco no `restore-test.sh`: o script
+  executa `dropdb --if-exists "$TEST_DB"` antes de criar o banco temporário.
+  Como `TEST_DB` é configurável, um valor incorreto pode apagar um banco
+  preexistente, inclusive o banco de aplicação. Remover a exclusão prévia,
+  usar nome temporário exclusivo e abortar se o alvo coincidir com o banco
+  principal antes de qualquer execução.
+- A PR #27 adiciona `tests/cron-payments-route.test.ts`, enquanto a `main` já
+  contém `tests/payments-cron-route.test.ts`; consolidar os cenários no teste
+  atual para evitar suíte duplicada/desatualizada.
+- A PR #28 adiciona cobertura valiosa para o serviço de IA, mas seu arquivo
+  ainda não está na `main`; rebasear e revalidar antes de integrar.
+- A publicação Production atual continua sendo o commit `732b4c7`; esta
+  revisão não fez merge nem deploy.
 
 ### OP-11 — PRs Dependabot #14 e #15 (`PENDENTE DE DECISÃO HUMANA`)
 

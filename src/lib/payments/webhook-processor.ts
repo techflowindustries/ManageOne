@@ -7,9 +7,9 @@ import {
   mapOrderStatus,
   mapPreapprovalStatus,
 } from "@/lib/payments/status";
-import { shouldCancelImmediately } from "@/lib/payments/billing-rules";
 import { isPreviewSimulationId } from "@/lib/payments/preview-simulation";
 import { applyAuthorizedPayment } from "@/lib/payments/subscriptions";
+import { mirrorPreapprovalState } from "@/lib/payments/preapproval-mirror";
 import {
   getAuthorizedPayment,
   getPreapproval,
@@ -281,23 +281,14 @@ async function processPreapproval(preapprovalId: string): Promise<string> {
   if (!subscription) return "assinatura_desconhecida";
 
   const mapped = mapPreapprovalStatus(preapproval.status);
-  const now = new Date();
-  const closeNow =
-    mapped === "cancelled" && shouldCancelImmediately(subscription.currentPeriodEnd, now);
-
-  await db.subscription.update({
-    where: { id: subscription.id },
-    data: {
-      providerStatus: preapproval.status,
-      nextChargeAt: parseDate(preapproval.nextPaymentDate),
-      ...(mapped === "cancelled"
-        ? {
-            cancelAtPeriodEnd: !closeNow,
-            ...(closeNow ? { status: "CANCELADA" as const } : {}),
-          }
-        : {}),
-    },
+  const updated = await mirrorPreapprovalState({
+    subscription,
+    providerStatus: preapproval.status,
+    nextChargeAt: parseDate(preapproval.nextPaymentDate),
+    mapped,
+    now: new Date(),
   });
+  if (!updated) return "preapproval_estado_concorrente";
 
   return `preapproval_${mapped}`;
 }

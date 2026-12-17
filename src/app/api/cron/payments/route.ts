@@ -170,7 +170,10 @@ export async function GET(request: NextRequest) {
           payment.pixExpiresAt !== null &&
           payment.pixExpiresAt.getTime() + PIX_EXPIRY_GRACE_MS < now.getTime();
 
-        if (expired && result.startsWith("pedido_pending")) {
+        // Só expira quando o provedor confirma explicitamente que a order
+        // continua pendente. Status desconhecido exige conferência: não prova
+        // ausência de pagamento e nunca deve ser convertido em RECUSADO.
+        if (expired && result === "pedido_pending") {
           const marked = await db.payment.updateMany({
             where: { id: payment.id, companyId: payment.companyId, status: "PENDENTE" },
             data: { status: "RECUSADO", notes: "Cobrança Pix expirada sem pagamento." },
