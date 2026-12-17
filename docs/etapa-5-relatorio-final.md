@@ -130,7 +130,9 @@ e de integração/observabilidade (G7–G12). Nenhum módulo existente foi recri
 
 ## 12. GitHub Actions (PR)
 
-- A ser preenchido após a abertura do PR: `validate` e `CodeQL` (sem supressão de alerta; alertas só são considerados corrigidos quando o GitHub confirmar).
+- **PR:** [#51](https://github.com/techflowindustries/ManageOne/pull/51), aberto para `main` sem merge (dependente do PR #50 da Etapa 4, ainda aberto).
+- **`validate`:** passou no GitHub Actions (run `50069707168`, PostgreSQL 16 descartável + testes + build).
+- **CodeQL:** sem alertas abertos; o resultado do PR será registrado no fechamento (sem supressão de alerta; alertas só são considerados corrigidos quando o GitHub confirmar).
 
 ## 13. Riscos residuais e pendências
 
