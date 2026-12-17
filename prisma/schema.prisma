@@ -30,6 +30,10 @@ enum ModuleKey {
   ORDENS
   RELATORIOS
   IA
+  FINANCEIRO
+  CRM
+  COMPRAS
+  DOCUMENTOS
 }
 
 enum AppointmentStatus {
@@ -197,6 +201,11 @@ model User {
   auditLogs          AuditLog[]             @relation("ActorAuditLogs")
   verifiedDataRequests DataRequest[]        @relation("DataRequestIdentityVerifier")
   handledDataRequests  DataRequest[]        @relation("DataRequestHandler")
+  createdFinancialEntries FinancialEntry[]  @relation("CreatedFinancialEntries")
+  ownedCrmOpportunities   CrmOpportunity[]  @relation("CrmOpportunityOwner")
+  createdCrmOpportunities CrmOpportunity[]  @relation("CreatedCrmOpportunities")
+  createdPurchaseOrders   PurchaseOrder[]   @relation("CreatedPurchaseOrders")
+  createdDocuments        Document[]        @relation("CreatedDocuments")
 
   @@index([status])
 }
@@ -278,6 +287,19 @@ model Company {
   auditLogs      AuditLog[]
   supportTickets SupportTicket[]
   dataRequests   DataRequest[]
+  financialCategories FinancialCategory[]
+  costCenters    CostCenter[]
+  bankAccounts   BankAccount[]
+  financialEntries FinancialEntry[]
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
+  crmOpportunities CrmOpportunity[]
+  customerTags   CustomerTag[]
+  customerTagLinks CustomerTagLink[]
+  departments    Department[]
+  positions      Position[]
+  employeeProfiles EmployeeProfile[]
+  documents      Document[]
 
   @@index([name])
   @@index([createdAt])
@@ -316,6 +338,12 @@ model Membership {
   autonomousAuditActors        AutonomousAuditLog[] @relation("AutonomousAuditActorMembership")
   autonomousAuditApprovers     AutonomousAuditLog[] @relation("AutonomousAuditApproverMembership")
   supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
+  createdFinancialEntries FinancialEntry[] @relation("FinancialEntryCreatorMembership")
+  ownedCrmOpportunities   CrmOpportunity[] @relation("CrmOpportunityOwnerMembership")
+  createdCrmOpportunities CrmOpportunity[] @relation("CrmOpportunityCreatorMembership")
+  createdPurchaseOrders   PurchaseOrder[]  @relation("PurchaseOrderCreatorMembership")
+  employeeProfile         EmployeeProfile? @relation("EmployeeProfileMembership")
+  createdDocuments        Document[]       @relation("DocumentCreatorMembership")
 
   @@unique([userId, companyId])
   @@unique([companyId, userId])
@@ -366,6 +394,11 @@ model Customer {
   quotesTenant     Quote[] @relation("QuoteCustomerTenant")
   workOrders       WorkOrder[] @relation("WorkOrderCustomer")
   workOrdersTenant WorkOrder[] @relation("WorkOrderCustomerTenant")
+  financialEntries FinancialEntry[] @relation("FinancialEntryCustomer")
+  financialEntriesTenant FinancialEntry[] @relation("FinancialEntryCustomerTenant")
+  crmOpportunities CrmOpportunity[] @relation("CrmOpportunityCustomer")
+  crmOpportunitiesTenant CrmOpportunity[] @relation("CrmOpportunityCustomerTenant")
+  tagLinks         CustomerTagLink[]
 
   @@unique([companyId, id])
   @@index([companyId, name])
@@ -496,6 +529,8 @@ model Product {
   categoryTenant  Category?       @relation("ProductCategoryTenant", fields: [companyId, categoryId], references: [companyId, id], onDelete: NoAction, map: "Product_companyId_categoryId_tenant_fkey")
   movements       StockMovement[] @relation("StockMovementProduct")
   movementsTenant StockMovement[] @relation("StockMovementProductTenant")
+  purchaseOrderItems PurchaseOrderItem[] @relation("PurchaseOrderItemProduct")
+  purchaseOrderItemsTenant PurchaseOrderItem[] @relation("PurchaseOrderItemProductTenant")
 
   @@unique([companyId, id])
   @@unique([companyId, code])
@@ -1208,4 +1243,355 @@ model GmailMailbox {
   scopes                String[] @default([])
   connectedAt           DateTime @default(now())
   updatedAt             DateTime @updatedAt
+}
+
+// ============================================================================
+// Etapa 5 — Gestão empresarial completa
+// ============================================================================
+
+enum FinancialEntryKind {
+  RECEBER
+  PAGAR
+}
+
+enum FinancialEntryStatus {
+  PENDENTE
+  PAGO
+  CANCELADO
+}
+
+enum BankAccountType {
+  CONTA_CORRENTE
+  POUPANCA
+  CAIXA
+  OUTRO
+}
+
+enum CrmStage {
+  NOVO
+  CONTATO_FEITO
+  PROPOSTA
+  NEGOCIACAO
+  GANHO
+  PERDIDO
+}
+
+enum PurchaseOrderStatus {
+  RASCUNHO
+  ENVIADO
+  RECEBIDO
+  CANCELADO
+}
+
+enum EmployeeContractType {
+  CLT
+  PJ
+  AUTONOMO
+  ESTAGIO
+  OUTRO
+}
+
+enum DocumentCategory {
+  CONTRATO
+  FISCAL
+  RH
+  CLIENTE
+  OUTRO
+}
+
+model FinancialCategory {
+  id        String             @id @default(cuid())
+  companyId String
+  name      String
+  kind      FinancialEntryKind
+  active    Boolean            @default(true)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  company   Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entries   FinancialEntry[]   @relation("FinancialEntryCategory")
+  entriesTenant FinancialEntry[] @relation("FinancialEntryCategoryTenant")
+
+  @@unique([companyId, id])
+  @@unique([companyId, name, kind])
+  @@index([companyId, kind])
+}
+
+model CostCenter {
+  id        String           @id @default(cuid())
+  companyId String
+  name      String
+  active    Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entries   FinancialEntry[] @relation("FinancialEntryCostCenter")
+  entriesTenant FinancialEntry[] @relation("FinancialEntryCostCenterTenant")
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+}
+
+model BankAccount {
+  id                  String           @id @default(cuid())
+  companyId           String
+  name                String
+  type                BankAccountType  @default(CONTA_CORRENTE)
+  openingBalanceCents Int              @default(0)
+  active              Boolean          @default(true)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  company             Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entries             FinancialEntry[] @relation("FinancialEntryBankAccount")
+  entriesTenant       FinancialEntry[] @relation("FinancialEntryBankAccountTenant")
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+}
+
+/// Conta a receber (RECEBER) ou a pagar (PAGAR). Valores em centavos.
+model FinancialEntry {
+  id             String                @id @default(cuid())
+  companyId      String
+  kind           FinancialEntryKind
+  status         FinancialEntryStatus   @default(PENDENTE)
+  description    String
+  amountCents    Int
+  dueDate        DateTime
+  paidAt         DateTime?
+  categoryId     String?
+  costCenterId   String?
+  bankAccountId  String?
+  customerId     String?
+  supplierId     String?
+  createdById    String
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category       FinancialCategory?    @relation("FinancialEntryCategory", fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryTenant FinancialCategory?    @relation("FinancialEntryCategoryTenant", fields: [companyId, categoryId], references: [companyId, id], onDelete: NoAction, map: "FinancialEntry_companyId_categoryId_tenant_fkey")
+  costCenter     CostCenter?           @relation("FinancialEntryCostCenter", fields: [costCenterId], references: [id], onDelete: SetNull)
+  costCenterTenant CostCenter?         @relation("FinancialEntryCostCenterTenant", fields: [companyId, costCenterId], references: [companyId, id], onDelete: NoAction, map: "FinancialEntry_companyId_costCenterId_tenant_fkey")
+  bankAccount    BankAccount?          @relation("FinancialEntryBankAccount", fields: [bankAccountId], references: [id], onDelete: SetNull)
+  bankAccountTenant BankAccount?       @relation("FinancialEntryBankAccountTenant", fields: [companyId, bankAccountId], references: [companyId, id], onDelete: NoAction, map: "FinancialEntry_companyId_bankAccountId_tenant_fkey")
+  customer       Customer?             @relation("FinancialEntryCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  customerTenant Customer?             @relation("FinancialEntryCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: NoAction, map: "FinancialEntry_companyId_customerId_tenant_fkey")
+  supplier       Supplier?             @relation("FinancialEntrySupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+  supplierTenant Supplier?             @relation("FinancialEntrySupplierTenant", fields: [companyId, supplierId], references: [companyId, id], onDelete: NoAction, map: "FinancialEntry_companyId_supplierId_tenant_fkey")
+  createdBy      User                  @relation("CreatedFinancialEntries", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership         @relation("FinancialEntryCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "FinancialEntry_companyId_createdById_membership_fkey")
+
+  @@index([companyId, status, dueDate])
+  @@index([companyId, kind, status])
+  @@index([companyId, paidAt])
+  @@index([companyId, categoryId])
+}
+
+model Supplier {
+  id        String           @id @default(cuid())
+  companyId String
+  name      String
+  document  String?
+  phone     String?
+  email     String?
+  notes     String?
+  active    Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  purchaseOrders PurchaseOrder[] @relation("PurchaseOrderSupplier")
+  purchaseOrdersTenant PurchaseOrder[] @relation("PurchaseOrderSupplierTenant")
+  financialEntries FinancialEntry[] @relation("FinancialEntrySupplier")
+  financialEntriesTenant FinancialEntry[] @relation("FinancialEntrySupplierTenant")
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+  @@index([companyId, active])
+}
+
+model PurchaseOrder {
+  id           String              @id @default(cuid())
+  companyId    String
+  number       Int
+  supplierId   String
+  status       PurchaseOrderStatus @default(RASCUNHO)
+  totalCents   Int                 @default(0)
+  expectedAt   DateTime?
+  receivedAt   DateTime?
+  notes        String?
+  createdById  String
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier     Supplier            @relation("PurchaseOrderSupplier", fields: [supplierId], references: [id], onDelete: Restrict)
+  supplierTenant Supplier          @relation("PurchaseOrderSupplierTenant", fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict, map: "PurchaseOrder_companyId_supplierId_tenant_fkey")
+  createdBy    User                @relation("CreatedPurchaseOrders", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership     @relation("PurchaseOrderCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "PurchaseOrder_companyId_createdById_membership_fkey")
+  items        PurchaseOrderItem[] @relation("PurchaseOrderItems")
+  itemsTenant  PurchaseOrderItem[] @relation("PurchaseOrderItemsTenant")
+
+  @@unique([companyId, number])
+  @@unique([companyId, id])
+  @@index([companyId, status])
+  @@index([companyId, createdAt])
+}
+
+model PurchaseOrderItem {
+  id              String        @id @default(cuid())
+  companyId       String
+  purchaseOrderId String
+  productId       String?
+  description     String
+  quantity        Int
+  unitCostCents   Int
+  totalCents      Int
+  purchaseOrder   PurchaseOrder @relation("PurchaseOrderItems", fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseOrderTenant PurchaseOrder @relation("PurchaseOrderItemsTenant", fields: [companyId, purchaseOrderId], references: [companyId, id], onDelete: Cascade, map: "PurchaseOrderItem_companyId_purchaseOrderId_tenant_fkey")
+  product         Product?      @relation("PurchaseOrderItemProduct", fields: [productId], references: [id], onDelete: SetNull)
+  productTenant   Product?      @relation("PurchaseOrderItemProductTenant", fields: [companyId, productId], references: [companyId, id], onDelete: NoAction, map: "PurchaseOrderItem_companyId_productId_tenant_fkey")
+
+  @@index([purchaseOrderId])
+  @@index([companyId, productId])
+}
+
+model CrmOpportunity {
+  id                String    @id @default(cuid())
+  companyId         String
+  customerId        String
+  title             String
+  stage             CrmStage  @default(NOVO)
+  valueCents        Int       @default(0)
+  probability       Int       @default(0)
+  expectedCloseDate DateTime?
+  source            String?
+  notes             String?
+  ownerId           String?
+  createdById       String
+  closedAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer          Customer  @relation("CrmOpportunityCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  customerTenant    Customer  @relation("CrmOpportunityCustomerTenant", fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "CrmOpportunity_companyId_customerId_tenant_fkey")
+  owner             User?     @relation("CrmOpportunityOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  ownerMembership   Membership? @relation("CrmOpportunityOwnerMembership", fields: [companyId, ownerId], references: [companyId, userId], onDelete: Restrict, map: "CrmOpportunity_companyId_ownerId_membership_fkey")
+  createdBy         User      @relation("CreatedCrmOpportunities", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership @relation("CrmOpportunityCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "CrmOpportunity_companyId_createdById_membership_fkey")
+
+  @@index([companyId, stage])
+  @@index([companyId, expectedCloseDate])
+  @@index([companyId, customerId])
+}
+
+model CustomerTag {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  color     String   @default("#2563eb")
+  createdAt DateTime @default(now())
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  links     CustomerTagLink[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+}
+
+model CustomerTagLink {
+  id         String      @id @default(cuid())
+  companyId  String
+  customerId String
+  tagId      String
+  createdAt  DateTime    @default(now())
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer   Customer    @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade, map: "CustomerTagLink_companyId_customerId_tenant_fkey")
+  tag        CustomerTag @relation(fields: [companyId, tagId], references: [companyId, id], onDelete: Cascade, map: "CustomerTagLink_companyId_tagId_tenant_fkey")
+
+  @@unique([companyId, customerId, tagId])
+  @@index([companyId, tagId])
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  positions Position[] @relation("PositionDepartment")
+  positionsTenant Position[] @relation("PositionDepartmentTenant")
+  employees EmployeeProfile[] @relation("EmployeeDepartment")
+  employeesTenant EmployeeProfile[] @relation("EmployeeDepartmentTenant")
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+}
+
+model Position {
+  id           String   @id @default(cuid())
+  companyId    String
+  departmentId String?
+  name         String
+  description  String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  department   Department? @relation("PositionDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  departmentTenant Department? @relation("PositionDepartmentTenant", fields: [companyId, departmentId], references: [companyId, id], onDelete: NoAction, map: "Position_companyId_departmentId_tenant_fkey")
+  employees    EmployeeProfile[] @relation("EmployeePosition")
+  employeesTenant EmployeeProfile[] @relation("EmployeePositionTenant")
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+}
+
+/// Dados de RH do vínculo (Membership). Salário é visível apenas a gestores.
+model EmployeeProfile {
+  id             String               @id @default(cuid())
+  companyId      String
+  userId         String
+  departmentId   String?
+  positionId     String?
+  admissionDate  DateTime?
+  terminationDate DateTime?
+  contractType   EmployeeContractType @default(CLT)
+  salaryCents    Int?
+  notes          String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  membership     Membership           @relation("EmployeeProfileMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "EmployeeProfile_companyId_userId_membership_fkey")
+  department     Department?          @relation("EmployeeDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  departmentTenant Department?        @relation("EmployeeDepartmentTenant", fields: [companyId, departmentId], references: [companyId, id], onDelete: NoAction, map: "EmployeeProfile_companyId_departmentId_tenant_fkey")
+  position       Position?            @relation("EmployeePosition", fields: [positionId], references: [id], onDelete: SetNull)
+  positionTenant Position?            @relation("EmployeePositionTenant", fields: [companyId, positionId], references: [companyId, id], onDelete: NoAction, map: "EmployeeProfile_companyId_positionId_tenant_fkey")
+
+  @@unique([companyId, userId])
+  @@unique([companyId, id])
+  @@index([companyId, departmentId])
+  @@index([companyId, positionId])
+}
+
+/// Documento armazenado no banco (bytea). O conteúdo só é lido no download autenticado.
+model Document {
+  id          String           @id @default(cuid())
+  companyId   String
+  title       String
+  category    DocumentCategory @default(OUTRO)
+  description String?
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  content     Bytes
+  expiryDate  DateTime?
+  createdById String
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy   User             @relation("CreatedDocuments", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership @relation("DocumentCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "Document_companyId_createdById_membership_fkey")
+
+  @@index([companyId, createdAt])
+  @@index([companyId, category])
+  @@index([companyId, expiryDate])
 }
