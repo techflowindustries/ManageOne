@@ -35,6 +35,7 @@ import { navigation } from "@/lib/navigation";
 const icons: Record<string, LucideIcon> = {
   LayoutDashboard,
   Sparkles,
+  Zap,
   BarChart3,
   CalendarDays,
   FileText,
