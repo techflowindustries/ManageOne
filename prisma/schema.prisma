@@ -209,6 +209,8 @@ model User {
   createdDocuments              Document[]             @relation("CreatedDocuments")
   whatsAppMessages              WhatsAppMessage[]      @relation("WhatsAppMessageAuthor")
   assignedWhatsAppConversations WhatsAppConversation[] @relation("WhatsAppConversationAssignee")
+  createdBiReports              BiReport[]             @relation("BiReportCreator")
+  createdBiAutomationRules      BiAutomationRule[]     @relation("BiAutomationRuleCreator")
 
   @@index([status])
 }
@@ -308,6 +310,9 @@ model Company {
   whatsAppConversations WhatsAppConversation[]
   whatsAppMessages      WhatsAppMessage[]
   whatsAppAutomations   WhatsAppAutomation[]
+  biReports             BiReport[]
+  biAutomationRules     BiAutomationRule[]
+  biAutomationRuns      BiAutomationRun[]
 
   @@index([name])
   @@index([createdAt])
@@ -354,6 +359,8 @@ model Membership {
   createdDocuments              Document[]             @relation("DocumentCreatorMembership")
   assignedWhatsAppConversations WhatsAppConversation[] @relation("WhatsAppConversationAssigneeMembership")
   whatsAppMessages              WhatsAppMessage[]      @relation("WhatsAppMessageAuthorMembership")
+  createdBiReports              BiReport[]             @relation("BiReportCreatorMembership")
+  createdBiAutomationRules      BiAutomationRule[]     @relation("BiAutomationRuleCreatorMembership")
 
   @@unique([userId, companyId])
   @@unique([companyId, userId])
@@ -1757,4 +1764,95 @@ model WhatsAppAutomation {
 
   @@unique([companyId, id])
   @@index([companyId, active])
+}
+
+/// Indicador monitorado pelo construtor de automacoes de BI (Etapa 7).
+enum BiAutomationMetric {
+  RECEITA_MES
+  ORCAMENTOS_PARADOS
+  ESTOQUE_BAIXO
+  ORDENS_ATRASADAS
+  CLIENTES_INATIVOS
+  CONTAS_VENCIDAS
+}
+
+enum BiAutomationOperator {
+  MAIOR_QUE
+  MENOR_QUE
+  MAIOR_OU_IGUAL
+  MENOR_OU_IGUAL
+}
+
+enum BiAutomationAction {
+  CRIAR_LEMBRETE
+  ENVIAR_NOTIFICACAO
+}
+
+/// Relatorio inteligente salvo: snapshot deterministico dos indicadores,
+/// previsoes e narrativa gerados para a empresa.
+model BiReport {
+  id                String     @id @default(cuid())
+  companyId         String
+  title             String
+  preset            String
+  periodFrom        DateTime
+  periodTo          DateTime
+  narrative         String     @db.Text
+  highlights        Json
+  snapshot          Json
+  createdById       String
+  createdAt         DateTime   @default(now())
+  company           Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy         User       @relation("BiReportCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership @relation("BiReportCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "BiReport_companyId_createdById_membership_fkey")
+
+  @@unique([companyId, id])
+  @@index([companyId, createdAt])
+}
+
+/// Regra de automacao interna: monitora um indicador real e cria lembrete ou
+/// notificacao para a equipe. Nunca envia mensagens externas nem movimenta dinheiro.
+model BiAutomationRule {
+  id                String               @id @default(cuid())
+  companyId         String
+  name              String
+  metric            BiAutomationMetric
+  operator          BiAutomationOperator
+  threshold         Int
+  action            BiAutomationAction
+  priority          Priority             @default(MEDIA)
+  message           String               @db.Text
+  cooldownHours     Int                  @default(24)
+  active            Boolean              @default(true)
+  lastRunAt         DateTime?
+  lastTriggeredAt   DateTime?
+  lastValue         Int?
+  lastResult        String?
+  createdById       String
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  company           Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy         User                 @relation("BiAutomationRuleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  creatorMembership Membership           @relation("BiAutomationRuleCreatorMembership", fields: [companyId, createdById], references: [companyId, userId], onDelete: Restrict, map: "BiAutomationRule_companyId_createdById_membership_fkey")
+  runs              BiAutomationRun[]
+
+  @@unique([companyId, id])
+  @@index([companyId, active])
+}
+
+/// Historico de disparos das automacoes de BI (somente quando a condicao e atendida).
+model BiAutomationRun {
+  id        String             @id @default(cuid())
+  companyId String
+  ruleId    String
+  value     Int
+  action    BiAutomationAction
+  result    String
+  createdAt DateTime           @default(now())
+  company   Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  rule      BiAutomationRule   @relation(fields: [companyId, ruleId], references: [companyId, id], onDelete: Cascade, map: "BiAutomationRun_companyId_ruleId_tenant_fkey")
+
+  @@unique([companyId, id])
+  @@index([companyId, ruleId, createdAt])
+  @@index([companyId, createdAt])
 }

@@ -9,6 +9,7 @@ const emitAiHealthAlertsForAllCompaniesMock = vi.hoisted(() => vi.fn());
 const expireOverdueApprovalsMock = vi.hoisted(() => vi.fn());
 const recoverStuckOperationsMock = vi.hoisted(() => vi.fn());
 const runDueSchedulesMock = vi.hoisted(() => vi.fn());
+const runBiAutomationsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("server-only", () => ({}));
 
@@ -53,6 +54,10 @@ vi.mock("@/lib/ai/autonomous", () => ({
     recoverStuckOperations: (...args: unknown[]) => recoverStuckOperationsMock(...args),
     runDueSchedules: (...args: unknown[]) => runDueSchedulesMock(...args),
   },
+}));
+
+vi.mock("@/lib/bi/automations", () => ({
+  runBiAutomations: (...args: unknown[]) => runBiAutomationsMock(...args),
 }));
 
 const healthRoute = await import("@/app/api/ai/health/route");
@@ -114,6 +119,7 @@ beforeEach(() => {
     failed: 1,
     skipped: 0,
   });
+  runBiAutomationsMock.mockResolvedValue({ evaluated: 2, triggered: 1, skipped: 1 });
 });
 
 describe("Etapa 4 — GET /api/ai/health", () => {
@@ -215,24 +221,29 @@ describe("Etapa 4 — cron autônomo com expiração e recuperação", () => {
         deduplicated: number;
         failed: number;
       };
+      biAutomations: { evaluated: number; triggered: number; skipped: number };
     };
     expect(body.ok).toBe(true);
     expect(body.processed).toBe(3);
     expect(body.approvalsExpired).toBe(2);
     expect(body.recovery).toMatchObject({ requeuedSteps: 1, resumedTasks: 1 });
     expect(body.aiHealthAlerts).toEqual({ companies: 2, emitted: 1, deduplicated: 1, failed: 0 });
+    expect(body.biAutomations).toEqual({ evaluated: 2, triggered: 1, skipped: 1 });
 
     expect(expireOverdueApprovalsMock).toHaveBeenCalledTimes(1);
     expect(recoverStuckOperationsMock).toHaveBeenCalledTimes(1);
     expect(runDueSchedulesMock).toHaveBeenCalledTimes(1);
     expect(emitAiHealthAlertsForAllCompaniesMock).toHaveBeenCalledTimes(1);
+    expect(runBiAutomationsMock).toHaveBeenCalledTimes(1);
 
     const expireOrder = expireOverdueApprovalsMock.mock.invocationCallOrder[0];
     const recoverOrder = recoverStuckOperationsMock.mock.invocationCallOrder[0];
     const schedulesOrder = runDueSchedulesMock.mock.invocationCallOrder[0];
+    const biOrder = runBiAutomationsMock.mock.invocationCallOrder[0];
     const healthOrder = emitAiHealthAlertsForAllCompaniesMock.mock.invocationCallOrder[0];
     expect(expireOrder).toBeLessThan(recoverOrder);
     expect(recoverOrder).toBeLessThan(schedulesOrder);
+    expect(schedulesOrder).toBeLessThan(biOrder);
     expect(schedulesOrder).toBeLessThan(healthOrder);
   });
 
@@ -271,6 +282,7 @@ describe("Etapa 4 — cron autônomo com expiração e recuperação", () => {
     expect(text).not.toContain("gsk_super_secret_key_1234567890");
     expect(JSON.parse(text)).toEqual({ ok: false, reason: "erro_execucao" });
     expect(runDueSchedulesMock).not.toHaveBeenCalled();
+    expect(runBiAutomationsMock).not.toHaveBeenCalled();
     errorSpy.mockRestore();
   });
 });

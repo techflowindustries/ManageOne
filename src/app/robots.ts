@@ -19,6 +19,7 @@ export default function robots(): MetadataRoute.Robots {
           "/estoque",
           "/ordens",
           "/relatorios",
+          "/inteligencia",
           "/ia",
           "/lembretes",
           "/notificacoes",

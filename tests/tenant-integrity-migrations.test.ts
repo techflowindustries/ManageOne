@@ -233,4 +233,43 @@ describe("contratos de integridade entre empresas", () => {
     expect(whatsapp).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(whatsapp).not.toMatch(/\bTRUNCATE\b/i);
   });
+
+  it("Etapa 7: BI com chaves compostas, vínculos cruzados bloqueados e histórico por regra", () => {
+    const bi = migration("20261217200000_intelligence_bi");
+
+    for (const table of ["BiReport", "BiAutomationRule", "BiAutomationRun"]) {
+      expect(bi).toContain(`CREATE TABLE "${table}"`);
+      expect(bi).toContain(`CREATE UNIQUE INDEX "${table}_companyId_id_key" ON "${table}"("companyId", "id")`);
+    }
+
+    for (const type of ["BiAutomationMetric", "BiAutomationOperator", "BiAutomationAction"]) {
+      expect(bi).toContain(`CREATE TYPE "${type}" AS ENUM`);
+    }
+
+    // Criador do relatório/regra precisa ser membro da mesma empresa.
+    for (const name of [
+      "BiReport_companyId_createdById_membership_fkey",
+      "BiAutomationRule_companyId_createdById_membership_fkey",
+    ]) {
+      expect(bi).toContain(`ADD CONSTRAINT "${name}" FOREIGN KEY ("companyId", "createdById")`);
+      expect(bi).toContain('REFERENCES "Membership"("companyId", "userId")');
+    }
+
+    // Disparo só pode referenciar regra da mesma empresa.
+    expect(bi).toContain(
+      'ALTER TABLE "BiAutomationRun" ADD CONSTRAINT "BiAutomationRun_companyId_ruleId_tenant_fkey" FOREIGN KEY ("companyId", "ruleId")',
+    );
+    expect(bi).toContain('REFERENCES "BiAutomationRule"("companyId", "id")');
+
+    // Empresas removidas limpam os registros de BI (sem tocar em outras empresas).
+    for (const table of ["BiReport", "BiAutomationRule", "BiAutomationRun"]) {
+      expect(bi).toContain(
+        `ALTER TABLE "${table}" ADD CONSTRAINT "${table}_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE`,
+      );
+    }
+
+    // Migration aditiva: sem remoção de tabelas/dados.
+    expect(bi).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
+    expect(bi).not.toMatch(/\bTRUNCATE\b/i);
+  });
 });

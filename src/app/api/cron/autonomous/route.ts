@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { CRON_SECRET } from "@/lib/config";
 import { autonomousOperationsEngine } from "@/lib/ai/autonomous";
 import { emitAiHealthAlertsForAllCompanies } from "@/lib/ai/core/health";
+import { runBiAutomations } from "@/lib/bi/automations";
 
 /**
  * Cron persistente de Operações Autônomas (Etapa 3) e saúde da IA (Etapa 4).
@@ -56,7 +57,10 @@ export async function GET(request: NextRequest) {
     const recovery = await autonomousOperationsEngine.recoverStuckOperations(now);
     const summary = await autonomousOperationsEngine.runDueSchedules(now);
 
-    // 4) alertas internos de saúde da IA (deduplicação atômica; falha não derruba o cron).
+    // 4) avalia as automações de BI (indicadores reais -> lembrete/notificação interna).
+    const biAutomations = await runBiAutomations(now);
+
+    // 5) alertas internos de saúde da IA (deduplicação atômica; falha não derruba o cron).
     let aiHealthAlerts: {
       companies: number;
       emitted: number;
@@ -78,6 +82,7 @@ export async function GET(request: NextRequest) {
       ...summary,
       approvalsExpired: approvals.expired,
       recovery,
+      biAutomations,
       aiHealthAlerts,
     });
   } catch (error) {

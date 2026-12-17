@@ -19,6 +19,7 @@ export const navigation: NavGroup[] = [
     title: "Visão geral",
     items: [
       { href: "/painel", label: "Dashboard", icon: "LayoutDashboard", exact: true },
+      { href: "/inteligencia", label: "Inteligência", icon: "BrainCircuit", module: "RELATORIOS" },
       { href: "/ia", label: "ManageOne IA", icon: "Sparkles", module: "IA" },
       { href: "/operacoes-autonomas", label: "Operações Autônomas", icon: "Zap", module: "IA" },
       { href: "/relatorios", label: "Relatórios", icon: "BarChart3", module: "RELATORIOS" },
@@ -65,6 +66,7 @@ export const navigation: NavGroup[] = [
 
 export const pageTitles: Record<string, string> = {
   "/painel": "Dashboard",
+  "/inteligencia": "Inteligência",
   "/agenda": "Agenda",
   "/orcamentos": "Orçamento",
   "/clientes": "Clientes",

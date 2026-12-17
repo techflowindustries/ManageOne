@@ -1,6 +1,9 @@
 import type {
   AppointmentStatus,
   BankAccountType,
+  BiAutomationAction,
+  BiAutomationMetric,
+  BiAutomationOperator,
   CrmStage,
   DocumentCategory,
   EmployeeContractType,
@@ -214,4 +217,25 @@ export const whatsAppMessageStatusLabel: Record<WhatsAppMessageStatus, string> =
 export const whatsAppAutomationTriggerLabel: Record<WhatsAppAutomationTrigger, string> = {
   PRIMEIRA_MENSAGEM: "Primeira mensagem",
   PALAVRA_CHAVE: "Palavra-chave",
+};
+
+export const biMetricLabel: Record<BiAutomationMetric, string> = {
+  RECEITA_MES: "Receita do mês",
+  ORCAMENTOS_PARADOS: "Orçamentos parados",
+  ESTOQUE_BAIXO: "Produtos abaixo do mínimo",
+  ORDENS_ATRASADAS: "Ordens atrasadas",
+  CLIENTES_INATIVOS: "Clientes inativos",
+  CONTAS_VENCIDAS: "Contas vencidas",
+};
+
+export const biOperatorLabel: Record<BiAutomationOperator, string> = {
+  MAIOR_QUE: "maior que",
+  MENOR_QUE: "menor que",
+  MAIOR_OU_IGUAL: "maior ou igual a",
+  MENOR_OU_IGUAL: "menor ou igual a",
+};
+
+export const biActionLabel: Record<BiAutomationAction, string> = {
+  CRIAR_LEMBRETE: "Criar lembrete",
+  ENVIAR_NOTIFICACAO: "Enviar notificação",
 };
