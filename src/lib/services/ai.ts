@@ -16,6 +16,7 @@ import {
   resetUserConversations,
   resolveAiRuntimeConfig,
 } from "@/lib/ai/core";
+import type { MultiAgentMetadata, SpecializedAgentId } from "@/lib/ai/agents/types";
 
 export type { AiSnapshot };
 export { buildSnapshot };
@@ -23,7 +24,13 @@ export { buildSnapshot };
 export type AiProposal = ToolPreview;
 
 export type AiOutcome =
-  | { ok: true; answer: string; conversationId?: string; proposal?: AiProposal }
+  | {
+      ok: true;
+      answer: string;
+      conversationId?: string;
+      proposal?: AiProposal;
+      multiAgent?: MultiAgentMetadata;
+    }
   | {
       ok: false;
       reason: "not-configured" | "limit" | "error" | "blocked";
@@ -74,13 +81,18 @@ export async function getAiUsage(companyId: string, period = monthKey()) {
 export async function askAi(
   ctx: AiTenantContext,
   question: string,
-  options: { conversationId?: string | null; newConversation?: boolean } = {},
+  options: {
+    conversationId?: string | null;
+    newConversation?: boolean;
+    agentId?: SpecializedAgentId | null;
+  } = {},
 ): Promise<AiOutcome> {
   const result = await intelligenceCore.process({
     ctx,
     message: question,
     conversationId: options.conversationId,
     newConversation: options.newConversation,
+    agentId: options.agentId ?? null,
   });
 
   if (result.ok) {
@@ -89,6 +101,7 @@ export async function askAi(
       answer: result.answer,
       conversationId: result.conversationId,
       proposal: result.proposal,
+      multiAgent: result.meta.multiAgent,
     };
   }
 

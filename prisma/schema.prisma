@@ -184,6 +184,7 @@ model User {
   createdQuotes      Quote[]
   aiConversations    AiConversation[]
   aiUsageLogs        AiUsageLog[]
+  aiAgentExecutions  AiAgentExecution[]
   notifications      Notification[]
   createdReminders   Reminder[]             @relation("CreatedReminders")
   assignedReminders  Reminder[]             @relation("AssignedReminders")
@@ -262,6 +263,8 @@ model Company {
   aiSettings     AiSettings?
   aiUsageLogs    AiUsageLog[]
   aiPermissions  AiPermissionSetting[]
+  aiAgentConfigs AiAgentConfig[]
+  aiAgentExecutions AiAgentExecution[]
   auditLogs      AuditLog[]
   supportTickets SupportTicket[]
   dataRequests   DataRequest[]
@@ -295,6 +298,7 @@ model Membership {
   sessions Session[] @relation("SessionActiveMembership")
   aiConversations AiConversation[] @relation("AiConversationUserMembership")
   aiUsageLogs     AiUsageLog[]     @relation("AiUsageLogUserMembership")
+  aiAgentExecutions AiAgentExecution[] @relation("AiAgentExecutionUserMembership")
   supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
 
   @@unique([userId, companyId])
@@ -718,6 +722,7 @@ model AiConversation {
   userMembership Membership  @relation("AiConversationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiConversation_companyId_userId_membership_fkey")
   messages      AiMessage[]
   usageLogs     AiUsageLog[]
+  agentExecutions AiAgentExecution[]
 
   @@index([companyId, userId, updatedAt])
   @@index([companyId, userId, archivedAt])
@@ -811,6 +816,54 @@ model AiPermissionSetting {
 
   @@unique([companyId, role])
   @@index([companyId])
+}
+
+model AiAgentConfig {
+  id           String   @id @default(cuid())
+  companyId    String
+  agentId      String
+  enabled      Boolean  @default(true)
+  maxTokens    Int?
+  temperature  Float?
+  contextLimit Int?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, agentId])
+  @@index([companyId])
+}
+
+model AiAgentExecution {
+  id                    String          @id @default(cuid())
+  correlationId         String          @unique
+  companyId             String
+  userId                String
+  conversationId        String?
+  primaryAgentId        String
+  participatingAgentIds String[]        @default([])
+  routingReason         String
+  routingMethod         String
+  toolsUsed             String[]        @default([])
+  status                AiRequestStatus
+  durationMs            Int
+  inputTokens           Int?
+  outputTokens          Int?
+  totalTokens           Int?
+  errorCode             String?
+  errorMessage          String?
+  metadata              Json?
+  createdAt             DateTime        @default(now())
+  company               Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user                  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership        Membership      @relation("AiAgentExecutionUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiAgentExecution_companyId_userId_membership_fkey")
+  conversation          AiConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, primaryAgentId, createdAt])
+  @@index([companyId, userId, createdAt])
+  @@index([companyId, status, createdAt])
 }
 
 model AuditLog {

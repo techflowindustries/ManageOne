@@ -47,10 +47,29 @@ vi.mock("@/lib/ai/core", async () => {
   };
 });
 
+vi.mock("@/lib/ai/agents", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/ai/agents")>("@/lib/ai/agents");
+  return {
+    ...actual,
+    loadCompanyAgentOverrides: vi.fn(async () => []),
+    getCompanyAgentMetrics: vi.fn(async () => ({
+      periodDays: 30,
+      totalExecutions: 3,
+      multiAgentExecutions: 1,
+      successRate: 100,
+      averageDurationMs: 320,
+      totalTokens: 900,
+      byAgent: [],
+      topTools: [],
+    })),
+  };
+});
+
 const chatRoute = await import("@/app/api/ai/chat/route");
 const conversationsRoute = await import("@/app/api/ai/conversations/route");
 const conversationByIdRoute = await import("@/app/api/ai/conversations/[id]/route");
 const statusRoute = await import("@/app/api/ai/status/route");
+const agentsRoute = await import("@/app/api/ai/agents/route");
 
 const validSession = {
   sessionId: "sess_1",
@@ -224,8 +243,36 @@ describe("endpoints autenticados /api/ai/*", () => {
     };
     expect(json.ok).toBe(true);
     expect(json.core.name).toBe("Manage One Intelligence Core");
-    expect(json.core.stage).toBe(1);
+    expect(json.core.stage).toBe(2);
     expect(json.agents.planned).toHaveLength(12);
     expect(json.metrics.totalRequests).toBe(5);
+  });
+
+  it("GET /api/ai/agents lista os 12 agentes especializados e PATCH bloqueia funcionários", async () => {
+    const getRes = await agentsRoute.GET();
+    expect(getRes.status).toBe(200);
+    const body = (await getRes.json()) as {
+      ok: boolean;
+      stage: number;
+      totalAgents: number;
+      agents: Array<{ agentId: string }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.stage).toBe(2);
+    expect(body.totalAgents).toBe(12);
+    expect(body.agents).toHaveLength(12);
+
+    getSessionMock.mockResolvedValueOnce({
+      ...validSession,
+      membership: { ...validSession.membership, role: "FUNCIONARIO" },
+    });
+    const patchRes = await agentsRoute.PATCH(
+      new Request("http://localhost/api/ai/agents", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId: "marketing", enabled: false }),
+      }),
+    );
+    expect(patchRes.status).toBe(403);
   });
 });

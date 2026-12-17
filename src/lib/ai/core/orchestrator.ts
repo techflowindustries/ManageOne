@@ -27,7 +27,14 @@ import {
   resolveOrCreateConversation,
 } from "@/lib/ai/core/memory";
 import { recordAiUsageLog } from "@/lib/ai/core/observability";
+import {
+  defaultSpecializedAgentEngine,
+  recordAgentExecution,
+  type MultiAgentMetadata,
+  type SpecializedAgentEngine,
+} from "@/lib/ai/agents";
 import type {
+  AiCompletionResult,
   AiProviderMessage,
   AiRequestStatusType,
   IntelligenceRequest,
@@ -37,6 +44,7 @@ import type {
 export type OrchestratorDependencies = {
   provider?: AiProviderAdapter;
   agentRegistry?: AgentRegistry;
+  specializedEngine?: SpecializedAgentEngine;
 };
 
 async function getCompanyMonthlyUsage(companyId: string, period = monthKey()) {
@@ -111,10 +119,12 @@ function mapProviderFailureStatus(code: string): AiRequestStatusType {
 export class ManageOneIntelligenceCore {
   private readonly providerOverride?: AiProviderAdapter;
   private readonly agentRegistry: AgentRegistry;
+  private readonly specializedEngine: SpecializedAgentEngine;
 
   constructor(deps: OrchestratorDependencies = {}) {
     this.providerOverride = deps.provider;
     this.agentRegistry = deps.agentRegistry ?? defaultAgentRegistry;
+    this.specializedEngine = deps.specializedEngine ?? defaultSpecializedAgentEngine;
   }
 
   async process(request: IntelligenceRequest): Promise<IntelligenceResponse> {
@@ -366,15 +376,60 @@ export class ManageOneIntelligenceCore {
       }
       quotaReserved = true;
 
-      // 10) Chamada ao provedor Groq via camada de abstração.
-      const completion = await provider.complete({
-        messages: providerMessages,
-        model: effectiveModel,
-        temperature: effectiveTemperature,
-        maxTokens: effectiveMaxTokens,
-        timeoutMs: runtimeConfig.timeoutMs,
-        requestId,
-      });
+      // 10) Execução via Sistema Multiagente (Etapa 2) ou fallback núcleo único (Etapa 1).
+      const useMultiAgent = request.useMultiAgent !== false;
+      let completion: AiCompletionResult;
+      let multiAgentMeta: MultiAgentMetadata | undefined;
+
+      if (useMultiAgent) {
+        const engineResult = await this.specializedEngine.execute({
+          ctx,
+          message: question,
+          history,
+          companyName: snapshot.empresa.nome || "sua empresa",
+          provider,
+          model: effectiveModel,
+          conversationId: conversationRef.id,
+          explicitAgentId: request.agentId ?? null,
+          correlationId: requestId,
+          baseTemperature: effectiveTemperature,
+          baseMaxTokens: effectiveMaxTokens,
+          enableLlmRouterFallback: true,
+        });
+
+        multiAgentMeta = engineResult.multiAgent;
+
+        if (engineResult.ok) {
+          completion = {
+            ok: true,
+            provider: engineResult.provider,
+            model: engineResult.model,
+            content: engineResult.content,
+            durationMs: engineResult.durationMs,
+            usage: engineResult.usage,
+          };
+        } else {
+          completion = {
+            ok: false,
+            provider: engineResult.provider,
+            model: engineResult.model,
+            durationMs: engineResult.durationMs,
+            code: engineResult.code,
+            statusCode: engineResult.statusCode,
+            retryAfterSeconds: engineResult.retryAfterSeconds,
+            message: engineResult.message,
+          };
+        }
+      } else {
+        completion = await provider.complete({
+          messages: providerMessages,
+          model: effectiveModel,
+          temperature: effectiveTemperature,
+          maxTokens: effectiveMaxTokens,
+          timeoutMs: runtimeConfig.timeoutMs,
+          requestId,
+        });
+      }
 
       if (!completion.ok) {
         await releaseMonthlyUsage(ctx.companyId, usage.period);
@@ -393,6 +448,7 @@ export class ManageOneIntelligenceCore {
               model: completion.model,
               code: completion.code,
               status: completion.statusCode ?? null,
+              primaryAgentId: multiAgentMeta?.primaryAgentId ?? null,
             },
           }),
           recordAiUsageLog({
@@ -406,8 +462,34 @@ export class ManageOneIntelligenceCore {
             durationMs: completion.durationMs,
             errorCode: completion.code,
             errorMessage: completion.message,
-            metadata: { requestId, statusCode: completion.statusCode ?? null },
+            metadata: {
+              requestId,
+              statusCode: completion.statusCode ?? null,
+              primaryAgentId: multiAgentMeta?.primaryAgentId ?? null,
+            },
           }),
+          multiAgentMeta
+            ? recordAgentExecution({
+                correlationId: multiAgentMeta.correlationId,
+                companyId: ctx.companyId,
+                userId: ctx.userId,
+                conversationId: conversationRef.id,
+                primaryAgentId: multiAgentMeta.primaryAgentId,
+                participatingAgentIds: multiAgentMeta.participatingAgents.map((a) => a.id),
+                routingReason: multiAgentMeta.routingReason,
+                routingMethod: multiAgentMeta.routingMethod,
+                toolsUsed: multiAgentMeta.toolsUsed,
+                status: mapProviderFailureStatus(completion.code),
+                durationMs: completion.durationMs,
+                inputTokens: null,
+                outputTokens: null,
+                totalTokens: null,
+                provider: completion.provider,
+                model: completion.model,
+                errorCode: completion.code,
+                errorMessage: completion.message,
+              })
+            : Promise.resolve(),
         ]);
 
         return {
@@ -475,7 +557,22 @@ export class ManageOneIntelligenceCore {
           outputTokens: completion.usage.outputTokens,
           latencyMs: completion.durationMs,
           updateTitleIfEmpty: history.length === 0,
-          metadata: { requestId, agentDomain },
+          metadata: {
+            requestId,
+            agentDomain,
+            multiAgent: multiAgentMeta
+              ? {
+                  correlationId: multiAgentMeta.correlationId,
+                  primaryAgentId: multiAgentMeta.primaryAgentId,
+                  primaryAgentName: multiAgentMeta.primaryAgentName,
+                  participatingAgents: multiAgentMeta.participatingAgents,
+                  isMultiAgent: multiAgentMeta.isMultiAgent,
+                  routingMethod: multiAgentMeta.routingMethod,
+                  routingReason: multiAgentMeta.routingReason,
+                  toolsUsed: multiAgentMeta.toolsUsed,
+                }
+              : null,
+          },
         },
       );
 
@@ -495,6 +592,9 @@ export class ManageOneIntelligenceCore {
             provider: completion.provider,
             model: completion.model,
             agentDomain,
+            primaryAgentId: multiAgentMeta?.primaryAgentId ?? null,
+            participatingAgents: multiAgentMeta?.participatingAgents.map((a) => a.id) ?? [],
+            toolsUsed: multiAgentMeta?.toolsUsed ?? [],
             length: question.length,
             responseLength: finalAnswer.length,
             proposal: proposal ? proposal.tool : null,
@@ -513,8 +613,33 @@ export class ManageOneIntelligenceCore {
           inputTokens: completion.usage.inputTokens,
           outputTokens: completion.usage.outputTokens,
           totalTokens: completion.usage.totalTokens,
-          metadata: { requestId, proposal: proposal ? proposal.tool : null },
+          metadata: {
+            requestId,
+            proposal: proposal ? proposal.tool : null,
+            primaryAgentId: multiAgentMeta?.primaryAgentId ?? null,
+            isMultiAgent: multiAgentMeta?.isMultiAgent ?? false,
+          },
         }),
+        multiAgentMeta
+          ? recordAgentExecution({
+              correlationId: multiAgentMeta.correlationId,
+              companyId: ctx.companyId,
+              userId: ctx.userId,
+              conversationId: conversationRef.id,
+              primaryAgentId: multiAgentMeta.primaryAgentId,
+              participatingAgentIds: multiAgentMeta.participatingAgents.map((a) => a.id),
+              routingReason: multiAgentMeta.routingReason,
+              routingMethod: multiAgentMeta.routingMethod,
+              toolsUsed: multiAgentMeta.toolsUsed,
+              status: "SUCCESS",
+              durationMs: totalDurationMs,
+              inputTokens: completion.usage.inputTokens,
+              outputTokens: completion.usage.outputTokens,
+              totalTokens: completion.usage.totalTokens,
+              provider: completion.provider,
+              model: completion.model,
+            })
+          : Promise.resolve(),
       ]);
 
       return {
@@ -530,6 +655,7 @@ export class ManageOneIntelligenceCore {
           agentDomain,
           durationMs: totalDurationMs,
           usage: completion.usage,
+          multiAgent: multiAgentMeta,
         },
       };
     } catch (error) {
