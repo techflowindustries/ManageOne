@@ -1,6 +1,6 @@
-﻿// ManageOne â€” schema multiempresa
-// Valores monetÃ¡rios sÃ£o armazenados em centavos (Int) para evitar erro de ponto flutuante.
-// Datas sÃ£o armazenadas em UTC; a exibiÃ§Ã£o usa o fuso da empresa (padrÃ£o America/Sao_Paulo).
+// ManageOne — schema multiempresa
+// Valores monetários são armazenados em centavos (Int) para evitar erro de ponto flutuante.
+// Datas são armazenadas em UTC; a exibição usa o fuso da empresa (padrão America/Sao_Paulo).
 
 generator client {
   provider = "prisma-client-js"
@@ -121,11 +121,11 @@ enum PaymentMethod {
   PIX
   MANUAL
   OUTRO
-  /// CartÃ£o de crÃ©dito (Checkout Transparente / Orders API). Nunca armazena PAN ou CVV.
+  /// Cartão de crédito (Checkout Transparente / Orders API). Nunca armazena PAN ou CVV.
   CARTAO
 }
 
-/// Como a empresa paga a mensalidade. Um modo por vez, para nÃ£o cobrar em dobro.
+/// Como a empresa paga a mensalidade. Um modo por vez, para não cobrar em dobro.
 enum BillingMode {
   PIX_MANUAL
   CARD_RECURRING
@@ -251,64 +251,63 @@ model RateLimit {
 }
 
 model Company {
-  id             String            @id @default(cuid())
-  name           String
-  businessType   String
-  phone          String?
-  timezone       String            @default("America/Sao_Paulo")
-  currency       String            @default("BRL")
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  memberships    Membership[]
-  modules        CompanyModule[]
-  settings       CompanySettings?
-  customers      Customer[]
-  services       Service[]
-  appointments   Appointment[]
-  quotes         Quote[]
-  categories     Category[]
-  products       Product[]
-  stockMovements StockMovement[]
-  workOrders     WorkOrder[]
-  reminders      Reminder[]
-  notifications  Notification[]
-  aiHealthAlerts AiHealthAlert[]
-  subscription   Subscription?
-  payments       Payment[]
-  aiConversations AiConversation[]
-  aiUsage        AiUsage[]
-  aiSettings     AiSettings?
-  aiUsageLogs    AiUsageLog[]
-  aiPermissions  AiPermissionSetting[]
-  aiAgentConfigs AiAgentConfig[]
-  aiAgentExecutions AiAgentExecution[]
-  autonomousPolicy AutonomousPolicy?
-  autonomousTasks  AutonomousTask[]
-  autonomousApprovals AutonomousApproval[]
-  autonomousSchedules AutonomousSchedule[]
-  autonomousAuditLogs AutonomousAuditLog[]
-  auditLogs      AuditLog[]
-  supportTickets SupportTicket[]
-  dataRequests   DataRequest[]
-  financialCategories FinancialCategory[]
-  costCenters    CostCenter[]
-  bankAccounts   BankAccount[]
-  financialEntries FinancialEntry[]
-  suppliers      Supplier[]
-  purchaseOrders PurchaseOrder[]
-  crmOpportunities CrmOpportunity[]
-  customerTags   CustomerTag[]
-  customerTagLinks CustomerTagLink[]
-  departments    Department[]
-  positions      Position[]
-  employeeProfiles EmployeeProfile[]
-  documents      Document[]
+  id                    String                 @id @default(cuid())
+  name                  String
+  businessType          String
+  phone                 String?
+  timezone              String                 @default("America/Sao_Paulo")
+  currency              String                 @default("BRL")
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  memberships           Membership[]
+  modules               CompanyModule[]
+  settings              CompanySettings?
+  customers             Customer[]
+  services              Service[]
+  appointments          Appointment[]
+  quotes                Quote[]
+  categories            Category[]
+  products              Product[]
+  stockMovements        StockMovement[]
+  workOrders            WorkOrder[]
+  reminders             Reminder[]
+  notifications         Notification[]
+  aiHealthAlerts        AiHealthAlert[]
+  subscription          Subscription?
+  payments              Payment[]
+  aiConversations       AiConversation[]
+  aiUsage               AiUsage[]
+  aiSettings            AiSettings?
+  aiUsageLogs           AiUsageLog[]
+  aiPermissions         AiPermissionSetting[]
+  aiAgentConfigs        AiAgentConfig[]
+  aiAgentExecutions     AiAgentExecution[]
+  autonomousPolicy      AutonomousPolicy?
+  autonomousTasks       AutonomousTask[]
+  autonomousApprovals   AutonomousApproval[]
+  autonomousSchedules   AutonomousSchedule[]
+  autonomousAuditLogs   AutonomousAuditLog[]
+  auditLogs             AuditLog[]
+  supportTickets        SupportTicket[]
+  dataRequests          DataRequest[]
+  financialCategories   FinancialCategory[]
+  costCenters           CostCenter[]
+  bankAccounts          BankAccount[]
+  financialEntries      FinancialEntry[]
+  suppliers             Supplier[]
+  purchaseOrders        PurchaseOrder[]
+  crmOpportunities      CrmOpportunity[]
+  customerTags          CustomerTag[]
+  customerTagLinks      CustomerTagLink[]
+  departments           Department[]
+  positions             Position[]
+  employeeProfiles      EmployeeProfile[]
+  documents             Document[]
   whatsAppAccount       WhatsAppAccount?
   whatsAppContacts      WhatsAppContact[]
   whatsAppConversations WhatsAppConversation[]
   whatsAppMessages      WhatsAppMessage[]
   whatsAppAutomations   WhatsAppAutomation[]
-
 
   @@index([name])
   @@index([createdAt])
@@ -663,8 +662,8 @@ model Notification {
   @@index([userId, readAt])
 }
 
-/// Controle atÃ´mico de deduplicaÃ§Ã£o dos alertas internos de saÃºde da IA.
-/// A combinaÃ§Ã£o (companyId, kind) Ã© Ãºnica e a linha Ã© reivindicada por
+/// Controle atômico de deduplicação dos alertas internos de saúde da IA.
+/// A combinação (companyId, kind) é única e a linha é reivindicada por
 /// INSERT ... ON CONFLICT DO UPDATE ... WHERE lastEmittedAt <= cutoff.
 model AiHealthAlert {
   id            String   @id @default(cuid())
@@ -685,16 +684,16 @@ model Subscription {
   plan                  String             @default("GESTAO360_COMPLETO")
   amountCents           Int                @default(4990)
   status                SubscriptionStatus @default(AGUARDANDO_PAGAMENTO)
-  /// Forma de cobranÃ§a vigente. PIX_MANUAL mantÃ©m o fluxo atual (QR + confirmaÃ§Ã£o).
+  /// Forma de cobrança vigente. PIX_MANUAL mantém o fluxo atual (QR + confirmação).
   billingMode           BillingMode        @default(PIX_MANUAL)
-  /// Assinatura recorrente no Mercado Pago (preapproval). Ãšnico por empresa.
+  /// Assinatura recorrente no Mercado Pago (preapproval). Único por empresa.
   providerPreapprovalId String?            @unique
   /// Status bruto devolvido pelo provedor (authorized, paused, cancelled...).
   providerStatus        String?
   cardBrand             String?
   cardLast4             String?
   nextChargeAt          DateTime?
-  /// true quando o cliente pediu cancelamento e o acesso segue atÃ© o fim do perÃ­odo pago.
+  /// true quando o cliente pediu cancelamento e o acesso segue até o fim do período pago.
   cancelAtPeriodEnd     Boolean            @default(false)
   startedAt             DateTime?
   currentPeriodStart    DateTime?
@@ -726,28 +725,28 @@ model Payment {
   confirmedAt                 DateTime?
   notes                       String?
   /**
-   * Provedor da cobranÃ§a automÃ¡tica ("mercadopago"). Nulo em cobranÃ§a manual.
+   * Provedor da cobrança automática ("mercadopago"). Nulo em cobrança manual.
    */
   provider                    String?
   /**
-   * Identificador da cobranÃ§a no provedor. Ãšnico para impedir dois pagamentos com o mesmo aviso.
+   * Identificador da cobrança no provedor. Único para impedir dois pagamentos com o mesmo aviso.
    */
   providerPaymentId           String?       @unique
   /**
-   * QR Code (copia e cola) gerado para esta cobranÃ§a.
+   * QR Code (copia e cola) gerado para esta cobrança.
    */
   pixCode                     String?
   /**
-   * Imagem PNG do QR em base64, do prÃ³prio provedor.
+   * Imagem PNG do QR em base64, do próprio provedor.
    */
   pixQrBase64                 String?
   pixExpiresAt                DateTime?
   /**
-   * Id da order no Mercado Pago (Orders API). Ãšnico para idempotÃªncia.
+   * Id da order no Mercado Pago (Orders API). Único para idempotência.
    */
   providerOrderId             String?       @unique
   /**
-   * Id da cobranÃ§a recorrente (authorized_payment) que gerou este pagamento.
+   * Id da cobrança recorrente (authorized_payment) que gerou este pagamento.
    */
   providerAuthorizedPaymentId String?       @unique
   /**
@@ -756,7 +755,7 @@ model Payment {
   providerStatus              String?
   providerStatusDetail        String?
   /**
-   * PÃ¡gina de pagamento do provedor (QR renderizado + copia e cola).
+   * Página de pagamento do provedor (QR renderizado + copia e cola).
    */
   pixTicketUrl                String?
   createdAt                   DateTime      @default(now())
@@ -779,8 +778,8 @@ model PaymentReconciliationCursor {
 }
 
 /**
- * Registro de cada notificaÃ§Ã£o recebida do provedor.
- * `dedupeKey` Ã© Ãºnica: o mesmo aviso nÃ£o Ã© processado duas vezes, mesmo que o
+ * Registro de cada notificação recebida do provedor.
+ * `dedupeKey` é única: o mesmo aviso não é processado duas vezes, mesmo que o
  * Mercado Pago reenvie por 15 minutos seguidos. Uma tentativa que falhou fica
  * com `processedAt` nulo e pode ser repetida.
  */
@@ -1099,9 +1098,9 @@ model AutonomousTaskStep {
   @@index([companyId, status])
 }
 
-/// HistÃ³rico de aprovaÃ§Ãµes por etapa. A migration 20261216220000 adiciona no
-/// PostgreSQL um Ã­ndice Ãºnico parcial em (companyId, taskId, stepId) WHERE status = 'PENDING'
-/// (nÃ£o expressÃ¡vel na DSL do Prisma), garantindo no mÃ¡ximo uma aprovaÃ§Ã£o PENDING por etapa.
+/// Histórico de aprovações por etapa. A migration 20261216220000 adiciona no
+/// PostgreSQL um índice único parcial em (companyId, taskId, stepId) WHERE status = 'PENDING'
+/// (não expressável na DSL do Prisma), garantindo no máximo uma aprovação PENDING por etapa.
 model AutonomousApproval {
   id                  String                   @id @default(cuid())
   companyId           String
@@ -1262,8 +1261,8 @@ model DataRequest {
   @@index([handledById])
 }
 
-/// Caixa Gmail central da plataforma. NÃ£o pertence a nenhuma empresa cliente.
-/// O refresh token Ã© sempre armazenado cifrado no backend.
+/// Caixa Gmail central da plataforma. Não pertence a nenhuma empresa cliente.
+/// O refresh token é sempre armazenado cifrado no backend.
 model GmailMailbox {
   id                    String   @id @default(cuid())
   email                 String   @unique
@@ -1274,7 +1273,7 @@ model GmailMailbox {
 }
 
 // ============================================================================
-// Etapa 5 â€” GestÃ£o empresarial completa
+// Etapa 5 — Gestão empresarial completa
 // ============================================================================
 
 enum FinancialEntryKind {
@@ -1573,7 +1572,7 @@ model Position {
   @@unique([companyId, name])
 }
 
-/// Dados de RH do vÃ­nculo (Membership). SalÃ¡rio Ã© visÃ­vel apenas a gestores.
+/// Dados de RH do vínculo (Membership). Salário é visível apenas a gestores.
 model EmployeeProfile {
   id               String               @id @default(cuid())
   companyId        String
@@ -1600,7 +1599,7 @@ model EmployeeProfile {
   @@index([companyId, positionId])
 }
 
-/// Documento armazenado no banco (bytea). O conteÃºdo sÃ³ Ã© lido no download autenticado.
+/// Documento armazenado no banco (bytea). O conteúdo só é lido no download autenticado.
 model Document {
   id                String           @id @default(cuid())
   companyId         String
