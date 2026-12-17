@@ -10,4 +10,5 @@ export const MODULES = [
   { key: "CRM", label: "CRM" },
   { key: "COMPRAS", label: "Compras" },
   { key: "DOCUMENTOS", label: "Documentos" },
+  { key: "WHATSAPP", label: "WhatsApp" },
 ] as const;

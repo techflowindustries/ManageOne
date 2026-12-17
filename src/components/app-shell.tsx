@@ -20,6 +20,7 @@ import {
   LifeBuoy,
   LogOut,
   Menu,
+  MessageCircle,
   Search,
   Settings,
   ShoppingCart,
@@ -58,6 +59,7 @@ const icons: Record<string, LucideIcon> = {
   ShoppingCart,
   FolderOpen,
   IdCard,
+  MessageCircle,
 };
 
 export type ShellUser = {

@@ -10,6 +10,10 @@ import type {
   PurchaseOrderStatus,
   QuoteStatus,
   SubscriptionStatus,
+  WhatsAppAutomationTrigger,
+  WhatsAppConversationStatus,
+  WhatsAppMessageSender,
+  WhatsAppMessageStatus,
   WorkOrderStatus,
 } from "@prisma/client";
 import type { Tone } from "@/components/ui/badge";
@@ -106,6 +110,7 @@ export const moduleLabel = {
   CRM: "CRM",
   COMPRAS: "Compras",
   DOCUMENTOS: "Documentos",
+  WHATSAPP: "WhatsApp",
 } as const;
 
 export const moduleDescription = {
@@ -120,6 +125,7 @@ export const moduleDescription = {
   CRM: "Pipeline de oportunidades e segmentação de clientes",
   COMPRAS: "Fornecedores, pedidos de compra e recebimento",
   DOCUMENTOS: "Arquivos da empresa com controle de acesso",
+  WHATSAPP: "Inbox, IA e automações no WhatsApp Cloud API",
 } as const;
 
 export const financialKindLabel: Record<FinancialEntryKind, string> = {
@@ -177,3 +183,35 @@ export const roleLabel = {
   ADMINISTRADOR: "Administrador",
   FUNCIONARIO: "Funcionário",
 } as const;
+
+export const whatsAppConversationStatusLabel: Record<WhatsAppConversationStatus, string> = {
+  ABERTA: "Aberta",
+  EM_ATENDIMENTO: "Em atendimento",
+  ENCERRADA: "Encerrada",
+};
+
+export const whatsAppConversationStatusTone: Record<WhatsAppConversationStatus, Tone> = {
+  ABERTA: "brand",
+  EM_ATENDIMENTO: "warning",
+  ENCERRADA: "neutral",
+};
+
+export const whatsAppMessageSenderLabel: Record<WhatsAppMessageSender, string> = {
+  CONTATO: "Contato",
+  EQUIPE: "Equipe",
+  IA: "IA",
+  AUTOMACAO: "Automação",
+};
+
+export const whatsAppMessageStatusLabel: Record<WhatsAppMessageStatus, string> = {
+  RECEBIDA: "Recebida",
+  ENVIADA: "Enviada",
+  ENTREGUE: "Entregue",
+  LIDA: "Lida",
+  FALHA: "Falha",
+};
+
+export const whatsAppAutomationTriggerLabel: Record<WhatsAppAutomationTrigger, string> = {
+  PRIMEIRA_MENSAGEM: "Primeira mensagem",
+  PALAVRA_CHAVE: "Palavra-chave",
+};

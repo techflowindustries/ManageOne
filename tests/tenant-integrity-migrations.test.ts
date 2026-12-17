@@ -179,4 +179,58 @@ describe("contratos de integridade entre empresas", () => {
     expect(business).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(business).not.toMatch(/\bTRUNCATE\b/i);
   });
+
+  it("Etapa 6: WhatsApp com chaves compostas, vínculos cruzados bloqueados e módulo próprio", () => {
+    const whatsapp = migration("20261217180000_whatsapp_commercial");
+
+    for (const table of [
+      "WhatsAppAccount",
+      "WhatsAppContact",
+      "WhatsAppConversation",
+      "WhatsAppMessage",
+      "WhatsAppAutomation",
+    ]) {
+      expect(whatsapp).toContain(`CREATE TABLE "${table}"`);
+      expect(whatsapp).toContain(`CREATE UNIQUE INDEX "${table}_companyId_id_key" ON "${table}"("companyId", "id")`);
+    }
+
+    // Contato vinculado a cliente, conversa vinculada a contato e mensagem
+    // vinculada à conversa nunca podem atravessar empresas.
+    for (const [name, source, target] of [
+      ["WhatsAppContact_companyId_customerId_tenant_fkey", "WhatsAppContact", "Customer"],
+      ["WhatsAppConversation_companyId_contactId_tenant_fkey", "WhatsAppConversation", "WhatsAppContact"],
+      ["WhatsAppMessage_companyId_conversationId_tenant_fkey", "WhatsAppMessage", "WhatsAppConversation"],
+    ] as const) {
+      expect(whatsapp).toContain(`ALTER TABLE "${source}" ADD CONSTRAINT "${name}" FOREIGN KEY ("companyId",`);
+      expect(whatsapp).toContain(`REFERENCES "${target}"("companyId", "id")`);
+    }
+
+    // Responsável pela conversa e autor da mensagem precisam ser membros da empresa.
+    for (const name of [
+      "WhatsAppConversation_companyId_assignedToId_membership_fkey",
+      "WhatsAppMessage_companyId_authorUserId_membership_fkey",
+    ]) {
+      expect(whatsapp).toContain(`ADD CONSTRAINT "${name}" FOREIGN KEY ("companyId",`);
+      expect(whatsapp).toContain('REFERENCES "Membership"("companyId", "userId")');
+    }
+
+    // Deduplicação por waMessageId e telefone dentro da empresa; Phone Number ID
+    // e hash do verify token únicos globalmente.
+    expect(whatsapp).toContain(
+      'CREATE UNIQUE INDEX "WhatsAppMessage_companyId_waMessageId_key" ON "WhatsAppMessage"("companyId", "waMessageId")',
+    );
+    expect(whatsapp).toContain(
+      'CREATE UNIQUE INDEX "WhatsAppContact_companyId_phone_key" ON "WhatsAppContact"("companyId", "phone")',
+    );
+    expect(whatsapp).toContain('CREATE UNIQUE INDEX "WhatsAppAccount_phoneNumberId_key" ON "WhatsAppAccount"("phoneNumberId")');
+    expect(whatsapp).toContain(
+      'CREATE UNIQUE INDEX "WhatsAppAccount_verifyTokenHash_key" ON "WhatsAppAccount"("verifyTokenHash")',
+    );
+
+    expect(whatsapp).toContain(`ADD VALUE 'WHATSAPP'`);
+
+    // Migration aditiva: sem remoção de tabelas/dados.
+    expect(whatsapp).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
+    expect(whatsapp).not.toMatch(/\bTRUNCATE\b/i);
+  });
 });

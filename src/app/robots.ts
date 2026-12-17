@@ -28,6 +28,7 @@ export default function robots(): MetadataRoute.Robots {
           "/crm",
           "/compras",
           "/documentos",
+          "/whatsapp",
           "/configuracoes",
           "/assinatura",
           "/suporte",

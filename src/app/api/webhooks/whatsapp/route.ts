@@ -1,0 +1,94 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { resolveWhatsAppRuntimeConfig } from "@/lib/whatsapp/config";
+import { hashWhatsAppVerifyToken } from "@/lib/whatsapp/crypto";
+import { processWhatsAppWebhook } from "@/lib/whatsapp/service";
+import { verifyWhatsAppSignature } from "@/lib/whatsapp/webhook";
+
+/**
+ * Webhook da WhatsApp Cloud API (Meta).
+ *
+ * GET  = verificação do endpoint: devolve `hub.challenge` somente quando o
+ *        `hub.verify_token` corresponde ao hash cadastrado por uma empresa ativa.
+ * POST = eventos de mensagens/status: exige `x-hub-signature-256` (HMAC-SHA256
+ *        do corpo bruto com WHATSAPP_APP_SECRET). Sem segredo configurado a
+ *        rota fica desligada (503). Corpo é deduplicado por `waMessageId` no
+ *        serviço; a Meta reenvia em caso de 5xx.
+ */
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const runtime = "nodejs";
+
+const NO_STORE = { "cache-control": "no-store" } as const;
+const MAX_WEBHOOK_BYTES = 1_000_000;
+const CHALLENGE_PATTERN = /^[A-Za-z0-9._-]{1,256}$/;
+
+function json(payload: Record<string, unknown>, status = 200) {
+  return NextResponse.json(payload, { status, headers: NO_STORE });
+}
+
+export async function GET(request: NextRequest) {
+  const params = request.nextUrl.searchParams;
+  const mode = params.get("hub.mode");
+  const token = params.get("hub.verify_token");
+  const challenge = params.get("hub.challenge");
+
+  if (mode !== "subscribe") return json({ ok: false, reason: "modo_invalido" }, 400);
+  if (!token || token.length > 200) return json({ ok: false, reason: "verify_token_ausente" }, 400);
+  if (!challenge || !CHALLENGE_PATTERN.test(challenge)) {
+    return json({ ok: false, reason: "challenge_invalido" }, 400);
+  }
+
+  const verifyTokenHash = hashWhatsAppVerifyToken(token);
+  const account = await db.whatsAppAccount.findFirst({
+    where: { verifyTokenHash, active: true },
+    select: { id: true },
+  });
+  if (!account) return json({ ok: false, reason: "verify_token_invalido" }, 403);
+
+  return new NextResponse(challenge, {
+    status: 200,
+    headers: { "content-type": "text/plain; charset=utf-8", ...NO_STORE },
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const { appSecret } = resolveWhatsAppRuntimeConfig();
+  if (!appSecret) {
+    return json({ ok: false, reason: "webhook_nao_configurado" }, 503);
+  }
+
+  let rawBody: string;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return json({ ok: false, reason: "corpo_invalido" }, 400);
+  }
+  if (rawBody.length > MAX_WEBHOOK_BYTES) {
+    return json({ ok: false, reason: "payload_muito_grande" }, 413);
+  }
+
+  const signature = request.headers.get("x-hub-signature-256");
+  if (!verifyWhatsAppSignature(rawBody, signature, appSecret)) {
+    return json({ ok: false, reason: "assinatura_invalida" }, 401);
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return json({ ok: false, reason: "json_invalido" }, 400);
+  }
+
+  try {
+    const result = await processWhatsAppWebhook(payload);
+    return json({ received: true, messages: result.messages, statuses: result.statuses });
+  } catch (error) {
+    console.error(
+      "[whatsapp] webhook falhou",
+      error instanceof Error ? error.message : "erro",
+    );
+    return json({ ok: false, reason: "processamento_falhou" }, 500);
+  }
+}

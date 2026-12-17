@@ -128,6 +128,7 @@ export const memberSchema = z.object({
         "CRM",
         "COMPRAS",
         "DOCUMENTOS",
+        "WHATSAPP",
       ]),
     )
     .default([]),

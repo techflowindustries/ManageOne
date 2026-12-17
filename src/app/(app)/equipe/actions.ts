@@ -25,6 +25,7 @@ function readModules(formData: FormData): ModuleKey[] {
     "CRM",
     "COMPRAS",
     "DOCUMENTOS",
+    "WHATSAPP",
   ];
   return allowed.filter((key) => formData.get(`module_${key}`) === "on");
 }

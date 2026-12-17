@@ -41,6 +41,7 @@ export const navigation: NavGroup[] = [
       { href: "/crm", label: "CRM", icon: "Target", module: "CRM" },
       { href: "/compras", label: "Compras", icon: "ShoppingCart", module: "COMPRAS" },
       { href: "/documentos", label: "Documentos", icon: "FolderOpen", module: "DOCUMENTOS" },
+      { href: "/whatsapp", label: "WhatsApp", icon: "MessageCircle", module: "WHATSAPP" },
     ],
   },
   {
@@ -82,5 +83,6 @@ export const pageTitles: Record<string, string> = {
   "/crm": "CRM",
   "/compras": "Compras",
   "/documentos": "Documentos",
+  "/whatsapp": "WhatsApp",
   "/rh": "RH",
 };
