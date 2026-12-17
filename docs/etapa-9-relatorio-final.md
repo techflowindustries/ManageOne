@@ -56,7 +56,7 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 ## 6. Migration e integridade
 
 - **Migration `20261217234500_ecosystem_scale_indexes`:** apenas três índices não únicos — `ApiKey_companyId_active_idx` em `ApiKey("companyId", "active")`, `CrmOpportunity_companyId_updatedAt_idx` em `CrmOpportunity("companyId", "updatedAt")` e `CustomerTagLink_companyId_createdAt_idx` em `CustomerTagLink("companyId", "createdAt")`. Sem `DROP`, `TRUNCATE`, `DELETE` ou `ALTER TABLE`.
-- Aplicada com `prisma migrate deploy` em **PostgreSQL 18.7 isolado** (`manageone_staging` em WSL — 26 migrations) e verificada pelos catálogos do PostgreSQL (`pg_indexes`/contagem de migrations), confirmando os três índices.
+- Aplicada com `prisma migrate deploy` em **PostgreSQL 18.7 isolado** (`manageone_staging` em WSL - 27 migrations) e verificada pelos catálogos do PostgreSQL (`pg_indexes`/contagem de migrations), confirmando os três índices.
 - Contrato SQL coberto em `tests/tenant-integrity-migrations.test.ts` (1 teste novo da Etapa 9).
 - Nenhum dado real foi tocado; nenhuma migration foi aplicada em Production ou no Neon sandbox.
 
@@ -86,14 +86,14 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 | 20 | Admin com empresas (`page`) paginadas preservando `q`/`status` | Atendido | Local (typecheck/build + revisão de código) |
 | 21 | Migration aditiva com três índices, sem comandos destrutivos | Atendido | PostgreSQL 18.7 em WSL (`manageone_staging`) + `tests/tenant-integrity-migrations.test.ts` |
 | 22 | Nenhuma alteração no Mercado Pago, sem funcionalidades simuladas, sem serviços pagos | Atendido | Revisão de código e escopo (`docs/ETAPA-9-ECOSSISTEMA-ESCALA.md` §9) |
-| 23 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: 24 testes novos em 3 arquivos novos + 3 estendidos; 64 arquivos / 888 testes |
+| 23 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: suíte completa com 66 arquivos / 921 testes (ver seção 8 e revisão final) |
 | 24 | Validações obrigatórias (test, typecheck, lint, prisma validate/generate, build, audit) | Atendido | Local (seção 9) |
 | 25 | Checks do GitHub (validate e CodeQL) no PR, sem supressão | Atendido | GitHub Actions no PR #55: `validate` (run `50098306219`, job `154462830989`) e CodeQL (runs `154463219960` e `50098299794`), 0 alertas abertos no branch em `5ac4e3f` |
 | 26 | Preview Vercel gerado e bloqueios registrados | Atendido | Vercel `manageone-80wwdry1p-menu-flow1.vercel.app` (`dpl_GvXnLD7PvKk2Di4Z3vkiSghvi63b`, target `preview`, Ready); validação autenticada bloqueada por Deployment Protection (seção 10) |
 
 ## 8. Testes e resultados (local)
 
-- **Suíte completa:** `npm test` → **64 arquivos, 888 testes passando** (eram 61/864 na Etapa 8; +24 testes: 4 em `plans.test.ts`, 11 em `ai-governance-actions.test.ts`, 7 em `pagination.test.ts`, 1 em `ai-api-routes.test.ts` e 1 em `tenant-integrity-migrations.test.ts`).
+- **Suíte completa:** `npm test` → **66 arquivos, 921 testes passando** na revisão final (eram 61/864 na Etapa 8; a Etapa 9 em si adicionou 24 testes: 4 em `plans.test.ts`, 11 em `ai-governance-actions.test.ts`, 7 em `pagination.test.ts`, 1 em `ai-api-routes.test.ts` e 1 em `tenant-integrity-migrations.test.ts`; as etapas cumulativas somam o restante).
 - **Cobertura dos novos testes:** catálogo de planos e resolução sem fallback; limite de chaves por plano; guarda de gestor nas três actions; recusa de booleanos ausentes/inválidos; isolamento por `companyId` da sessão (com `companyId` malicioso no formulário); upserts e auditorias sem dados sensíveis; campos numéricos opcionais vazios/omitidos; faixas de tokens/temperatura/contexto; contrato de paginação e `pageParam`; `PATCH /api/ai/agents` válido e inválido (400) com o schema compartilhado; contrato SQL da migration.
 - **Suíte existente:** sem regressões.
 
@@ -101,14 +101,14 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | Passou — 64 arquivos, 888 testes |
+| `npm test` | Passou — 66 arquivos, 921 testes |
 | `npm run typecheck` | Passou (0 erros) |
 | `npm run lint` | Passou (0 erros) |
 | `npx prisma validate` | Schema válido |
 | `npx prisma generate` | Client gerado |
 | `npm run build` | Passou (rotas `/configuracoes/ia` e `/configuracoes/plano` no manifesto de rotas) |
 | `npm audit --audit-level=high` | 0 vulnerabilidades |
-| `prisma migrate deploy` (WSL) | 26 migrations aplicadas em `manageone_staging`; 3 índices confirmados |
+| `prisma migrate deploy` (WSL) | 27 migrations aplicadas em `manageone_staging`; 3 índices confirmados |
 
 ## 10. Preview Vercel
 
@@ -157,5 +157,11 @@ A auditoria em `etapa-9-auditoria-inicial.md` confirmou o que já existia e foi 
 ## 15. Estado da branch e critérios de conclusão
 
 - Branch `feature/manage-one-ecosystem-scale` com commits próprios (`5ac4e3f` de código e o commit de atualização deste relatório); PR #55 aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
-- Critérios atendidos: auditoria documentada; A1–A9 resolvidos ou registrados como bloqueio externo; catálogo de planos/limites, página de plano, governança de IA e paginação implementados; índices aditivos validados em PostgreSQL isolado; 888 testes, typecheck, lint, prisma e build aprovados; `validate` e CodeQL verdes no GitHub Actions sem supressão; Preview `Ready`; documentação atualizada; nenhuma operação em Production.
+- Critérios atendidos: auditoria documentada; A1–A9 resolvidos ou registrados como bloqueio externo; catálogo de planos/limites, página de plano, governança de IA e paginação implementados; índices aditivos validados em PostgreSQL isolado; 921 testes, typecheck, lint, prisma e build aprovados; `validate` e CodeQL verdes no GitHub Actions sem supressão; Preview `Ready`; documentação atualizada; nenhuma operação em Production.
 - Bloqueios externos registrados: validação visual autenticada do Preview (Deployment Protection), Neon sandbox (portão de banco com empresas reais), marketplace externo, planos múltiplos/cupons/faturas e cobrança por plano no Mercado Pago, teste de carga real.
+
+### Revisão final — agendamentos de não-gestores no cron
+
+- **Problema:** a rota de criação de automações agendadas passou a exigir gestor (`isManager`), mas `runDueSchedules` reconstruía o contexto direto do `membership.role`; agendamentos antigos criados por `FUNCIONARIO` continuariam executando pelo cron.
+- **Correção:** em `src/lib/ai/autonomous/engine.ts`, `runDueSchedules` desativa o agendamento (`enabled: false`, `lastStatus: "CANCELLED"`, `lastError` explicativo) e não o executa quando o responsável não é `PROPRIETARIO`/`ADMINISTRADOR` (fail-closed, mesma linha da inativação por responsável inativo).
+- **Teste:** `tests/ai-production-reliability.test.ts` — agendamento de `FUNCIONARIO` é desativado sem criar tarefa; suíte completa em **66 arquivos / 921 testes**.

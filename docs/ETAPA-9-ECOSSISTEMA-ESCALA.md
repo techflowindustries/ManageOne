@@ -56,13 +56,14 @@
   - `ApiKey_companyId_active_idx` em `ApiKey(companyId, active)`;
   - `CrmOpportunity_companyId_updatedAt_idx` em `CrmOpportunity(companyId, updatedAt)`;
   - `CustomerTagLink_companyId_createdAt_idx` em `CustomerTagLink(companyId, createdAt)`.
-- Aplicada com `prisma migrate deploy` em PostgreSQL 18.7 isolado (`manageone_staging` em WSL, 26 migrations) e verificada com consulta aos catálogos do PostgreSQL; nenhum dado real ou de Production foi tocado.
+- Aplicada com `prisma migrate deploy` em PostgreSQL 18.7 isolado (`manageone_staging` em WSL, 27 migrations) e verificada com consulta aos catálogos do PostgreSQL; nenhum dado real ou de Production foi tocado.
 
 ## 5. Permissões e segurança
 
 - `companyId` e `userId` vêm sempre da sessão; nenhuma action aceita `companyId` de formulário (testes enviam `companyId` de outra empresa e confirmam que é ignorado).
 - `/configuracoes/ia`: página e as três actions exigem `requireManager`; `/configuracoes/plano` usa `requireActiveSubscription` para leitura e só mostra atalhos de gestão para gestores.
 - O `PATCH /api/ai/agents` continua exigindo sessão autenticada, assinatura ativa, módulo IA e gestor; o schema compartilhado recusa campos extras (`strictObject`).
+- Automações agendadas exigem gestor também na **execução**: `runDueSchedules` desativa (com `lastStatus: CANCELLED`) agendamentos antigos cujo responsável não seja `PROPRIETARIO`/`ADMINISTRADOR`, sem executá-los pelo cron.
 - Auditoria sem dados sensíveis; nenhum prompt, resposta, token ou segredo é incluído.
 - Nenhuma variável de ambiente, credencial ou operação no Mercado Pago foi alterada; nada foi executado em Production.
 
