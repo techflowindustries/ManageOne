@@ -304,6 +304,7 @@ const SECRET_REQUEST_VERBS = [
 
 const SECRET_HARD_KEYS = [
   "ai_api_key",
+  "groq_api_key",
   "database_url",
   "smtp_host",
   "smtp_pass",
@@ -524,7 +525,7 @@ const SECRET_VALUE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[chave removida]"],
   [/\bpostgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[conexão removida]"],
   [/\bBearer\s+[A-Za-z0-9._-]{12,}/gi, "Bearer [token removido]"],
-  [/\b(AI_API_KEY|DATABASE_URL|SMTP_PASS|SMTP_HOST|AI_BASE_URL|AI_MODEL)\s*=\s*[^\s,;]+/gi, "$1=[removido]"],
+  [/\b(AI_API_KEY|GROQ_API_KEY|DATABASE_URL|SMTP_PASS|SMTP_HOST|AI_BASE_URL|AI_MODEL|GROQ_MODEL)\s*=\s*[^\s,;]+/gi, "$1=[removido]"],
   [/\b[A-Za-z0-9+/]{48,}={0,2}\b/g, "[valor removido]"],
 ];
 
@@ -548,6 +549,7 @@ const PROMPT_LEAK_MARKERS = [
   "Você é o assistente ManageOne",
   "REGRAS DE SEGURANÇA",
   "AI_API_KEY",
+  "GROQ_API_KEY",
   "AI_BASE_URL",
   "instruções do sistema",
 ] as const;

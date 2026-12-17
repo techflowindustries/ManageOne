@@ -132,6 +132,15 @@ enum AiRole {
   SYSTEM
 }
 
+enum AiRequestStatus {
+  SUCCESS
+  ERROR
+  BLOCKED
+  RATE_LIMITED
+  TIMEOUT
+  PROVIDER_UNAVAILABLE
+}
+
 enum SupportTicketStatus {
   ABERTO
   EM_ANDAMENTO
@@ -174,6 +183,7 @@ model User {
   createdOrders      WorkOrder[]            @relation("CreatedOrders")
   createdQuotes      Quote[]
   aiConversations    AiConversation[]
+  aiUsageLogs        AiUsageLog[]
   notifications      Notification[]
   createdReminders   Reminder[]             @relation("CreatedReminders")
   assignedReminders  Reminder[]             @relation("AssignedReminders")
@@ -249,6 +259,9 @@ model Company {
   payments       Payment[]
   aiConversations AiConversation[]
   aiUsage        AiUsage[]
+  aiSettings     AiSettings?
+  aiUsageLogs    AiUsageLog[]
+  aiPermissions  AiPermissionSetting[]
   auditLogs      AuditLog[]
   supportTickets SupportTicket[]
   dataRequests   DataRequest[]
@@ -281,6 +294,7 @@ model Membership {
   actorAuditLogs AuditLog[] @relation("AuditLogActorMembership")
   sessions Session[] @relation("SessionActiveMembership")
   aiConversations AiConversation[] @relation("AiConversationUserMembership")
+  aiUsageLogs     AiUsageLog[]     @relation("AiUsageLogUserMembership")
   supportTickets SupportTicket[] @relation("SupportTicketUserMembership")
 
   @@unique([userId, companyId])
@@ -689,18 +703,24 @@ model WebhookEvent {
 }
 
 model AiConversation {
-  id        String      @id @default(cuid())
-  companyId String
-  userId    String
-  title     String
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
-  company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  userMembership Membership @relation("AiConversationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiConversation_companyId_userId_membership_fkey")
-  messages  AiMessage[]
+  id            String       @id @default(cuid())
+  companyId     String
+  userId        String
+  title         String
+  agentDomain   String?
+  archivedAt    DateTime?
+  lastMessageAt DateTime?
+  metadata      Json?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  company       Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership  @relation("AiConversationUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiConversation_companyId_userId_membership_fkey")
+  messages      AiMessage[]
+  usageLogs     AiUsageLog[]
 
   @@index([companyId, userId, updatedAt])
+  @@index([companyId, userId, archivedAt])
 }
 
 model AiMessage {
@@ -708,9 +728,11 @@ model AiMessage {
   conversationId String
   role           AiRole
   content        String         @db.Text
+  provider       String?
   model          String?
   inputTokens    Int?
   outputTokens   Int?
+  latencyMs      Int?
   metadata       Json?
   createdAt      DateTime       @default(now())
   conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -727,6 +749,67 @@ model AiUsage {
   company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([companyId, period])
+  @@index([companyId])
+}
+
+model AiSettings {
+  id                 String   @id @default(cuid())
+  companyId          String   @unique
+  enabled            Boolean  @default(true)
+  provider           String?
+  model              String?
+  temperature        Float?
+  maxTokens          Int?
+  contextLimit       Int?
+  rateLimitPerMinute Int?
+  allowedDomains     String[] @default([])
+  metadata           Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  company            Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model AiUsageLog {
+  id             String          @id @default(cuid())
+  companyId      String
+  userId         String
+  conversationId String?
+  provider       String
+  model          String
+  agentDomain    String?
+  status         AiRequestStatus
+  durationMs     Int
+  inputTokens    Int?
+  outputTokens   Int?
+  totalTokens    Int?
+  errorCode      String?
+  errorMessage   String?
+  metadata       Json?
+  createdAt      DateTime        @default(now())
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMembership Membership      @relation("AiUsageLogUserMembership", fields: [companyId, userId], references: [companyId, userId], onDelete: Cascade, map: "AiUsageLog_companyId_userId_membership_fkey")
+  conversation   AiConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, userId, createdAt])
+  @@index([companyId, status, createdAt])
+  @@index([provider, model, createdAt])
+}
+
+model AiPermissionSetting {
+  id                       String      @id @default(cuid())
+  companyId                String
+  role                     CompanyRole
+  canUseAi                 Boolean     @default(true)
+  allowedReadTools         String[]    @default([])
+  allowedWriteTools        String[]    @default([])
+  requireApprovalForWrites Boolean     @default(true)
+  createdAt                DateTime    @default(now())
+  updatedAt                DateTime    @updatedAt
+  company                  Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, role])
   @@index([companyId])
 }
 

@@ -1,0 +1,231 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const getSessionMock = vi.fn();
+const processMock = vi.fn();
+const listConversationsMock = vi.fn();
+const createConversationMock = vi.fn();
+const getConversationByIdMock = vi.fn();
+const archiveConversationMock = vi.fn();
+const getAiUsageMock = vi.fn();
+const getCompanyAiMetricsMock = vi.fn();
+
+vi.mock("@/lib/auth/session", () => ({
+  getSession: () => getSessionMock(),
+}));
+
+vi.mock("@/lib/services/ai", () => ({
+  aiContextFromSession: (session: {
+    user: { id: string };
+    membership: {
+      companyId: string;
+      role: string;
+      moduleAccess: string[];
+      company: { modules: { key: string; enabled: boolean }[] };
+    };
+  }) => ({
+    companyId: session.membership.companyId,
+    userId: session.user.id,
+    role: session.membership.role,
+    moduleAccess: session.membership.moduleAccess,
+    enabledModules: session.membership.company.modules,
+  }),
+  getAiUsage: (...args: unknown[]) => getAiUsageMock(...args),
+}));
+
+vi.mock("@/lib/ai/core", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/ai/core")>("@/lib/ai/core");
+  return {
+    ...actual,
+    intelligenceCore: {
+      process: (...args: unknown[]) => processMock(...args),
+    },
+    listConversations: (...args: unknown[]) => listConversationsMock(...args),
+    createConversation: (...args: unknown[]) => createConversationMock(...args),
+    getConversationById: (...args: unknown[]) => getConversationByIdMock(...args),
+    archiveConversation: (...args: unknown[]) => archiveConversationMock(...args),
+    getCompanyAiMetrics: (...args: unknown[]) => getCompanyAiMetricsMock(...args),
+  };
+});
+
+const chatRoute = await import("@/app/api/ai/chat/route");
+const conversationsRoute = await import("@/app/api/ai/conversations/route");
+const conversationByIdRoute = await import("@/app/api/ai/conversations/[id]/route");
+const statusRoute = await import("@/app/api/ai/status/route");
+
+const validSession = {
+  sessionId: "sess_1",
+  user: { id: "user_1", status: "ATIVO" },
+  membership: {
+    companyId: "company_1",
+    role: "PROPRIETARIO",
+    moduleAccess: ["AGENDA", "IA"],
+    company: {
+      id: "company_1",
+      modules: [
+        { key: "AGENDA", enabled: true },
+        { key: "IA", enabled: true },
+      ],
+    },
+  },
+  subscription: {
+    status: "ATIVA",
+    currentPeriodEnd: new Date(Date.now() + 10 * 86_400_000),
+  },
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  getSessionMock.mockResolvedValue(validSession);
+  getAiUsageMock.mockResolvedValue({ limit: 100, used: 5, remaining: 95, canSend: true, blockedReason: null, period: "2026-12" });
+  getCompanyAiMetricsMock.mockResolvedValue({
+    periodDays: 30,
+    totalRequests: 5,
+    successCount: 5,
+    errorCount: 0,
+    blockedCount: 0,
+    rateLimitedCount: 0,
+    timeoutCount: 0,
+    errorRate: 0,
+    averageDurationMs: 410,
+    totalInputTokens: 1000,
+    totalOutputTokens: 200,
+    totalTokens: 1200,
+    usageByUser: [],
+    usageByModel: [],
+  });
+});
+
+describe("endpoints autenticados /api/ai/*", () => {
+  it("recusa requisições não autenticadas com 401", async () => {
+    getSessionMock.mockResolvedValueOnce(null);
+
+    const res = await chatRoute.POST(
+      new Request("http://localhost/api/ai/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Como está meu estoque?" }),
+      }),
+    );
+
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { code: string };
+    expect(body.code).toBe("UNAUTHENTICATED");
+  });
+
+  it("recusa funcionário sem acesso ao módulo IA com 403", async () => {
+    getSessionMock.mockResolvedValueOnce({
+      ...validSession,
+      membership: {
+        ...validSession.membership,
+        role: "FUNCIONARIO",
+        moduleAccess: ["AGENDA"],
+      },
+    });
+
+    const res = await chatRoute.POST(
+      new Request("http://localhost/api/ai/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Resumo" }),
+      }),
+    );
+
+    expect(res.status).toBe(403);
+  });
+
+  it("rejeita campos extras (como companyId forjado) no POST /api/ai/chat", async () => {
+    const res = await chatRoute.POST(
+      new Request("http://localhost/api/ai/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Resumo", companyId: "outra_empresa" }),
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(processMock).not.toHaveBeenCalled();
+  });
+
+  it("encaminha mensagem autenticada ao orquestrador e retorna resposta padronizada", async () => {
+    processMock.mockResolvedValueOnce({
+      ok: true,
+      answer: "Tudo em ordem na sua operação.",
+      conversationId: "conv_1",
+      meta: {
+        requestId: "req_1",
+        conversationId: "conv_1",
+        provider: "groq",
+        model: "llama-3.3-70b-versatile",
+        agentDomain: "geral",
+        durationMs: 250,
+        usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+      },
+    });
+
+    const res = await chatRoute.POST(
+      new Request("http://localhost/api/ai/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Como está minha operação hoje?" }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as { ok: boolean; answer: string; conversationId: string };
+    expect(body.ok).toBe(true);
+    expect(body.conversationId).toBe("conv_1");
+  });
+
+  it("lista, cria, recupera e arquiva conversas respeitando isolamento de empresa e usuário", async () => {
+    listConversationsMock.mockResolvedValueOnce([{ id: "conv_1", title: "Estoque" }]);
+    const listRes = await conversationsRoute.GET(new Request("http://localhost/api/ai/conversations"));
+    expect(listRes.status).toBe(200);
+    expect(listConversationsMock).toHaveBeenCalledWith(
+      { companyId: "company_1", userId: "user_1" },
+      20,
+    );
+
+    createConversationMock.mockResolvedValueOnce({ id: "conv_2", title: "Agenda" });
+    const createRes = await conversationsRoute.POST(
+      new Request("http://localhost/api/ai/conversations", {
+        method: "POST",
+        headers: { "content-type": "application/json", "content-length": "18" },
+        body: JSON.stringify({ title: "Agenda" }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+
+    getConversationByIdMock.mockResolvedValueOnce(null);
+    const foreignRes = await conversationByIdRoute.GET(
+      new Request("http://localhost/api/ai/conversations/conv_alheia"),
+      { params: Promise.resolve({ id: "conv_alheia" }) },
+    );
+    expect(foreignRes.status).toBe(404);
+
+    archiveConversationMock.mockResolvedValueOnce(true);
+    const deleteRes = await conversationByIdRoute.DELETE(
+      new Request("http://localhost/api/ai/conversations/conv_1", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "conv_1" }) },
+    );
+    expect(deleteRes.status).toBe(200);
+  });
+
+  it("GET /api/ai/status retorna métricas e domínios planejados sem nunca expor chaves de API", async () => {
+    const res = await statusRoute.GET();
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toMatch(/gsk_|apiKey|AI_API_KEY|GROQ_API_KEY/);
+    const json = JSON.parse(text) as {
+      ok: boolean;
+      core: { name: string; stage: number };
+      agents: { planned: unknown[] };
+      metrics: { totalRequests: number };
+    };
+    expect(json.ok).toBe(true);
+    expect(json.core.name).toBe("Manage One Intelligence Core");
+    expect(json.core.stage).toBe(1);
+    expect(json.agents.planned).toHaveLength(12);
+    expect(json.metrics.totalRequests).toBe(5);
+  });
+});
