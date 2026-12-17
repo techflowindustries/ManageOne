@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireModule } from "@/lib/auth/guards";
 import { audit } from "@/lib/audit";
 import { aiContextFromSession, askAi, confirmAiAction, resetConversation } from "@/lib/services/ai";
+import { SPECIALIZED_AGENT_IDS, type SpecializedAgentId } from "@/lib/ai/agents/types";
 import type { ActionState } from "@/lib/action-state";
 
 const MAX_QUESTION = 2000;
@@ -15,6 +16,10 @@ const MAX_QUESTION = 2000;
 export async function askAiAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireModule("IA");
   const question = String(formData.get("question") ?? "").trim();
+  const rawAgentId = String(formData.get("agentId") ?? "").trim();
+  const agentId = (SPECIALIZED_AGENT_IDS as readonly string[]).includes(rawAgentId)
+    ? (rawAgentId as SpecializedAgentId)
+    : null;
 
   if (question.length < 3) return { error: "Escreva uma pergunta com pelo menos 3 caracteres." };
   if (question.length > MAX_QUESTION) {
@@ -22,7 +27,7 @@ export async function askAiAction(_prev: ActionState, formData: FormData): Promi
   }
 
   const ctx = aiContextFromSession(session);
-  const outcome = await askAi(ctx, question);
+  const outcome = await askAi(ctx, question, { agentId });
 
   if (!outcome.ok) {
     if (outcome.reason === "blocked") {

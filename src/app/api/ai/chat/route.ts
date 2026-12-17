@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { intelligenceCore, PLANNED_AGENT_DOMAINS, type AgentDomain } from "@/lib/ai/core";
+import { SPECIALIZED_AGENT_IDS, type SpecializedAgentId } from "@/lib/ai/agents/types";
 import { jsonNoStore, requireAiApiSession } from "@/app/api/ai/_auth";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,7 @@ const chatRequestSchema = z.strictObject({
   conversationId: z.string().trim().min(1).max(120).optional(),
   newConversation: z.boolean().optional(),
   domain: z.enum(ALLOWED_DOMAINS).optional(),
+  agentId: z.enum(SPECIALIZED_AGENT_IDS).optional(),
 });
 
 function mapErrorStatus(code: string): number {
@@ -67,6 +69,7 @@ export async function POST(request: Request) {
     conversationId: parsed.data.conversationId ?? null,
     newConversation: parsed.data.newConversation ?? false,
     requestedDomain: parsed.data.domain as AgentDomain | undefined,
+    agentId: (parsed.data.agentId as SpecializedAgentId | undefined) ?? null,
   });
 
   if (!result.ok) {

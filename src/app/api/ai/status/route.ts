@@ -7,6 +7,12 @@ import {
   getAiPublicConfig,
   getCompanyAiMetrics,
 } from "@/lib/ai/core";
+import {
+  defaultSpecializedAgentRegistry,
+  getCompanyAgentMetrics,
+  loadCompanyAgentOverrides,
+  specializedToolRegistry,
+} from "@/lib/ai/agents";
 import { jsonNoStore, requireAiApiSession } from "@/app/api/ai/_auth";
 
 export const dynamic = "force-dynamic";
@@ -25,16 +31,22 @@ export async function GET() {
   const usage = await getAiUsage(ctx.companyId);
   const permissions = buildAiPermissionProfile(ctx);
 
-  const metrics = isManager(ctx.role)
-    ? await getCompanyAiMetrics(ctx.companyId, { days: 30 }).catch(() => null)
-    : null;
+  const overrides = await loadCompanyAgentOverrides(ctx.companyId);
+  const specializedAgents = defaultSpecializedAgentRegistry.listForContext(ctx, overrides);
+
+  const [metrics, agentMetrics] = isManager(ctx.role)
+    ? await Promise.all([
+        getCompanyAiMetrics(ctx.companyId, { days: 30 }).catch(() => null),
+        getCompanyAgentMetrics(ctx.companyId, 30).catch(() => null),
+      ])
+    : [null, null];
 
   return jsonNoStore(
     {
       ok: true,
       core: {
         name: "Manage One Intelligence Core",
-        stage: 1,
+        stage: 2,
         configured: publicConfig.configured,
         provider: publicConfig.provider,
         model: publicConfig.model || null,
@@ -57,9 +69,11 @@ export async function GET() {
           name: a.name,
           status: a.status,
         })),
+        specialized: specializedAgents,
       },
-      tools: defaultToolRegistry.list(),
+      tools: [...defaultToolRegistry.list(), ...specializedToolRegistry.list()],
       metrics,
+      agentMetrics,
     },
     200,
   );

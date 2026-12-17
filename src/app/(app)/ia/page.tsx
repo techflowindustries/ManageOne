@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, Bot, Lightbulb, RotateCcw, Sparkles, UserRound } from "lucide-react";
+import { AlertTriangle, Bot, Lightbulb, RotateCcw, Sparkles, UserRound, Users, Wrench } from "lucide-react";
 import { requireModule } from "@/lib/auth/guards";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -10,10 +10,29 @@ import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { formatCurrency } from "@/lib/format";
 import { aiConfigured, aiContextFromSession, buildSnapshot, getAiUsage, getConversation } from "@/lib/services/ai";
 import { analyzeCompany } from "@/lib/services/insights";
+import {
+  defaultSpecializedAgentRegistry,
+  loadCompanyAgentOverrides,
+} from "@/lib/ai/agents";
 import { ChatForm } from "./chat-form";
 import { resetConversationAction } from "./actions";
 
 export const metadata: Metadata = { title: "ManageOne IA" };
+
+type StoredMultiAgentMeta = {
+  primaryAgentId?: string;
+  primaryAgentName?: string;
+  participatingAgents?: Array<{ id: string; name: string; specialty?: string }>;
+  isMultiAgent?: boolean;
+  toolsUsed?: string[];
+};
+
+function parseMessageMultiAgent(metadata: unknown): StoredMultiAgentMeta | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
+  const raw = (metadata as Record<string, unknown>).multiAgent;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw as StoredMultiAgentMeta;
+}
 
 export default async function AiPage() {
   const session = await requireModule("IA");
@@ -21,12 +40,16 @@ export default async function AiPage() {
   const configured = aiConfigured();
   const ctx = aiContextFromSession(session);
 
-  const [usage, conversation, snapshot, analysis] = await Promise.all([
+  const [usage, conversation, snapshot, analysis, agentOverrides] = await Promise.all([
     getAiUsage(companyId),
     getConversation(companyId, session.user.id),
     buildSnapshot(ctx),
     analyzeCompany(companyId),
+    loadCompanyAgentOverrides(companyId),
   ]);
+
+  const specializedAgents = defaultSpecializedAgentRegistry.listForContext(ctx, agentOverrides);
+  const availableAgentsCount = specializedAgents.filter((a) => a.available).length;
 
   const limitReached = usage.limit <= 0 || usage.used >= usage.limit;
   const disabled = !configured || limitReached;
@@ -123,14 +146,48 @@ export default async function AiPage() {
                         </span>
                       </div>
                     ) : (
-                      <div key={message.id} className="flex gap-2">
-                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
-                          <Sparkles size={12} aria-hidden />
-                        </span>
-                        <div className="max-w-[85%] whitespace-pre-line rounded-lg rounded-bl-sm border border-line bg-[#fbfcfe] px-3 py-2 text-[12.5px] leading-relaxed text-slate-700">
-                          {message.content}
-                        </div>
-                      </div>
+                      (() => {
+                        const agentMeta = parseMessageMultiAgent(message.metadata);
+                        return (
+                          <div key={message.id} className="flex gap-2">
+                            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
+                              <Sparkles size={12} aria-hidden />
+                            </span>
+                            <div className="max-w-[85%] space-y-1.5 rounded-lg rounded-bl-sm border border-line bg-[#fbfcfe] px-3 py-2 text-[12.5px] leading-relaxed text-slate-700">
+                              {agentMeta?.primaryAgentName ? (
+                                <div className="flex flex-wrap items-center gap-1.5 border-b border-line/70 pb-1.5 text-[11px]">
+                                  <Badge tone="brand">{agentMeta.primaryAgentName}</Badge>
+                                  {agentMeta.isMultiAgent &&
+                                  agentMeta.participatingAgents &&
+                                  agentMeta.participatingAgents.length > 1 ? (
+                                    <Badge tone="neutral">
+                                      Colaboração ({agentMeta.participatingAgents.length} agentes)
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                              <div className="whitespace-pre-line">{message.content}</div>
+                              {agentMeta?.isMultiAgent &&
+                              agentMeta.participatingAgents &&
+                              agentMeta.participatingAgents.length > 1 ? (
+                                <p className="flex flex-wrap items-center gap-1 pt-1 text-[10.5px] text-muted">
+                                  <Users size={11} aria-hidden />
+                                  <span>
+                                    Participaram:{" "}
+                                    {agentMeta.participatingAgents.map((a) => a.name).join(", ")}
+                                  </span>
+                                </p>
+                              ) : null}
+                              {agentMeta?.toolsUsed && agentMeta.toolsUsed.length > 0 ? (
+                                <p className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted">
+                                  <Wrench size={11} aria-hidden />
+                                  <span>Consultas reais: {agentMeta.toolsUsed.join(", ")}</span>
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })()
                     ),
                   )}
                 </div>
@@ -154,6 +211,12 @@ export default async function AiPage() {
                       ? "IA não ativada neste ambiente."
                       : "Limite mensal atingido. Ajuste em Configurações."
                   }
+                  agents={specializedAgents.map((a) => ({
+                    agentId: a.agentId,
+                    shortName: a.shortName,
+                    specialty: a.specialty,
+                    available: a.available,
+                  }))}
                 />
               </div>
             </CardBody>
@@ -212,6 +275,42 @@ export default async function AiPage() {
                 O limite é definido em Configurações → empresa. Cada pergunta respondida pelo provedor consome uma mensagem
                 do limite mensal.
               </p>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Users size={15} className="text-muted" aria-hidden /> Agentes Especializados
+              </CardTitle>
+              <Badge tone="brand">
+                {availableAgentsCount}/{specializedAgents.length} ativos
+              </Badge>
+            </CardHeader>
+            <CardBody className="space-y-2">
+              <p className="text-[11px] leading-relaxed text-muted">
+                O roteamento inteligente aciona automaticamente o especialista ideal (ou múltiplos agentes em
+                colaboração) usando apenas consultas reais somente leitura.
+              </p>
+              <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-1">
+                {specializedAgents.map((agent) => (
+                  <div
+                    key={agent.agentId}
+                    className="rounded-lg border border-line px-2.5 py-2 text-[11.5px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">{agent.shortName}</span>
+                      <Badge tone={agent.available ? "success" : "neutral"}>
+                        {agent.available ? "Ativo" : "Restrito"}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-muted">{agent.specialty}</p>
+                    {!agent.available && agent.unavailableReason ? (
+                      <p className="mt-0.5 text-[10.5px] text-warning">{agent.unavailableReason}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
             </CardBody>
           </Card>
 
