@@ -61,7 +61,11 @@ chaves (40), arrays (20 itens) e strings (500 caracteres).
 - **Circuit breaker por modelo**: após `AI_CIRCUIT_FAILURE_THRESHOLD` falhas
   consecutivas de disponibilidade, o circuito abre por `AI_CIRCUIT_COOLDOWN_MS`;
   novas chamadas recebem `PROVIDER_UNAVAILABLE` sem tocar no provedor. Após o
-  cooldown, uma sondagem half-open fecha o circuito em caso de sucesso.
+  cooldown, permite-se **apenas uma** sondagem half-open por vez (`probeInFlight`):
+  chamadas concorrentes durante a sondagem recebem `PROVIDER_UNAVAILABLE` com
+  `retryAfterSeconds` sem chamar o provedor. Sucesso fecha o circuito; falha de
+  disponibilidade reabre; retornos terminais (4xx, resposta truncada/vazia)
+  liberam o probe sem prender o circuito em half-open.
 - **Limite de concorrência** (`AI_MAX_CONCURRENT`) com semáforo e fila.
 - **Respostas anormais**: JSON inválido e resposta vazia retornam códigos
   controlados (`PROVIDER_ERROR`, `EMPTY_RESPONSE`); `finish_reason: "length"`

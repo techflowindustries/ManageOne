@@ -49,6 +49,8 @@ type CircuitEntry = {
   state: AiProviderCircuitState;
   consecutiveFailures: number;
   openUntil: number | null;
+  /** Em half-open, garante uma única chamada de sondagem por vez. */
+  probeInFlight: boolean;
 };
 
 type SlotWaiter = {
@@ -185,22 +187,56 @@ export class GroqProviderAdapter implements AiProviderAdapter {
   private circuitFor(model: string): CircuitEntry {
     let entry = this.circuits.get(model);
     if (!entry) {
-      entry = { model, state: "closed", consecutiveFailures: 0, openUntil: null };
+      entry = {
+        model,
+        state: "closed",
+        consecutiveFailures: 0,
+        openUntil: null,
+        probeInFlight: false,
+      };
       this.circuits.set(model, entry);
     }
     return entry;
   }
 
-  private checkCircuit(model: string): { open: boolean; retryAfterSeconds?: number } {
+  private checkCircuit(model: string): {
+    open: boolean;
+    retryAfterSeconds?: number;
+    probeGranted?: boolean;
+  } {
     const entry = this.circuitFor(model);
-    if (entry.state !== "open") return { open: false };
+    if (entry.state === "closed") return { open: false };
+
     const now = this.nowImpl();
-    if (entry.openUntil && now < entry.openUntil) {
-      return { open: true, retryAfterSeconds: Math.max(1, Math.ceil((entry.openUntil - now) / 1000)) };
+    if (entry.state === "open") {
+      if (entry.openUntil && now < entry.openUntil) {
+        return {
+          open: true,
+          retryAfterSeconds: Math.max(1, Math.ceil((entry.openUntil - now) / 1000)),
+        };
+      }
+      // Cooldown expirou: libera o circuito em half-open para UMA sondagem.
+      entry.state = "half-open";
+      entry.probeInFlight = true;
+      return { open: false, probeGranted: true };
     }
-    // Cooldown expirou: permite uma chamada de sondagem (half-open).
-    entry.state = "half-open";
-    return { open: false };
+
+    // half-open: apenas uma sondagem por vez; demais chamadas são rejeitadas
+    // sem tocar no provedor até a sondagem concluir.
+    if (entry.probeInFlight) {
+      return { open: true, retryAfterSeconds: 1 };
+    }
+    entry.probeInFlight = true;
+    return { open: false, probeGranted: true };
+  }
+
+  /** Libera a sondagem half-open caso a chamada termine sem fechar/abrir o circuito. */
+  private finishProbe(model: string, probeGranted: boolean): void {
+    if (!probeGranted) return;
+    const entry = this.circuitFor(model);
+    if (entry.state === "half-open" && entry.probeInFlight) {
+      entry.probeInFlight = false;
+    }
   }
 
   private registerSuccess(model: string): void {
@@ -208,11 +244,13 @@ export class GroqProviderAdapter implements AiProviderAdapter {
     entry.state = "closed";
     entry.consecutiveFailures = 0;
     entry.openUntil = null;
+    entry.probeInFlight = false;
   }
 
   private registerFailure(model: string): void {
     const entry = this.circuitFor(model);
     entry.consecutiveFailures += 1;
+    entry.probeInFlight = false;
     const now = this.nowImpl();
     if (
       entry.state === "half-open" ||
@@ -313,9 +351,11 @@ export class GroqProviderAdapter implements AiProviderAdapter {
         retryAfterSeconds: circuit.retryAfterSeconds,
       });
     }
+    const probeGranted = circuit.probeGranted === true;
 
     const release = await this.acquireSlot(timeoutMs);
     if (!release) {
+      this.finishProbe(model, probeGranted);
       return this.failure(model, startedAt, "PROVIDER_UNAVAILABLE", MESSAGES.capacity, {
         statusCode: 503,
       });
@@ -473,6 +513,9 @@ export class GroqProviderAdapter implements AiProviderAdapter {
       );
     } finally {
       release();
+      // Garante que uma sondagem half-open seja liberada mesmo em retornos
+      // antecipados (4xx, resposta truncada, vazia) para não prender o circuito.
+      this.finishProbe(model, probeGranted);
     }
   }
 }

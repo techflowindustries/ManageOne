@@ -144,6 +144,115 @@ describe("Etapa 4 — Resiliência do provedor Groq", () => {
     expect(adapter.getResilienceSnapshot().circuits[0]?.state).toBe("closed");
   });
 
+  it("em half-open permite apenas uma sondagem concorrente e rejeita as demais sem chamar o provedor", async () => {
+    let now = 1_000_000;
+    const config = makeConfig({
+      AI_MAX_RETRIES: "0",
+      AI_CIRCUIT_FAILURE_THRESHOLD: "2",
+      AI_MAX_CONCURRENT: "4",
+    });
+
+    const holder: { resolveProbe?: (r: Response) => void } = {};
+    const probeStarted = { resolve: () => {} };
+    const probeStartedPromise = new Promise<void>((resolve) => {
+      probeStarted.resolve = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockImplementationOnce(() => {
+        probeStarted.resolve();
+        return new Promise<Response>((resolve) => {
+          holder.resolveProbe = resolve;
+        });
+      });
+
+    const adapter = new GroqProviderAdapter(config, fetchMock, {
+      sleep: async () => {},
+      now: () => now,
+    });
+
+    // Abre o circuito.
+    await adapter.complete(msg);
+    await adapter.complete(msg);
+    expect(adapter.getResilienceSnapshot().circuits[0]?.state).toBe("open");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Cooldown expirou: a primeira chamada inicia a sondagem half-open (fetch pendente).
+    now += 1_001;
+    const probePromise = adapter.complete(msg);
+    await probeStartedPromise;
+
+    // Chamadas concorrentes durante a sondagem são rejeitadas sem tocar no provedor.
+    const [r2, r3] = await Promise.all([adapter.complete(msg), adapter.complete(msg)]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const result of [r2, r3]) {
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe("PROVIDER_UNAVAILABLE");
+        expect(result.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+      }
+    }
+
+    // Conclui a sondagem com sucesso: circuito fecha e novas chamadas passam.
+    holder.resolveProbe?.(okResponse("Sondagem ok"));
+    const probe = await probePromise;
+    expect(probe.ok).toBe(true);
+    expect(adapter.getResilienceSnapshot().circuits[0]?.state).toBe("closed");
+
+    fetchMock.mockResolvedValueOnce(okResponse("Depois"));
+    const after = await adapter.complete(msg);
+    expect(after.ok).toBe(true);
+  });
+
+  it("sondagem half-open que termina em erro definitivo/truncado/vazio não deixa o circuito preso", async () => {
+    let now = 1_000_000;
+    const config = makeConfig({ AI_MAX_RETRIES: "0", AI_CIRCUIT_FAILURE_THRESHOLD: "2" });
+
+    for (const terminalResponse of [
+      () => new Response("bad request", { status: 400 }),
+      () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "cortado" }, finish_reason: "length" }],
+          }),
+          { status: 200 },
+        ),
+      () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: "  " } }] }), {
+          status: 200,
+        }),
+    ]) {
+      now = 1_000_000;
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+        .mockImplementationOnce(async () => terminalResponse())
+        .mockResolvedValueOnce(okResponse("Próxima sondagem ok"));
+
+      const adapter = new GroqProviderAdapter(config, fetchMock, {
+        sleep: async () => {},
+        now: () => now,
+      });
+
+      await adapter.complete(msg);
+      await adapter.complete(msg);
+      now += 1_001;
+
+      const terminal = await adapter.complete(msg);
+      expect(terminal.ok).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      // Circuito continua em half-open, mas a sondagem foi liberada.
+      expect(adapter.getResilienceSnapshot().circuits[0]?.state).toBe("half-open");
+
+      const recovered = await adapter.complete(msg);
+      expect(recovered.ok).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    }
+  });
+
   it("limita a concorrência simultânea com semáforo e fila", async () => {
     let active = 0;
     let maxActive = 0;

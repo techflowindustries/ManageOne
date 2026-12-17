@@ -95,8 +95,8 @@ operacional, paginação e alguns detalhes de corrida/autorização.
 
 ## 8. Testes e resultados (local/CI)
 
-- **Suíte completa:** `npm test` → **50 arquivos, 663 testes passando** (eram 47/630;
-  +33 testes novos, nenhum removido).
+- **Suíte completa:** `npm test` → **50 arquivos, 665 testes passando** (eram 47/630;
+  +35 testes novos, nenhum removido).
 - **Novos testes:** resiliência Groq (9), recuperação/paginação/observabilidade/
   saúde/alertas (13), rotas `/api/ai/health` e cron (7) — estes incluem deduplicação,
   fail-closed de perfis, corrida de cancelamento, sanitização, custos, status
@@ -172,7 +172,7 @@ operacional, paginação e alguns detalhes de corrida/autorização.
 - Critérios atendidos: auditoria documentada; achados A1–A8 corrigidos; 12 agentes e
   operações autônomas cobertos pela suíte; multi-tenant comprovado por testes;
   Groq robusto; observabilidade, saúde e alertas funcionais/testados; recuperação
-  validada; 663 testes, typecheck, lint, prisma e build aprovados; Preview Vercel
+  validada; 665 testes, typecheck, lint, prisma e build aprovados; Preview Vercel
   publicado; documentação atualizada; sem migrations e sem regressões.
 
 ### Correção pós-revisão — CodeQL (`js/insufficient-password-hash`)
@@ -186,6 +186,19 @@ operacional, paginação e alguns detalhes de corrida/autorização.
   `clearAiProviderOverrides()` continua limpando overrides e cache.
 - **Testes:** `tests/ai-provider-resilience.test.ts` ganhou casos para troca de
   API key, ausência da chave em cache key/fingerprint, formato hex de 64
-  caracteres, snapshot sem segredo e limpeza do cache (663 testes no total).
-- **Estado do alerta:** somente o GitHub pode confirmar o fechamento; aguardar a
-  análise CodeQL após o push.
+  caracteres, snapshot sem segredo e limpeza do cache.
+
+### Correção pós-revisão — sondagem única em half-open
+
+- **Problema:** após o cooldown do circuit breaker, requisições concorrentes
+  poderiam entrar simultaneamente em `half-open` e todas chamar o provedor.
+- **Correção:** `checkCircuit` concede a sondagem a uma única chamada
+  (`probeInFlight`); as demais recebem `PROVIDER_UNAVAILABLE` com
+  `retryAfterSeconds: 1` sem tocar no provedor. `finishProbe()` é chamado no
+  `finally` de `complete()` (e quando o semáforo não é obtido), cobrindo retornos
+  antecipados (4xx, `finish_reason: length`, `EMPTY_RESPONSE`) e impedindo que o
+  circuito fique preso em half-open.
+- **Testes:** 2 novos casos em `tests/ai-provider-resilience.test.ts` (sondagem
+  concorrente única; caminhos terminais liberam o probe). Total: **665 testes**.
+- **Estado do alerta CodeQL:** confirmado **fixed** pelo GitHub (0 alertas abertos
+  no PR #50).
