@@ -50,6 +50,7 @@ import {
   setDefaultUnitAction,
   toggleUnitActiveAction,
 } from "@/app/(app)/configuracoes/unidades/actions";
+import { API_KEY_PREFIX_LENGTH } from "@/lib/security/api-keys";
 import { createApiKeyAction, revokeApiKeyAction } from "@/app/(app)/configuracoes/api/actions";
 import { importCsvAction } from "@/app/(app)/configuracoes/importar/actions";
 import type { ActionState } from "@/lib/action-state";
@@ -337,7 +338,8 @@ describe("chaves de API", () => {
     expect(createArg.keyHash.startsWith("scrypt$")).toBe(true);
     expect(createArg.keyHash).not.toContain(token);
     expect(token.startsWith(createArg.keyPrefix)).toBe(true);
-    expect(createArg.keyPrefix).toHaveLength(16);
+    expect(createArg.keyPrefix).toHaveLength(API_KEY_PREFIX_LENGTH);
+    expect(API_KEY_PREFIX_LENGTH).toBe(24);
     expect(createArg.active).toBeUndefined();
 
     // O token completo e o hash nunca entram na auditoria.
@@ -402,14 +404,14 @@ describe("chaves de API", () => {
 });
 
 describe("importação CSV (action)", () => {
-  function importForm(kind: string, name: string, content: string) {
+  function importForm(kind: string, name: string, content: string, type = "text/csv") {
     const fd = new FormData();
     fd.set("kind", kind);
-    fd.set("file", new File([content], name, { type: "text/csv" }));
+    fd.set("file", new File([content], name, { type }));
     return fd;
   }
 
-  it("valida tipo, arquivo, extensão e tamanho antes de importar", async () => {
+  it("valida tipo, arquivo, extensão, Content-Type e tamanho antes de importar", async () => {
     expect((await importCsvAction(INITIAL, importForm("funcionarios", "a.csv", "Nome\nAna"))).error).toMatch(/tipo/i);
 
     const empty = new FormData();
@@ -418,10 +420,31 @@ describe("importação CSV (action)", () => {
 
     expect((await importCsvAction(INITIAL, importForm("clientes", "dados.txt", "Nome\nAna"))).error).toMatch(/\.csv/i);
 
+    expect(
+      (await importCsvAction(INITIAL, importForm("clientes", "clientes.csv", "Nome\nAna", "text/html"))).error,
+    ).toMatch(/tipo de arquivo/i);
+    expect(
+      (await importCsvAction(INITIAL, importForm("clientes", "clientes.csv", "Nome\nAna", "application/pdf"))).error,
+    ).toMatch(/tipo de arquivo/i);
+
     const big = "x".repeat(512 * 1024 + 1);
     expect((await importCsvAction(INITIAL, importForm("clientes", "grande.csv", big))).error).toMatch(/512 KB/i);
     expect(mocks.db.customer.create).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("aceita Content-Type vazio ou de planilha do Windows e importa normalmente", async () => {
+    const semTipo = await importCsvAction(
+      INITIAL,
+      importForm("clientes", "clientes.csv", "Nome;Telefone\nAna;111", ""),
+    );
+    expect(semTipo.success).toMatch(/1 registro\(s\) importado\(s\)/);
+
+    const excel = await importCsvAction(
+      INITIAL,
+      importForm("clientes", "clientes.csv", "Nome;Telefone\nBia;222", "application/vnd.ms-excel"),
+    );
+    expect(excel.success).toMatch(/1 registro\(s\) importado\(s\)/);
   });
 
   it("importa, audita sem dados pessoais e devolve resumo", async () => {

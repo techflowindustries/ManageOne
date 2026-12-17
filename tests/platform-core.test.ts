@@ -3,6 +3,8 @@ import { HEX_COLOR_PATTERN, normalizeHexColor, readableTextOn } from "@/lib/colo
 import {
   API_KEY_PREFIX,
   API_KEY_PREFIX_LENGTH,
+  LEGACY_API_KEY_PREFIX_LENGTH,
+  apiKeyPrefixCandidates,
   extractBearerToken,
   generateApiKeyToken,
 } from "@/lib/security/api-keys";
@@ -47,6 +49,16 @@ describe("chaves de API", () => {
     expect(generated.hash).not.toContain(generated.token);
     expect(await verifyPassword(generated.token, generated.hash)).toBe(true);
     expect(await verifyPassword(`${generated.token}x`, generated.hash)).toBe(false);
+  });
+
+  it("inclui o prefixo legado de 16 na busca por chaves antigas", () => {
+    const token = `${API_KEY_PREFIX}${"a".repeat(32)}`;
+    expect(API_KEY_PREFIX_LENGTH).toBeGreaterThan(LEGACY_API_KEY_PREFIX_LENGTH);
+    expect(apiKeyPrefixCandidates(token)).toEqual([
+      token.slice(0, API_KEY_PREFIX_LENGTH),
+      token.slice(0, LEGACY_API_KEY_PREFIX_LENGTH),
+    ]);
+    expect(apiKeyPrefixCandidates("curto")).toEqual([]);
   });
 
   it("gera tokens distintos a cada chamada", async () => {

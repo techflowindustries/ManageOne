@@ -8,7 +8,25 @@ import { hashPassword } from "@/lib/auth/password";
  */
 
 export const API_KEY_PREFIX = "moc_live_";
-export const API_KEY_PREFIX_LENGTH = 16;
+/** Prefixo persistido para novas chaves: 9 fixos + 15 aleatórios (~90 bits). */
+export const API_KEY_PREFIX_LENGTH = 24;
+/** Prefixo persistido pelas chaves emitidas antes da ampliação (9 + 7). */
+export const LEGACY_API_KEY_PREFIX_LENGTH = 16;
+
+/**
+ * Prefixos usados para localizar a chave no banco (indexado). Inclui o formato
+ * legado para que chaves já emitidas continuem autenticando sem migração.
+ */
+export function apiKeyPrefixCandidates(token: string): string[] {
+  const prefixes: string[] = [];
+  if (token.length >= API_KEY_PREFIX_LENGTH) {
+    prefixes.push(token.slice(0, API_KEY_PREFIX_LENGTH));
+  }
+  if (token.length >= LEGACY_API_KEY_PREFIX_LENGTH) {
+    prefixes.push(token.slice(0, LEGACY_API_KEY_PREFIX_LENGTH));
+  }
+  return Array.from(new Set(prefixes));
+}
 
 export type GeneratedApiKey = {
   token: string;

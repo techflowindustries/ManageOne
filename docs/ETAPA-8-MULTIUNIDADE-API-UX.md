@@ -14,7 +14,7 @@
 | Vínculo de membros | `Membership.unitId` opcional via FK composta `(companyId, unitId) -> Unit(companyId, id)` (`NoAction`), impedindo vínculo com unidade de outra empresa. |
 | Tela de unidades | `/configuracoes/unidades`: leitura para membros ativos; criar (nome, código, contato, endereço, cidade, UF, ativa, padrão), ativar/desativar, definir padrão, remover (desvincula membros da empresa em transação) e vincular membros às unidades — escritas via `requireManager`. |
 | Personalização | `CompanySettings.brandColor` (hex `#RRGGBB`, vazio remove), campo em `/configuracoes`, aplicado no avatar da empresa do `AppShell` com cor de texto legível calculada por luminância (`readableTextOn`); nome da unidade do membro aparece no subtítulo do shell. |
-| API pública v1 | Modelo `ApiKey` (hash lento scrypt `keyHash @unique`, `keyPrefix` indexado = primeiros 16 caracteres de `moc_live_…`, `scopes ApiScope[]`, `active`, `lastUsedAt`, `revokedAt`, `createdById`) com FK composta de membership `(companyId, createdById)`; enum `ApiScope` (`CUSTOMERS_READ`, `APPOINTMENTS_READ`, `QUOTES_READ`, `ORDERS_READ`, `PRODUCTS_READ`, `REPORTS_READ`). |
+| API pública v1 | Modelo `ApiKey` (hash lento scrypt `keyHash @unique`, `keyPrefix` indexado = primeiros 24 caracteres de `moc_live_…` para chaves novas, com busca retrocompatível pelo prefixo legado de 16, `scopes ApiScope[]`, `active`, `lastUsedAt`, `revokedAt`, `createdById`) com FK composta de membership `(companyId, createdById)`; enum `ApiScope` (`CUSTOMERS_READ`, `APPOINTMENTS_READ`, `QUOTES_READ`, `ORDERS_READ`, `PRODUCTS_READ`, `REPORTS_READ`). |
 | Tela de chaves | `/configuracoes/api` (página e actions com `requireManager`): cria chave com nome e escopos (máximo 20 ativas por empresa), exibe o token uma única vez com aviso e botão de copiar (fallback manual se a área de transferência falhar), lista prefixo/escopos/status/último uso/criador e revoga com confirmação. |
 | Rota pública | `GET /api/public/v1/[resource]` (`customers`, `appointments`, `quotes`, `orders`, `products`, `summary`), `Authorization: Bearer`, somente leitura. |
 | Importação CSV | `/configuracoes/importar` (página e action com `requireManager`): upload `.csv` de clientes ou produtos, limite de 512 KB e 500 linhas, modelos para baixar, parser próprio com `;`/`,`, BOM, aspas duplas e quebras internas, relatório de erros por linha (até 50 + truncamento), duplicidades ignoradas, entrada de estoque para saldo inicial, link para exportação existente em `/relatorios`. |
@@ -22,7 +22,7 @@
 
 ## 2. API pública v1
 
-- **Autenticação:** `Authorization: Bearer <token>`; os candidatos são localizados pelo prefixo (`ApiKey.keyPrefix`, indexado) e o token é conferido com scrypt + comparação em tempo constante (`verifyPassword`), nunca comparado em claro; sem candidato, executa `burnPasswordCheck` para equalizar o custo. Token ausente/malformado, chave inexistente, inativa ou revogada recebem `401 { "error": "unauthorized" }` sem distinguir o motivo.
+- **Autenticação:** `Authorization: Bearer <token>`; os candidatos são localizados pelo prefixo (`ApiKey.keyPrefix`, indexado) consultando o prefixo novo de 24 caracteres e o legado de 16 (`{ in: [...] }`), e o token é conferido com scrypt + comparação em tempo constante (`verifyPassword`), nunca comparado em claro; sem candidato, executa `burnPasswordCheck` para equalizar o custo. Token ausente/malformado, chave inexistente, inativa ou revogada recebem `401 { "error": "unauthorized" }` sem distinguir o motivo.
 - **Escopos:** cada recurso exige um escopo; sem o escopo, `403 { "error": "insufficient_scope", "requiredScope": "..." }`.
 
 | Recurso | Escopo | Conteúdo |
@@ -45,7 +45,7 @@
   - `produtos`: `Nome` (obrigatória), `Código`, `Descrição`, `Estoque mínimo`, `Custo`, `Preço`, `Fornecedor`, `Quantidade inicial` (inteiro 0–1.000.000). Código repetido no arquivo ou na empresa é ignorado; custo/preço usam `parseMoneyCents` (vazio = 0, texto inválido = erro). Quantidade inicial > 0 cria `StockMovement` `ENTRADA` com motivo `"Saldo inicial importado via CSV"` na mesma transação do produto.
 - **Cabeçalho:** aceita acentos, maiúsculas e espaços (normalização); coluna desconhecida, repetida ou ausência de `Nome` interrompe o arquivo com mensagem clara.
 - **Erros por linha:** validados com `customerSchema`/`productSchema`; máximo de 50 detalhes exibidos, com aviso de omissão; linhas válidas continuam sendo importadas. Se nada for importado e houver erros, nada é auditado como importação.
-- **Action:** exige `requireManager`, valida tipo, presença do arquivo, extensão `.csv` e tamanho (512 KB), usa `companyId`/`userId` da sessão, audita `data.imported` sem dados pessoais e revalida as rotas de configurações, clientes/estoque e painel.
+- **Action:** exige `requireManager`, valida tipo, presença do arquivo, extensão `.csv`, `Content-Type` permitido (`text/csv`, `application/csv`, `text/plain`, `application/vnd.ms-excel`, `application/octet-stream` ou vazio; parâmetros como `; charset=utf-8` são ignorados) e tamanho (512 KB), usa `companyId`/`userId` da sessão, audita `data.imported` sem dados pessoais e revalida as rotas de configurações, clientes/estoque e painel.
 
 ## 4. Permissões e segurança
 
@@ -53,7 +53,8 @@
 - `/configuracoes/unidades`: leitura com `requireActiveSubscription`; todas as escritas com `requireManager`.
 - `/configuracoes/api` e `/configuracoes/importar`: página e actions com `requireManager`.
 - Toda atualização/remoção usa `where: { id, companyId }` ou `updateMany`/`deleteMany` com `companyId`; operações compostas rodam em transação.
-- Tokens de API: 24 bytes aleatórios em base64url após `moc_live_`; apenas o hash lento scrypt (formato `scrypt$N$r$p$salt$hash` do helper de senhas) e o prefixo de 16 caracteres são persistidos; o token completo só existe na resposta da criação e nunca é auditado ou logado.
+- Tokens de API: 24 bytes aleatórios em base64url após `moc_live_`; apenas o hash lento scrypt (formato `scrypt$N$r$p$salt$hash` do helper de senhas) e o prefixo são persistidos (24 caracteres para chaves novas; chaves antigas com prefixo de 16 continuam localizáveis e válidas sem migração); o token completo só existe na resposta da criação e nunca é auditado ou logado.
+- Importação CSV: além da extensão `.csv` e dos limites de tamanho/linhas, a action recusa `Content-Type` claramente alheio (ex.: `text/html`, `application/pdf`) como defesa em profundidade; o conteúdo continua sendo interpretado apenas como texto e validado linha a linha.
 - `robots.ts` bloqueia `/configuracoes` e `/api`.
 - Nenhuma migration, variável, credencial ou dado foi alterado em Production; nenhuma operação externa foi executada.
 

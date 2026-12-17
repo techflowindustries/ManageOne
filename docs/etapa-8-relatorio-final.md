@@ -18,7 +18,7 @@ A auditoria em `etapa-8-auditoria-inicial.md` confirmou que já existiam exporta
 | Unidades/filiais | Modelo `Unit` com `code` único por empresa (2–20 caracteres, maiúsculo `[A-Z0-9-]+`), contato/endereço/cidade/UF, ativa e padrão; índice parcial único `Unit_companyId_default_key` (`WHERE "isDefault" = true`) garantindo no máximo uma padrão por empresa; `Membership.unitId` opcional com FK composta `(companyId, unitId)` (`NoAction`). |
 | Tela `/configuracoes/unidades` | Leitura para membros ativos; gestor cria unidade, ativa/desativa, define padrão (ativa obrigatória, limpa a padrão anterior em transação), remove (desvincula membros da empresa em transação) e vincula membros; confirmações antes de remover; estados vazios e tabela com rolagem. |
 | Personalização | `CompanySettings.brandColor` (hex `#RRGGBB`, vazio remove) em `/configuracoes`; avatar da empresa no `AppShell` usa a cor da marca com texto legível por luminância (`readableTextOn`); nome da unidade do membro aparece no subtítulo do shell. |
-| API pública v1 | `ApiKey` com hash lento scrypt (`keyHash @unique`), prefixo indexado de 16 caracteres (`moc_live_…`), escopos (`ApiScope`: clientes, agendamentos, orçamentos, ordens, produtos, resumo), ativo, `lastUsedAt`, `revokedAt` e criador com FK de membership `(companyId, createdById)`. |
+| API pública v1 | `ApiKey` com hash lento scrypt (`keyHash @unique`), prefixo indexado de 24 caracteres para chaves novas (`moc_live_…`, com busca retrocompatível pelo prefixo legado de 16), escopos (`ApiScope`: clientes, agendamentos, orçamentos, ordens, produtos, resumo), ativo, `lastUsedAt`, `revokedAt` e criador com FK de membership `(companyId, createdById)`. |
 | Tela `/configuracoes/api` | Restrita a gestor: cria chave com nome e escopos (limite de 20 ativas por empresa), exibe o token uma única vez com aviso e botão de copiar (fallback manual em falha), lista prefixo/escopos/status/último uso/criador e revoga com confirmação; guia de uso da rota. |
 | Rota pública | `GET /api/public/v1/[resource]` somente leitura para `customers`, `appointments`, `quotes`, `orders`, `products` e `summary`; `Authorization: Bearer`; empresa sempre da chave; `Cache-Control: no-store`. |
 | Importação CSV | `/configuracoes/importar` restrita a gestor: upload `.csv` de clientes ou produtos (512 KB, 500 linhas), modelos para download, parser próprio com `;`/`,`, BOM, aspas duplas e quebras internas, erros por linha (até 50 + aviso de omissão), duplicidades ignoradas, entrada de estoque para saldo inicial e link para a exportação existente. |
@@ -29,9 +29,9 @@ A auditoria em `etapa-8-auditoria-inicial.md` confirmou que já existiam exporta
 - `companyId` e `userId` vêm sempre da sessão; nenhum id de empresa é aceito de formulário ou query string (na API pública, `companyId` da URL é ignorado).
 - `/configuracoes/unidades`: leitura com `requireActiveSubscription`; criar/ativar/desativar/definir padrão/remover/vincular exigem `requireManager`. `/configuracoes/api` e `/configuracoes/importar`: página e actions com `requireManager`.
 - Toda escrita usa `where: { id, companyId }` ou `updateMany`/`deleteMany` com `companyId`; operações compostas (definir padrão, remover unidade, importar produto com saldo inicial) rodam em transação.
-- API pública: token localizado por prefixo e validado com scrypt + comparação em tempo constante; sem candidato há `burnPasswordCheck` para equalizar o custo; token inválido/inativo/revogado recebe `401` genérico; escopo ausente `403`; recurso desconhecido `404`; `limit` fora de 1–100 `400`; rate limit de 120 req/min por chave (`429` com `Retry-After`).
+- API pública: token localizado por prefixo (novo de 24 ou legado de 16) e validado com scrypt + comparação em tempo constante; sem candidato há `burnPasswordCheck` para equalizar o custo; token inválido/inativo/revogado recebe `401` genérico; escopo ausente `403`; recurso desconhecido `404`; `limit` fora de 1–100 `400`; rate limit de 120 req/min por chave (`429` com `Retry-After`).
 - **Correção do alerta CodeQL:** o primeiro commit acionou 1 alerta alto (`js/insufficient-password-hash`) porque o SHA-256 de `hashToken` era usado para a chave de API. A correção **não suprimiu** o alerta: as chaves passaram a usar o hash lento scrypt do helper de senhas existente, com busca por prefixo indexado e verificação em tempo constante; a migration incremental `20261217233000_api_key_prefix_index` cria o índice. O GitHub confirmou `CodeQL` verde e 0 alertas abertos no branch.
-- Importação CSV usa os mesmos schemas das telas (`customerSchema`/`productSchema`) e `parseMoneyCents`; erros por linha não interrompem as válidas; nada existente é sobrescrito ou excluído; auditoria `data.imported` registra apenas tipo, contagens e número de erros — sem dados pessoais.
+- Importação CSV valida extensão `.csv`, `Content-Type` permitido (defesa em profundidade; recusa `text/html`, `application/pdf` etc., aceita vazio/planilha do Windows) e usa os mesmos schemas das telas (`customerSchema`/`productSchema`) e `parseMoneyCents`; erros por linha não interrompem as válidas; nada existente é sobrescrito ou excluído; auditoria `data.imported` registra apenas tipo, contagens e número de erros — sem dados pessoais.
 - Auditoria nunca recebe token, hash, senha ou dados pessoais.
 - Nenhuma migration, variável, credencial ou dado foi alterado em Production; nenhuma operação externa foi executada.
 
@@ -95,13 +95,13 @@ A auditoria em `etapa-8-auditoria-inicial.md` confirmou que já existiam exporta
 | 21 | Importação, unidades e chaves restritas a `requireManager` no servidor; leitura de unidades para membros ativos | Atendido | Local (teste de guardas + typecheck) |
 | 22 | Auditoria dos 7 eventos sem token, hash, senha ou dados pessoais | Atendido | Local (testes de actions) |
 | 23 | Migrations aditivas (unidades/chaves + índice de prefixo) sem comandos destrutivos, testadas em banco isolado | Atendido | PostgreSQL 18.7 em WSL (`manageone_staging`) + contrato SQL |
-| 24 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: 65 testes novos (4 arquivos novos + 2 estendidos) |
+| 24 | Testes automatizados novos e suíte completa sem regressões | Atendido | Local: 63 arquivos / 900 testes (4 arquivos novos + 2 estendidos nesta etapa; inclui regressão de prefixo 24/legado 16 e Content-Type do CSV) |
 | 25 | Validações obrigatórias (test, typecheck, lint, prisma, build, audit) | Atendido | Local (seção 9) |
 | 26 | Checks do GitHub (validate e CodeQL) no PR, documentação e Preview/bloqueios registrados | Atendido | GitHub Actions e Vercel (seções 10–13) |
 
 ## 8. Testes e resultados (local)
 
-- **Suíte completa:** `npm test` → **61 arquivos, 864 testes passando** (eram 57/799 na Etapa 7; +65 testes: 10 em `platform-core.test.ts`, 13 em `import-service.test.ts`, 17 em `platform-actions.test.ts`, 15 em `public-api.test.ts`, 8 em `csv.test.ts` e 2 contratos em `tenant-integrity-migrations.test.ts`).
+- **Suíte completa:** `npm test` → **63 arquivos, 900 testes passando** (eram 59/830 na Etapa 7; +70 testes, incluindo os 3 testes de regressão da rodada de correções: candidatos de prefixo 24/16 em `platform-core.test.ts`, chave legada aceita em `public-api.test.ts` e Content-Type vazio/planilha do Windows em `platform-actions.test.ts`).
 - **Cobertura dos novos testes:** normalização/legibilidade de cor; geração de token e verificação scrypt; extração de `Bearer`; schemas de unidade/vínculo/chave/importação; parser CSV (BOM, CRLF, delimitadores, aspas, quebras internas, erro de aspas); importação de clientes/produtos (duplicidades no arquivo e no banco com `companyId` da sessão, opt-in, erros por linha, truncamento em 50, limite de 500 linhas, custo/preço/quantidade inválidos, `StockMovement` de saldo inicial, falha de gravação isolada); guardas `requireManager` em todas as escritas; isolamento por `companyId` e auditoria em unidades/chaves/importação; token exibido uma única vez e nunca auditado; limite de 20 chaves; revogação; rota pública (401 sem banco, busca por prefixo sem token em claro, hash divergente, inativa/revogada, 429 com `Retry-After`, 404, 403 por recurso, 400 de `limit`, `companyId` da URL ignorado, `no-store`, `limit` padrão, 500 sem vazamento, `lastUsedAt`); serviço por recurso incluindo `summary`; contrato SQL das duas migrations.
 - **Suíte existente:** sem regressões.
 
@@ -109,7 +109,7 @@ A auditoria em `etapa-8-auditoria-inicial.md` confirmou que já existiam exporta
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | Passou — 61 arquivos, 864 testes |
+| `npm test` | Passou — 63 arquivos, 900 testes |
 | `npm run typecheck` | Passou (0 erros) |
 | `npm run lint` | Passou (0 erros) |
 | `npx prisma validate` | Schema válido |
@@ -161,4 +161,4 @@ A auditoria em `etapa-8-auditoria-inicial.md` confirmou que já existiam exporta
 ## 15. Estado da branch e critérios de conclusão
 
 - Branch `feature/manage-one-multiunit-api-ux` com commits próprios (`18b62eb`, `bb6ceac`); PR #54 aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
-- Critérios atendidos: auditoria documentada; B1–B10 resolvidos no código local; unidades, personalização, API pública v1, importação CSV e estados de UX implementados e testados; permissões e isolamento multiempresa cobertos por testes e pelo banco isolado; migrations aditivas validadas em PostgreSQL; 864 testes, typecheck, lint, prisma, build e audit aprovados; alerta CodeQL corrigido sem supressão; documentação atualizada; Preview gerado; nenhuma operação em Production.
+- Critérios atendidos: auditoria documentada; B1–B10 resolvidos no código local; unidades, personalização, API pública v1, importação CSV e estados de UX implementados e testados; permissões e isolamento multiempresa cobertos por testes e pelo banco isolado; migrations aditivas validadas em PostgreSQL; 900 testes, typecheck, lint, prisma, build e audit aprovados; alerta CodeQL corrigido sem supressão; documentação atualizada; Preview gerado; nenhuma operação em Production.

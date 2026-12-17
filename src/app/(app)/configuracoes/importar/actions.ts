@@ -7,6 +7,22 @@ import { IMPORT_MAX_BYTES, ImportCsvError, importCsv } from "@/lib/services/impo
 import { importKindSchema } from "@/lib/validation/platform";
 import type { ActionState } from "@/lib/action-state";
 
+// Defesa em profundidade: além da extensão e do conteúdo interpretado como
+// texto (CSV não tem assinatura binária), recusa tipos MIME claramente alheios.
+// Navegadores variam entre text/csv, text/plain, vnd.ms-excel e vazio.
+const ALLOWED_CSV_CONTENT_TYPES = new Set([
+  "text/csv",
+  "application/csv",
+  "text/plain",
+  "application/vnd.ms-excel",
+  "application/octet-stream",
+  "",
+]);
+
+function normalizeContentType(type: string | undefined): string {
+  return (type ?? "").split(";")[0]!.trim().toLowerCase();
+}
+
 export async function importCsvAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireManager();
   const companyId = session.membership.companyId;
@@ -24,6 +40,9 @@ export async function importCsvAction(_prev: ActionState, formData: FormData): P
   }
   if (!file.name.toLowerCase().endsWith(".csv")) {
     return { error: "Envie um arquivo com extensão .csv." };
+  }
+  if (!ALLOWED_CSV_CONTENT_TYPES.has(normalizeContentType(file.type))) {
+    return { error: "Tipo de arquivo não permitido. Envie um arquivo CSV (text/csv)." };
   }
 
   const content = await file.text();

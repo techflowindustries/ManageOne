@@ -44,7 +44,10 @@ import {
   isPublicApiResource,
   parsePublicApiLimit,
 } from "@/lib/services/public-api";
-import { generateApiKeyToken } from "@/lib/security/api-keys";
+import {
+  LEGACY_API_KEY_PREFIX_LENGTH,
+  generateApiKeyToken,
+} from "@/lib/security/api-keys";
 
 const COMPANY_A = "company_a";
 const COMPANY_B = "company_b";
@@ -139,7 +142,14 @@ describe("autenticação da API pública", () => {
     const response = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(response.status).toBe(401);
     expect(mocks.db.apiKey.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { keyPrefix: generated.prefix }, take: 10 }),
+      expect.objectContaining({
+        where: {
+          keyPrefix: {
+            in: [generated.prefix, generated.token.slice(0, LEGACY_API_KEY_PREFIX_LENGTH)],
+          },
+        },
+        take: 10,
+      }),
     );
     const call = JSON.stringify(mocks.db.apiKey.findMany.mock.calls[0][0]);
     expect(call).not.toContain(generated.token);
@@ -150,6 +160,21 @@ describe("autenticação da API pública", () => {
     ]);
     const wrong = await GET(request("customers", { auth: `Bearer ${generated.token}` }), context("customers"));
     expect(wrong.status).toBe(401);
+  });
+
+  it("continua autenticando chaves legadas cujo prefixo salvo tem 16 caracteres", async () => {
+    mocks.db.apiKey.findMany.mockResolvedValueOnce([
+      keyRecord({ keyPrefix: generated.token.slice(0, LEGACY_API_KEY_PREFIX_LENGTH) }),
+    ]);
+    const response = await GET(request("customers", { auth }), context("customers"));
+    expect(response.status).toBe(200);
+    expect(mocks.db.apiKey.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          keyPrefix: { in: expect.arrayContaining([generated.token.slice(0, LEGACY_API_KEY_PREFIX_LENGTH)]) },
+        },
+      }),
+    );
   });
 
   it("recusa chave inativa ou revogada com 401 genérico", async () => {

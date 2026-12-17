@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { burnPasswordCheck, verifyPassword } from "@/lib/auth/password";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { resolveClientIp } from "@/lib/security/client-ip";
-import { API_KEY_PREFIX_LENGTH, extractBearerToken } from "@/lib/security/api-keys";
+import { apiKeyPrefixCandidates, extractBearerToken } from "@/lib/security/api-keys";
 import { getOperationalReport, resolveRange } from "@/lib/services/reports";
 import { analyzeCompany } from "@/lib/services/insights";
 
@@ -78,7 +78,7 @@ export async function authenticatePublicApiRequest(request: Request): Promise<Pu
   }
 
   const candidates = await db.apiKey.findMany({
-    where: { keyPrefix: token.slice(0, API_KEY_PREFIX_LENGTH) },
+    where: { keyPrefix: { in: apiKeyPrefixCandidates(token) } },
     take: 10,
     select: {
       id: true,
