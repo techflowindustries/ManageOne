@@ -1,4 +1,4 @@
-﻿import { readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -12,13 +12,13 @@ function migration(name: string): string {
 describe("contratos de integridade entre empresas", () => {
   const core = migration("20261214103000_tenant_composite_constraints");
 
-  it("mantÃ©m chaves Ãºnicas compostas para entidades pertencentes Ã  empresa", () => {
+  it("mantém chaves únicas compostas para entidades pertencentes à empresa", () => {
     for (const table of ["Customer", "Service", "Category", "Product"]) {
       expect(core).toContain(`CREATE UNIQUE INDEX "${table}_companyId_id_key" ON "${table}"("companyId", "id")`);
     }
   });
 
-  it("impede vÃ­nculos entre empresas em agendamentos, orÃ§amentos, estoque e ordens", () => {
+  it("impede vínculos entre empresas em agendamentos, orçamentos, estoque e ordens", () => {
     const constraints = [
       ["Appointment_companyId_customerId_tenant_fkey", "Appointment", "Customer"],
       ["Appointment_companyId_serviceId_tenant_fkey", "Appointment", "Service"],
@@ -35,7 +35,7 @@ describe("contratos de integridade entre empresas", () => {
     }
   });
 
-  it("mantÃ©m a validaÃ§Ã£o prÃ©via que aborta migraÃ§Ã£o se jÃ¡ houver dados cruzados", () => {
+  it("mantém a validação prévia que aborta migração se já houver dados cruzados", () => {
     expect(core).toContain("Tenant integrity check failed");
     for (const relation of [
       'FROM "Appointment" a JOIN "Customer" c',
@@ -49,7 +49,7 @@ describe("contratos de integridade entre empresas", () => {
     }
   });
 
-  it("exige que funcionÃ¡rios atribuÃ­dos pertenÃ§am Ã  mesma empresa", () => {
+  it("exige que funcionários atribuídos pertençam à mesma empresa", () => {
     const appointment = migration("20261214180000_appointment_employee_membership");
     const workOrder = migration("20261214193000_work_order_assignee_membership");
 
@@ -57,7 +57,7 @@ describe("contratos de integridade entre empresas", () => {
     expect(workOrder).toContain('FOREIGN KEY ("companyId", "assigneeId") REFERENCES "Membership"("companyId", "userId")');
   });
 
-  it("exige que responsÃ¡veis, criadores e destinatÃ¡rios sejam membros da empresa", () => {
+  it("exige que responsáveis, criadores e destinatários sejam membros da empresa", () => {
     const reminders = migration("20261214200000_reminder_notification_membership");
     const actors = migration("20261214203000_activity_actor_membership");
 
@@ -81,7 +81,7 @@ describe("contratos de integridade entre empresas", () => {
     }
   });
 
-  it("vincula conversas, chamados e sessÃ£o Ã  associaÃ§Ã£o da empresa ativa", () => {
+  it("vincula conversas, chamados e sessão à associação da empresa ativa", () => {
     const aiSupport = migration("20261214210000_ai_support_membership");
     const session = migration("20261214211000_session_active_membership");
 
@@ -89,21 +89,21 @@ describe("contratos de integridade entre empresas", () => {
     expect(session).toContain('FOREIGN KEY ("activeCompanyId", "userId") REFERENCES "Membership"("companyId", "userId")');
   });
 
-  it("exige que o criador de agendamento pertenÃ§a Ã  mesma empresa", () => {
+  it("exige que o criador de agendamento pertença à mesma empresa", () => {
     const appointmentCreator = migration("20261214230000_appointment_creator_membership");
     expect(appointmentCreator).toContain(
       'FOREIGN KEY ("companyId", "createdById") REFERENCES "Membership"("companyId", "userId")',
     );
   });
 
-  it("preserva a integridade referencial dos responsÃ¡veis por solicitaÃ§Ãµes LGPD", () => {
+  it("preserva a integridade referencial dos responsáveis por solicitações LGPD", () => {
     const lgpd = migration("20261214230000_data_request_reviewer_foreign_keys");
 
     expect(lgpd).toContain('FOREIGN KEY ("identityVerifiedById") REFERENCES "User"("id")');
     expect(lgpd).toContain('FOREIGN KEY ("handledById") REFERENCES "User"("id")');
   });
 
-  it("Etapa 4: deduplicaÃ§Ã£o de alertas de saÃºde com unicidade por empresa/tipo e FK de empresa", () => {
+  it("Etapa 4: deduplicação de alertas de saúde com unicidade por empresa/tipo e FK de empresa", () => {
     const alerts = migration("20261217100000_ai_health_alert_dedupe");
 
     expect(alerts).toContain('CREATE TABLE "AiHealthAlert"');
@@ -117,10 +117,12 @@ describe("contratos de integridade entre empresas", () => {
     expect(alerts).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(alerts).not.toMatch(/\bTRUNCATE\b/i);
     expect(alerts).not.toMatch(/\bDELETE\s+FROM\b/i);
-  });\n\n  it("Etapa 5: impede vÃ­nculos cruzados entre empresas no financeiro, CRM, compras, RH e documentos", () => {
+  });
+
+  it("Etapa 5: impede vínculos cruzados entre empresas no financeiro, CRM, compras, RH e documentos", () => {
     const business = migration("20261217150000_business_management");
 
-    // Chaves Ãºnicas compostas que sustentam as FKs multiempresa.
+    // Chaves únicas compostas que sustentam as FKs multiempresa.
     for (const table of [
       "FinancialCategory",
       "CostCenter",
@@ -168,12 +170,12 @@ describe("contratos de integridade entre empresas", () => {
       expect(business).toContain('REFERENCES "Membership"("companyId", "userId")');
     }
 
-    // Novos mÃ³dulos no enum ModuleKey.
+    // Novos módulos no enum ModuleKey.
     for (const key of ["FINANCEIRO", "CRM", "COMPRAS", "DOCUMENTOS"]) {
       expect(business).toContain(`ADD VALUE '${key}'`);
     }
 
-    // Migration aditiva: sem remoÃ§Ã£o de tabelas ou dados.
+    // Migration aditiva: sem remoção de tabelas ou dados.
     expect(business).not.toMatch(/\bDROP\s+(TABLE|COLUMN|TYPE|INDEX)\b/i);
     expect(business).not.toMatch(/\bTRUNCATE\b/i);
   });
