@@ -94,7 +94,7 @@ e de integração/observabilidade (G7–G12). Nenhum módulo existente foi recri
 | 21 | Migration aditiva, sem comandos destrutivos, testada em banco isolado | Atendido | PostgreSQL 18.7 em WSL (`manageone_staging`) |
 | 22 | Testes automatizados novos | Atendido | Local: 33 testes novos + contrato de migration |
 | 23 | Validações obrigatórias (test, typecheck, lint, prisma, build, audit) | Atendido | Local (seção 9) |
-| 24 | Checks do GitHub (validate e CodeQL) no PR | Acompanhado no PR | GitHub Actions (seção 12) |
+| 24 | Checks do GitHub (validate e CodeQL) no PR | Atendido | GitHub Actions: `validate`, `CodeQL` e `Analyze` passaram; 0 alertas (seção 12) |
 | 25 | Documentação atualizada (auditoria, técnica, relatório) | Atendido | `docs/etapa-5-*`, `docs/ETAPA-5-*` |
 | 26 | Preview/Production e bloqueios externos registrados | Atendido | Seções 10–13 |
 
@@ -118,8 +118,12 @@ e de integração/observabilidade (G7–G12). Nenhum módulo existente foi recri
 
 ## 10. Preview Vercel
 
-- A ser registrado após o push (deploy de Preview **sem `--prod`**, escopo `menu-flow1`, projeto `manageone`).
-- Previews permanecem sob Deployment Protection da Vercel; a validação visual autenticada depende de login/autorização do proprietário.
+- Deploy de Preview (escopo `menu-flow1`, projeto `manageone`, **sem `--prod`**):
+  `https://manageone-dynvkmc9l-menu-flow1.vercel.app` (deployment
+  `dpl_HnthJUbNWjqx7cauzKr4HXrWWjHN`, target `preview`, status **Ready**).
+- A URL está sob Deployment Protection da Vercel (redireciona para login da
+  Vercel sem sessão autorizada), portanto a validação visual autenticada dos
+  novos módulos no Preview depende de login no navegador do proprietário.
 - Production **não** foi alterada.
 
 ## 11. Migrations e dados
@@ -131,8 +135,9 @@ e de integração/observabilidade (G7–G12). Nenhum módulo existente foi recri
 ## 12. GitHub Actions (PR)
 
 - **PR:** [#51](https://github.com/techflowindustries/ManageOne/pull/51), aberto para `main` sem merge (dependente do PR #50 da Etapa 4, ainda aberto).
-- **`validate`:** passou no GitHub Actions (run `50069707168`, PostgreSQL 16 descartável + testes + build).
-- **CodeQL:** sem alertas abertos; o resultado do PR será registrado no fechamento (sem supressão de alerta; alertas só são considerados corrigidos quando o GitHub confirmar).
+- **`validate`:** passou no GitHub Actions (runs `50069707168` e `50070380907`, PostgreSQL 16 descartável + testes + build).
+- **CodeQL:** passou (check `CodeQL` e `Analyze (actions)` / `Analyze (javascript-typescript)` verdes); análise do PR com **0 resultados** e nenhum alerta aberto. Nenhum alerta foi suprimido; alertas só serão considerados corrigidos quando o GitHub confirmar (aqui não houve alerta novo).
+- **Mergeability:** PR `MERGEABLE`; sem merge automático.
 
 ## 13. Riscos residuais e pendências
 
@@ -152,5 +157,5 @@ e de integração/observabilidade (G7–G12). Nenhum módulo existente foi recri
 
 ## 15. Estado da branch e critérios de conclusão
 
-- Branch `feature/manage-one-business-management` com commits próprios; PR aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
+- Branch `feature/manage-one-business-management` com commits próprios; PR #51 aberto para revisão **sem merge**. `main` não foi alterada e `scripts/unlock-account.ts` permanece fora dos commits.
 - Critérios atendidos: auditoria documentada; G1–G12 resolvidos; módulos Financeiro, CRM, Compras, RH e Documentos funcionais e testados; permissões e isolamento multiempresa cobertos por testes e pelo banco isolado; migration aditiva validada em PostgreSQL; 699 testes, typecheck, lint, prisma e build aprovados; documentação atualizada; nenhuma operação em Production.
