@@ -22,6 +22,7 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+import { db } from "@/lib/db";
 import { SpecializedAgentEngine } from "@/lib/ai/agents/engine";
 
 const ALL_MODULES = [
@@ -395,6 +396,34 @@ describe("Agent Execution Engine — Colaboração, Cache, Limites e Segurança 
       expect(result.multiAgent.toolRecords.some((r) => !r.ok && r.toolId === "get_low_stock_products")).toBe(true);
       expect(result.multiAgent.toolsUsed).toContain("get_inventory_summary");
     }
+  });
+
+  it("falha fechado quando a empresa desativa todos os agentes (não ignora overrides)", async () => {
+    vi.mocked(db.aiAgentConfig.findMany).mockResolvedValueOnce(
+      SPECIALIZED_AGENT_IDS.map((agentId) => ({
+        agentId,
+        enabled: false,
+        maxTokens: null,
+        temperature: null,
+        contextLimit: null,
+      })) as never,
+    );
+    const provider = makeFakeProvider(() => "não deveria ser chamado");
+    const engine = new SpecializedAgentEngine({ toolRegistry: makeReadOnlyToolRegistry() });
+    const result = await engine.execute({
+      ctx: ownerCtx,
+      message: "Quais produtos estão acabando no estoque?",
+      history: [],
+      companyName: "Empresa Alpha",
+      provider,
+      model: "llama-3.3-70b-versatile",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("NO_AGENT_AVAILABLE");
+    }
+    expect(provider.complete).not.toHaveBeenCalled();
   });
 
   it("garante isolamento estrito entre empresas (Empresa A nunca recebe dados da Empresa B)", async () => {

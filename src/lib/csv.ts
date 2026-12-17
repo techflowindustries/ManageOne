@@ -54,3 +54,94 @@ export function csvDateTime(value: Date | null): string {
 export function csvLine(cells: unknown[]): string {
   return cells.map(csvCell).join(";");
 }
+
+/**
+ * Detecta o separador da primeira linha (`;` ou `,`). O padrão é `;`, usado
+ * pelas exportações da plataforma e pelo Excel em pt-BR.
+ */
+export function detectCsvDelimiter(input: string): ";" | "," {
+  const firstLine = input.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] ?? "";
+  let semicolons = 0;
+  let commas = 0;
+  let inQuotes = false;
+  for (let index = 0; index < firstLine.length; index += 1) {
+    const char = firstLine[index];
+    if (char === '"') {
+      if (inQuotes && firstLine[index + 1] === '"') {
+        index += 1;
+        continue;
+      }
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (inQuotes) continue;
+    if (char === ";") semicolons += 1;
+    else if (char === ",") commas += 1;
+  }
+  return commas > semicolons ? "," : ";";
+}
+
+/**
+ * Parser CSV sem dependências: aceita BOM, CRLF, campos entre aspas com aspas
+ * duplicadas e quebras de linha internas. Devolve todas as linhas, inclusive
+ * vazias (o consumidor decide o que ignorar e mantém a numeração).
+ */
+export function parseCsv(input: string): { rows: string[][]; delimiter: ";" | "," } {
+  const text = input.replace(/^\uFEFF/, "");
+  const delimiter = detectCsvDelimiter(text);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+  let index = 0;
+
+  while (index < text.length) {
+    const char = text[index];
+    if (inQuotes) {
+      if (char === '"') {
+        if (text[index + 1] === '"') {
+          field += '"';
+          index += 2;
+          continue;
+        }
+        inQuotes = false;
+        index += 1;
+        continue;
+      }
+      field += char;
+      index += 1;
+      continue;
+    }
+    if (char === '"' && field === "") {
+      inQuotes = true;
+      index += 1;
+      continue;
+    }
+    if (char === delimiter) {
+      row.push(field);
+      field = "";
+      index += 1;
+      continue;
+    }
+    if (char === "\r" || char === "\n") {
+      if (char === "\r" && text[index + 1] === "\n") index += 1;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+      index += 1;
+      continue;
+    }
+    field += char;
+    index += 1;
+  }
+
+  if (inQuotes) {
+    throw new Error("CSV inválido: aspas não fechadas.");
+  }
+  if (field !== "" || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return { rows, delimiter };
+}

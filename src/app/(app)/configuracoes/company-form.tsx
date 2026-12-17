@@ -14,6 +14,7 @@ export function CompanySettingsForm({
     name: string;
     businessType: string;
     phone: string;
+    brandColor: string;
     allowNegativeStock: boolean;
     lowStockAlerts: boolean;
     aiMonthlyLimit: number;
@@ -45,9 +46,26 @@ export function CompanySettingsForm({
         </Field>
       </div>
 
-      <Field label="Telefone da empresa" htmlFor="company-phone" error={errors.phone}>
-        <Input id="company-phone" name="phone" defaultValue={defaults.phone} maxLength={30} inputMode="tel" />
-      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Telefone da empresa" htmlFor="company-phone" error={errors.phone}>
+          <Input id="company-phone" name="phone" defaultValue={defaults.phone} maxLength={30} inputMode="tel" />
+        </Field>
+        <Field
+          label="Cor da marca (opcional)"
+          htmlFor="company-brand-color"
+          error={errors.brandColor}
+          hint="Hexadecimal no formato #RRGGBB. Vazio mantém o padrão."
+        >
+          <Input
+            id="company-brand-color"
+            name="brandColor"
+            defaultValue={defaults.brandColor}
+            maxLength={7}
+            placeholder="#1f5ae0"
+            pattern="#[0-9a-fA-F]{6}"
+          />
+        </Field>
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Limite mensal de mensagens da IA" htmlFor="aiMonthlyLimit" error={errors.aiMonthlyLimit} hint="0 desativa o uso da IA.">

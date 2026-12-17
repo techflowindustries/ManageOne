@@ -1,16 +1,7 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
-
-function buildHref(basePath: string, params: Record<string, string | undefined>, page: number): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value && key !== "page") search.set(key, value);
-  }
-  if (page > 1) search.set("page", String(page));
-  const query = search.toString();
-  return query ? `${basePath}?${query}` : basePath;
-}
+import { buildPaginationHref } from "@/lib/pagination";
 
 export function Pagination({
   page,
@@ -18,12 +9,14 @@ export function Pagination({
   total,
   basePath,
   params,
+  pageParam = "page",
 }: {
   page: number;
   pageSize: number;
   total: number;
   basePath: string;
   params: Record<string, string | undefined>;
+  pageParam?: string;
 }) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   if (totalPages <= 1) return null;
@@ -39,7 +32,7 @@ export function Pagination({
       </p>
       <nav aria-label="Paginação" className="flex items-center gap-1">
         <PageLink
-          href={buildHref(basePath, params, Math.max(1, page - 1))}
+          href={buildPaginationHref(basePath, params, Math.max(1, page - 1), pageParam)}
           disabled={page <= 1}
           label="Página anterior"
         >
@@ -49,7 +42,7 @@ export function Pagination({
           {page} / {totalPages}
         </span>
         <PageLink
-          href={buildHref(basePath, params, Math.min(totalPages, page + 1))}
+          href={buildPaginationHref(basePath, params, Math.min(totalPages, page + 1), pageParam)}
           disabled={page >= totalPages}
           label="Próxima página"
         >

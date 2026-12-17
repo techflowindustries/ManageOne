@@ -79,6 +79,13 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   serverExternalPackages: ["@prisma/client", "prisma"],
   poweredByHeader: false,
+  experimental: {
+    // Upload de documentos (Etapa 5): o limite é validado também na action
+    // (10 MB); a margem cobre o overhead do multipart/form-data.
+    serverActions: {
+      bodySizeLimit: "12mb",
+    },
+  },
   async headers() {
     return [
       {

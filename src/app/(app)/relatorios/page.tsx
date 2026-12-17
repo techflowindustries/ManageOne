@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { canAccessModule } from "@/lib/auth/session";
 import { getOperationalReport, resolveRange } from "@/lib/services/reports";
 
 export const metadata: Metadata = { title: "Relatórios" };
@@ -35,7 +36,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
   const params = await searchParams;
   const companyId = session.membership.companyId;
   const range = resolveRange(params.periodo);
-  const report = await getOperationalReport(companyId, range);
+  const includeFinance = canAccessModule(session.membership, "FINANCEIRO");
+  const includeCrm = canAccessModule(session.membership, "CRM");
+  const report = await getOperationalReport(companyId, range, { includeFinance, includeCrm });
 
   const leadingDay = report.revenueByDay.reduce(
     (best, day) => (day.totalCents > best.totalCents ? day : best),
@@ -76,6 +79,35 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
         <StatTile label="Orçamentos aprovados" value={formatCurrency(report.approvedQuotesCents)} hint={`${report.approvedQuotesCount} proposta(s)`} tone="brand" />
         <StatTile label="Taxa de faltas" value={`${report.noShowRate.toFixed(1)}%`} hint={`${report.noShow} falta(s) no período`} tone={report.noShowRate > 10 ? "danger" : "success"} />
       </div>
+
+      {report.finance || report.crm ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {report.finance ? (
+            <>
+              <StatTile
+                label="Recebido no período"
+                value={formatCurrency(report.finance.receivedCents)}
+                hint={`${report.finance.receivedCount} baixa(s) de contas a receber`}
+                tone="success"
+              />
+              <StatTile
+                label="Pago no período"
+                value={formatCurrency(report.finance.paidCents)}
+                hint={`${report.finance.paidCount} baixa(s) de contas a pagar`}
+                tone="warning"
+              />
+            </>
+          ) : null}
+          {report.crm ? (
+            <StatTile
+              label="Oportunidades ganhas"
+              value={formatCurrency(report.crm.wonValueCents)}
+              hint={`${report.crm.wonCount} oportunidade(s) fechada(s) no período`}
+              tone="brand"
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="grid gap-4 [&>*]:min-w-0 lg:grid-cols-2">
         <Card>

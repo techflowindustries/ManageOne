@@ -9,6 +9,13 @@ const archiveConversationMock = vi.fn();
 const getAiUsageMock = vi.fn();
 const getCompanyAiMetricsMock = vi.fn();
 
+const dbMocks = vi.hoisted(() => ({
+  aiAgentConfig: { upsert: vi.fn() },
+  auditLog: { create: vi.fn() },
+}));
+
+vi.mock("@/lib/db", () => ({ db: dbMocks }));
+
 vi.mock("@/lib/auth/session", () => ({
   getSession: () => getSessionMock(),
 }));
@@ -94,6 +101,8 @@ const validSession = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  dbMocks.aiAgentConfig.upsert.mockResolvedValue({ id: "agent_cfg_1" });
+  dbMocks.auditLog.create.mockResolvedValue({ id: "audit_1" });
   getSessionMock.mockResolvedValue(validSession);
   getAiUsageMock.mockResolvedValue({ limit: 100, used: 5, remaining: 95, canSend: true, blockedReason: null, period: "2026-12" });
   getCompanyAiMetricsMock.mockResolvedValue({
@@ -274,5 +283,75 @@ describe("endpoints autenticados /api/ai/*", () => {
       }),
     );
     expect(patchRes.status).toBe(403);
+  });
+
+  it("PATCH /api/ai/agents aceita gestor com o schema compartilhado e recusa corpo inválido", async () => {
+    const okRes = await agentsRoute.PATCH(
+      new Request("http://localhost/api/ai/agents", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          agentId: "marketing",
+          enabled: false,
+          maxTokens: 800,
+          temperature: 0.3,
+          contextLimit: 6,
+        }),
+      }),
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("cache-control")).toBe("no-store");
+    const okBody = (await okRes.json()) as { ok: boolean; agent: { agentId: string } | null };
+    expect(okBody.ok).toBe(true);
+    expect(okBody.agent?.agentId).toBe("marketing");
+
+    // A escrita carrega o companyId da sessão e nunca aceita companyId do corpo.
+    expect(dbMocks.aiAgentConfig.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { companyId_agentId: { companyId: "company_1", agentId: "marketing" } },
+        create: expect.objectContaining({
+          companyId: "company_1",
+          agentId: "marketing",
+          enabled: false,
+          maxTokens: 800,
+          temperature: 0.3,
+          contextLimit: 6,
+        }),
+      }),
+    );
+
+    // Auditoria: ação, empresa e metadados não sensíveis.
+    const auditCall = dbMocks.auditLog.create.mock.calls[0][0] as {
+      data: { companyId: string; action: string; metadata: Record<string, unknown> };
+    };
+    expect(auditCall.data.companyId).toBe("company_1");
+    expect(auditCall.data.action).toBe("ai.agent_config_updated");
+    expect(auditCall.data.metadata).toEqual({ agentId: "marketing", enabled: false });
+
+    // Corpo sem campos obrigatórios, com campo extra ou limite fora do contrato: 400.
+    for (const body of [
+      { agentId: "marketing" },
+      { agentId: "desconhecido", enabled: true },
+      { agentId: "marketing", enabled: true, maxTokens: 50 },
+      { agentId: "marketing", enabled: true, temperature: 2 },
+      { agentId: "marketing", enabled: true, contextLimit: 1 },
+      { agentId: "marketing", enabled: true, companyId: "company_2" },
+    ]) {
+      const badRes = await agentsRoute.PATCH(
+        new Request("http://localhost/api/ai/agents", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect(badRes.status).toBe(400);
+      const badBody = (await badRes.json()) as { ok: boolean; code: string };
+      expect(badBody.ok).toBe(false);
+      expect(badBody.code).toBe("INVALID_INPUT");
+    }
+
+    // Nenhuma escrita adicional aconteceu com os corpos inválidos.
+    expect(dbMocks.aiAgentConfig.upsert).toHaveBeenCalledTimes(1);
+    expect(dbMocks.auditLog.create).toHaveBeenCalledTimes(1);
   });
 });

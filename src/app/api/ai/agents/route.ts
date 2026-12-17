@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { isManager } from "@/lib/permissions";
@@ -6,21 +5,13 @@ import {
   defaultSpecializedAgentRegistry,
   getCompanyAgentMetrics,
   loadCompanyAgentOverrides,
-  SPECIALIZED_AGENT_IDS,
   specializedToolRegistry,
 } from "@/lib/ai/agents";
+import { updateAiAgentConfigSchema } from "@/lib/validation/ai-governance";
 import { jsonNoStore, requireAiApiSession } from "@/app/api/ai/_auth";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-const updateAgentConfigSchema = z.strictObject({
-  agentId: z.enum(SPECIALIZED_AGENT_IDS),
-  enabled: z.boolean(),
-  maxTokens: z.number().int().min(150).max(1500).nullable().optional(),
-  temperature: z.number().min(0).max(1).nullable().optional(),
-  contextLimit: z.number().int().min(2).max(16).nullable().optional(),
-});
 
 /**
  * Lista os 12 Agentes Especializados do Manage One e sua disponibilidade real
@@ -81,7 +72,7 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const parsed = updateAgentConfigSchema.safeParse(rawBody);
+  const parsed = updateAiAgentConfigSchema.safeParse(rawBody);
   if (!parsed.success) {
     return jsonNoStore(
       { ok: false, code: "INVALID_INPUT", message: "Parâmetros inválidos para configuração do agente." },

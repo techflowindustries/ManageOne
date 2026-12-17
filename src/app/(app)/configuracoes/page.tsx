@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Building2, ShieldCheck } from "lucide-react";
+import { Bot, Building2, Gauge, KeyRound, MapPin, ShieldCheck, Upload } from "lucide-react";
 import { requireActiveSubscription, isManager } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatDate } from "@/lib/format";
+import { CURRENT_PLAN } from "@/lib/plans";
 import { roleLabel, subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
 import { CompanySettingsForm } from "./company-form";
 import { PasswordForm, ProfileForm } from "./account-forms";
@@ -62,6 +63,77 @@ export default async function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
+            <MapPin size={15} className="text-muted" aria-hidden /> Ferramentas da empresa
+          </CardTitle>
+        </CardHeader>
+        <CardBody className="grid gap-2 sm:grid-cols-3">
+          <Link
+            href="/configuracoes/plano"
+            className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+          >
+            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+              <Gauge size={13} aria-hidden /> Plano e limites
+            </span>
+            <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+              Veja o plano vigente, o consumo real de IA e os limites da empresa.
+            </span>
+          </Link>
+          {manager ? (
+            <Link
+              href="/configuracoes/ia"
+              className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <Bot size={13} aria-hidden /> Governança de IA
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+                Controle o uso da IA, permissões por perfil e os agentes especializados.
+              </span>
+            </Link>
+          ) : null}
+          <Link
+            href="/configuracoes/unidades"
+            className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+          >
+            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+              <MapPin size={13} aria-hidden /> Unidades
+            </span>
+            <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+              Cadastre filiais, defina a unidade padrão e vincule membros da equipe.
+            </span>
+          </Link>
+          {manager ? (
+            <Link
+              href="/configuracoes/api"
+              className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <KeyRound size={13} aria-hidden /> API pública
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+                Gere chaves com escopos para integrações somente leitura.
+              </span>
+            </Link>
+          ) : null}
+          {manager ? (
+            <Link
+              href="/configuracoes/importar"
+              className="rounded-lg border border-line px-3 py-2.5 transition-colors hover:bg-surface"
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <Upload size={13} aria-hidden /> Importar CSV
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-muted">
+                Importe clientes e produtos em lote. A exportação CSV fica em Relatórios.
+              </span>
+            </Link>
+          ) : null}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
             <Building2 size={15} className="text-muted" aria-hidden /> Dados da empresa
           </CardTitle>
           {!manager ? <Badge tone="neutral">somente leitura</Badge> : null}
@@ -73,9 +145,10 @@ export default async function SettingsPage() {
                 name: company.name,
                 businessType: company.businessType,
                 phone: company.phone ?? "",
+                brandColor: settings?.brandColor ?? "",
                 allowNegativeStock: settings?.allowNegativeStock ?? false,
                 lowStockAlerts: settings?.lowStockAlerts ?? true,
-                aiMonthlyLimit: settings?.aiMonthlyLimit ?? 100,
+                aiMonthlyLimit: settings?.aiMonthlyLimit ?? CURRENT_PLAN.aiMonthlyLimit,
                 appointmentReminderHours: settings?.appointmentReminderHours ?? 24,
               }}
             />

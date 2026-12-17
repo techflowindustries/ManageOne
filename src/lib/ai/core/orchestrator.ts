@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { monthKey } from "@/lib/format";
 import { computeAiUsage } from "@/lib/ai-limit";
+import { CURRENT_PLAN } from "@/lib/plans";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import {
   buildSystemPrompt,
@@ -52,7 +53,7 @@ async function getCompanyMonthlyUsage(companyId: string, period = monthKey()) {
     db.companySettings.findUnique({ where: { companyId }, select: { aiMonthlyLimit: true } }),
     db.aiUsage.findUnique({ where: { companyId_period: { companyId, period } } }),
   ]);
-  const limit = settings?.aiMonthlyLimit ?? 100;
+  const limit = settings?.aiMonthlyLimit ?? CURRENT_PLAN.aiMonthlyLimit;
   const used = usage?.messageCount ?? 0;
   return { ...computeAiUsage(limit, used), period };
 }
@@ -188,7 +189,8 @@ export class ManageOneIntelligenceCore {
         durationMs: Date.now() - startedAt,
         errorCode: "FORBIDDEN",
         errorMessage: "Uso da IA desabilitado para este perfil ou empresa.",
-        metadata: { requestId },
+        endpoint: "chat",
+        metadata: { requestId, endpoint: "chat" },
       });
       return {
         ok: false,
@@ -236,7 +238,8 @@ export class ManageOneIntelligenceCore {
           durationMs: Date.now() - startedAt,
           errorCode: "POLICY_BLOCKED",
           errorMessage: `Bloqueado pela política (${decision.category})`,
-          metadata: { requestId, category: decision.category, rule: decision.rule },
+          endpoint: "chat",
+          metadata: { requestId, endpoint: "chat", category: decision.category, rule: decision.rule },
         }),
       ]);
       return {
@@ -285,7 +288,12 @@ export class ManageOneIntelligenceCore {
           durationMs: Date.now() - startedAt,
           errorCode: "RATE_LIMITED",
           errorMessage: "Limite temporário de requisições por minuto atingido.",
-          metadata: { requestId, scope: !userRate.ok ? "user" : "company" },
+          endpoint: "chat",
+          metadata: {
+            requestId,
+            endpoint: "chat",
+            scope: !userRate.ok ? "user" : "company",
+          },
         }),
       ]);
       return {
@@ -301,6 +309,19 @@ export class ManageOneIntelligenceCore {
     // 7) Cota mensal da empresa.
     const usage = await getCompanyMonthlyUsage(ctx.companyId);
     if (usage.limit <= 0) {
+      await recordAiUsageLog({
+        companyId: ctx.companyId,
+        userId: ctx.userId,
+        provider: provider.id,
+        model: effectiveModel,
+        agentDomain,
+        status: "BLOCKED",
+        durationMs: Date.now() - startedAt,
+        errorCode: "QUOTA_EXCEEDED",
+        errorMessage: "O uso da IA está desativado nas configurações da empresa.",
+        endpoint: "chat",
+        metadata: { requestId, endpoint: "chat", quotaLimit: usage.limit },
+      });
       return {
         ok: false,
         code: "QUOTA_EXCEEDED",
@@ -310,6 +331,24 @@ export class ManageOneIntelligenceCore {
       };
     }
     if (usage.used >= usage.limit) {
+      await recordAiUsageLog({
+        companyId: ctx.companyId,
+        userId: ctx.userId,
+        provider: provider.id,
+        model: effectiveModel,
+        agentDomain,
+        status: "BLOCKED",
+        durationMs: Date.now() - startedAt,
+        errorCode: "QUOTA_EXCEEDED",
+        errorMessage: `Limite mensal de ${usage.limit} mensagens atingido.`,
+        endpoint: "chat",
+        metadata: {
+          requestId,
+          endpoint: "chat",
+          quotaLimit: usage.limit,
+          quotaUsed: usage.used,
+        },
+      });
       return {
         ok: false,
         code: "QUOTA_EXCEEDED",
@@ -366,6 +405,25 @@ export class ManageOneIntelligenceCore {
     try {
       const reserved = await reserveMonthlyUsage(ctx.companyId, usage.period, usage.limit);
       if (!reserved) {
+        await recordAiUsageLog({
+          companyId: ctx.companyId,
+          userId: ctx.userId,
+          conversationId: conversationRef.id,
+          provider: provider.id,
+          model: effectiveModel,
+          agentDomain,
+          status: "BLOCKED",
+          durationMs: Date.now() - startedAt,
+          errorCode: "QUOTA_EXCEEDED",
+          errorMessage: `Limite mensal de ${usage.limit} mensagens atingido (reserva concorrente).`,
+          endpoint: "chat",
+          metadata: {
+            requestId,
+            endpoint: "chat",
+            quotaLimit: usage.limit,
+            quotaUsed: usage.used,
+          },
+        });
         return {
           ok: false,
           code: "QUOTA_EXCEEDED",
@@ -462,8 +520,10 @@ export class ManageOneIntelligenceCore {
             durationMs: completion.durationMs,
             errorCode: completion.code,
             errorMessage: completion.message,
+            endpoint: "chat",
             metadata: {
               requestId,
+              endpoint: "chat",
               statusCode: completion.statusCode ?? null,
               primaryAgentId: multiAgentMeta?.primaryAgentId ?? null,
             },
@@ -613,8 +673,10 @@ export class ManageOneIntelligenceCore {
           inputTokens: completion.usage.inputTokens,
           outputTokens: completion.usage.outputTokens,
           totalTokens: completion.usage.totalTokens,
+          endpoint: "chat",
           metadata: {
             requestId,
+            endpoint: "chat",
             proposal: proposal ? proposal.tool : null,
             primaryAgentId: multiAgentMeta?.primaryAgentId ?? null,
             isMultiAgent: multiAgentMeta?.isMultiAgent ?? false,
@@ -679,7 +741,8 @@ export class ManageOneIntelligenceCore {
         durationMs: Date.now() - startedAt,
         errorCode: "INTERNAL_ERROR",
         errorMessage: error instanceof Error ? error.name : "InternalError",
-        metadata: { requestId },
+        endpoint: "chat",
+        metadata: { requestId, endpoint: "chat" },
       });
 
       return {

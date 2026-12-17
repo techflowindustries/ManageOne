@@ -9,19 +9,24 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader, StatTile } from "@/components/ui/page-header";
 import { FilterForm } from "@/components/ui/filter-form";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { Pagination } from "@/components/ui/pagination";
 import { formatCurrency, formatDate, relativeTime } from "@/lib/format";
 import { subscriptionStatusLabel, subscriptionStatusTone } from "@/lib/labels";
+import { parsePage } from "@/lib/pagination";
 import type { Prisma, SubscriptionStatus } from "@prisma/client";
 
 export const metadata: Metadata = { title: "Empresas" };
 
-type SearchParams = Promise<{ q?: string; status?: string }>;
+const ADMIN_PAGE_SIZE = 25;
+
+type SearchParams = Promise<{ q?: string; status?: string; page?: string }>;
 
 export default async function AdminHomePage({ searchParams }: { searchParams: SearchParams }) {
   await requirePlatformAdmin();
   const params = await searchParams;
   const q = params.q?.trim().slice(0, 100) ?? "";
   const status = params.status ?? "";
+  const page = parsePage(params.page);
   const SUBSCRIPTION_STATUSES: SubscriptionStatus[] = ["AGUARDANDO_PAGAMENTO", "ATIVA", "VENCIDA", "SUSPENSA", "CANCELADA"];
   // Valor fora do enum faria o Prisma lançar erro (500); só aceita os válidos.
   const validStatus = (SUBSCRIPTION_STATUSES as string[]).includes(status) ? (status as SubscriptionStatus) : null;
@@ -69,7 +74,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
         },
       },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      skip: (page - 1) * ADMIN_PAGE_SIZE,
+      take: ADMIN_PAGE_SIZE,
     }),
     db.company.count({ where }),
     db.subscription.count({ where: { status: "ATIVA", currentPeriodEnd: { gt: now } } }),
@@ -174,7 +180,9 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
       <Card>
         <CardHeader>
           <CardTitle>Contas cadastradas</CardTitle>
-          <span className="text-[11.5px] text-muted">{companies.length} exibida(s)</span>
+          <span className="text-[11.5px] text-muted">
+            {companies.length} exibida(s) de {totalCompanies}
+          </span>
         </CardHeader>
         {companies.length === 0 ? (
           <EmptyState
@@ -248,6 +256,13 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Se
             </TBody>
           </Table>
         )}
+        <Pagination
+          page={page}
+          pageSize={ADMIN_PAGE_SIZE}
+          total={totalCompanies}
+          basePath="/admin"
+          params={{ q: q || undefined, status: status || undefined }}
+        />
       </Card>
 
       <p className="text-[11.5px] leading-relaxed text-muted">
