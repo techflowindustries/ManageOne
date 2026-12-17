@@ -1569,8 +1569,14 @@ describe("Etapa 3 — Verificações estruturais de segurança, rotas, cron e mi
     expect(healthRoute).toContain("requireAiApiSession");
     expect(healthRoute).toContain("isManager");
     expect(healthRoute).toContain("getAiHealthReport");
-    expect(healthRoute).toContain("emitAiHealthAlerts");
+    expect(healthRoute).not.toContain("emitAiHealthAlerts");
     expect(healthRoute).toContain("no-store");
+
+    const cronRoute = readFileSync(
+      path.join(root, "src/app/api/cron/autonomous/route.ts"),
+      "utf8",
+    );
+    expect(cronRoute).toContain("emitAiHealthAlertsForAllCompanies");
 
     const paginatedRoutes = [
       "src/app/api/ai/autonomous/tasks/route.ts",

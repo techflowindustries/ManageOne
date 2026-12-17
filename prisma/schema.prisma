@@ -260,6 +260,7 @@ model Company {
   workOrders     WorkOrder[]
   reminders      Reminder[]
   notifications  Notification[]
+  aiHealthAlerts AiHealthAlert[]
   subscription   Subscription?
   payments       Payment[]
   aiConversations AiConversation[]
@@ -612,6 +613,22 @@ model Notification {
   @@index([companyId, createdAt])
   @@index([companyId, readAt])
   @@index([userId, readAt])
+}
+
+/// Controle atômico de deduplicação dos alertas internos de saúde da IA.
+/// A combinação (companyId, kind) é única e a linha é reivindicada por
+/// INSERT ... ON CONFLICT DO UPDATE ... WHERE lastEmittedAt <= cutoff.
+model AiHealthAlert {
+  id            String   @id @default(cuid())
+  companyId     String
+  kind          String
+  lastEmittedAt DateTime
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, kind])
+  @@index([companyId, lastEmittedAt])
 }
 
 model Subscription {

@@ -57,7 +57,7 @@ const dbMocks = vi.hoisted(() => ({
   aiAgentConfig: {
     findMany: vi.fn(async () => []),
   },
-  $queryRaw: vi.fn(async () => [{ ok: 1 }]),
+  $queryRaw: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => [{ ok: 1 }]),
   $transaction: vi.fn(async (ops: unknown) => {
     if (Array.isArray(ops)) return Promise.all(ops);
     if (typeof ops === "function") return ops(dbMocks);
@@ -670,7 +670,7 @@ describe("Etapa 4 — Saúde da IA e alertas internos deduplicados", () => {
     expect(openCircuit.alerts.map((a) => a.kind)).toContain("provider_circuit_open");
   });
 
-  it("emite alertas internos deduplicados apenas para administradores ativos", async () => {
+  it("emite alertas internos com reivindicação atômica e deduplica execuções concorrentes", async () => {
     const report = {
       generatedAt: new Date().toISOString(),
       companyId: "company_alpha",
@@ -689,14 +689,21 @@ describe("Etapa 4 — Saúde da IA e alertas internos deduplicados", () => {
       ],
     } as unknown as AiHealthReport;
 
-    dbMocks.membership.findMany.mockResolvedValueOnce([
-      { userId: "admin_1" },
-      { userId: "admin_2" },
-    ]);
-    dbMocks.notification.findFirst.mockResolvedValueOnce(null);
+    // Duas execuções simultâneas: a primeira reivindica a linha atômica; a segunda
+    // recebe zero linhas (ON CONFLICT ... WHERE) e conta como deduplicada.
+    dbMocks.membership.findMany.mockResolvedValue([{ userId: "admin_1" }, { userId: "admin_2" }]);
+    dbMocks.$queryRaw
+      .mockResolvedValueOnce([{ id: "claim_1" }])
+      .mockResolvedValueOnce([]);
+    dbMocks.notification.create.mockClear();
 
-    const first = await emitAiHealthAlerts(report);
-    expect(first).toEqual({ emitted: 1, deduplicated: 0 });
+    const [first, second] = await Promise.all([
+      emitAiHealthAlerts(report),
+      emitAiHealthAlerts(report),
+    ]);
+    expect(first.emitted + second.emitted).toBe(1);
+    expect(first.deduplicated + second.deduplicated).toBe(1);
+
     expect(dbMocks.membership.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -706,19 +713,59 @@ describe("Etapa 4 — Saúde da IA e alertas internos deduplicados", () => {
         }),
       }),
     );
-    expect(notifyCompanyMock).toHaveBeenCalledTimes(2);
-    for (const [payload] of notifyCompanyMock.mock.calls) {
-      expect((payload as { type: string }).type).toBe("SISTEMA");
-      expect((payload as { userId: string }).userId).toMatch(/^admin_/);
+    expect(dbMocks.$transaction).toHaveBeenCalledTimes(2);
+    expect(dbMocks.notification.create).toHaveBeenCalledTimes(2);
+    for (const [payload] of dbMocks.notification.create.mock.calls) {
+      expect(payload.data.type).toBe("SISTEMA");
+      expect(payload.data.userId).toMatch(/^admin_/);
+      expect(payload.data.companyId).toBe("company_alpha");
     }
+    // A reivindicação recebe companyId e kind como parâmetros da query parametrizada.
+    const claimValues = dbMocks.$queryRaw.mock.calls[0].slice(1) as unknown[];
+    expect(claimValues).toContain("company_alpha");
+    expect(claimValues).toContain("provider_failures");
+  });
 
-    // Segunda execução dentro do cooldown: deduplicada por título/empresa.
-    notifyCompanyMock.mockClear();
-    dbMocks.membership.findMany.mockResolvedValueOnce([{ userId: "admin_1" }]);
-    dbMocks.notification.findFirst.mockResolvedValueOnce({ id: "notif_existing" });
+  it("não compartilha alertas entre empresas e tolera falha de emissão sem lançar", async () => {
+    const makeReport = (companyId: string) =>
+      ({
+        generatedAt: new Date().toISOString(),
+        companyId,
+        periodDays: 30,
+        status: "DEGRADADO",
+        components: {},
+        metrics: {},
+        resilience: resilienceState,
+        alerts: [
+          {
+            kind: "provider_failures",
+            severity: "ALTA",
+            title: "Falhas recorrentes",
+            message: "Muitas falhas do provedor.",
+          },
+        ],
+      }) as unknown as AiHealthReport;
 
-    const second = await emitAiHealthAlerts(report);
-    expect(second).toEqual({ emitted: 0, deduplicated: 1 });
-    expect(notifyCompanyMock).not.toHaveBeenCalled();
+    dbMocks.membership.findMany.mockResolvedValue([]);
+    dbMocks.$queryRaw
+      .mockResolvedValueOnce([{ id: "claim_a" }])
+      .mockResolvedValueOnce([{ id: "claim_b" }]);
+    dbMocks.notification.create.mockClear();
+
+    const a = await emitAiHealthAlerts(makeReport("company_alpha"));
+    const b = await emitAiHealthAlerts(makeReport("company_beta"));
+    expect(a).toEqual({ emitted: 1, deduplicated: 0 });
+    expect(b).toEqual({ emitted: 1, deduplicated: 0 });
+    expect(dbMocks.notification.create).toHaveBeenCalledTimes(2);
+    const companies = dbMocks.notification.create.mock.calls.map((c) => c[0].data.companyId);
+    expect(companies).toEqual(["company_alpha", "company_beta"]);
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    dbMocks.membership.findMany.mockRejectedValueOnce(new Error("db down"));
+    await expect(emitAiHealthAlerts(makeReport("company_alpha"))).resolves.toEqual({
+      emitted: 0,
+      deduplicated: 0,
+    });
+    errorSpy.mockRestore();
   });
 });

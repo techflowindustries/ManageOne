@@ -1,5 +1,5 @@
 import { isManager } from "@/lib/permissions";
-import { emitAiHealthAlerts, getAiHealthReport } from "@/lib/ai/core/health";
+import { getAiHealthReport } from "@/lib/ai/core/health";
 import { jsonNoStore, requireAiApiSession } from "@/app/api/ai/_auth";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,8 @@ export const revalidate = 0;
  *
  * - Restrito a gestores (PROPRIETARIO/ADMINISTRADOR) da empresa da sessão.
  * - Resposta sempre `no-store`, sem segredos/chaves/prompts.
- * - Emite alertas internos deduplicados a administradores quando há degradação.
+ * - Exclusivamente de leitura: não cria notificações nem altera registros.
+ *   A emissão de alertas internos ocorre no cron protegido (`/api/cron/autonomous`).
  */
 export async function GET(request: Request) {
   const auth = await requireAiApiSession();
@@ -33,7 +34,6 @@ export async function GET(request: Request) {
   const periodDays = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.trunc(rawDays))) : 30;
 
   const health = await getAiHealthReport({ ctx, periodDays });
-  const alerts = await emitAiHealthAlerts(health);
 
-  return jsonNoStore({ ok: true, health, alerts }, 200);
+  return jsonNoStore({ ok: true, health }, 200);
 }

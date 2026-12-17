@@ -5,6 +5,7 @@ import type { AiHealthReport } from "@/lib/ai/core/types";
 const getSessionMock = vi.hoisted(() => vi.fn());
 const getAiHealthReportMock = vi.hoisted(() => vi.fn());
 const emitAiHealthAlertsMock = vi.hoisted(() => vi.fn());
+const emitAiHealthAlertsForAllCompaniesMock = vi.hoisted(() => vi.fn());
 const expireOverdueApprovalsMock = vi.hoisted(() => vi.fn());
 const recoverStuckOperationsMock = vi.hoisted(() => vi.fn());
 const runDueSchedulesMock = vi.hoisted(() => vi.fn());
@@ -42,6 +43,8 @@ vi.mock("@/lib/services/ai", () => ({
 vi.mock("@/lib/ai/core/health", () => ({
   getAiHealthReport: (...args: unknown[]) => getAiHealthReportMock(...args),
   emitAiHealthAlerts: (...args: unknown[]) => emitAiHealthAlertsMock(...args),
+  emitAiHealthAlertsForAllCompanies: (...args: unknown[]) =>
+    emitAiHealthAlertsForAllCompaniesMock(...args),
 }));
 
 vi.mock("@/lib/ai/autonomous", () => ({
@@ -92,6 +95,12 @@ beforeEach(() => {
   getSessionMock.mockResolvedValue(validSession);
   getAiHealthReportMock.mockResolvedValue(sampleReport);
   emitAiHealthAlertsMock.mockResolvedValue({ emitted: 0, deduplicated: 0 });
+  emitAiHealthAlertsForAllCompaniesMock.mockResolvedValue({
+    companies: 2,
+    emitted: 1,
+    deduplicated: 1,
+    failed: 0,
+  });
   expireOverdueApprovalsMock.mockResolvedValue({ expired: 2 });
   recoverStuckOperationsMock.mockResolvedValue({
     requeuedSteps: 1,
@@ -127,9 +136,10 @@ describe("Etapa 4 — GET /api/ai/health", () => {
     expect(body.code).toBe("FORBIDDEN");
     expect(getAiHealthReportMock).not.toHaveBeenCalled();
     expect(emitAiHealthAlertsMock).not.toHaveBeenCalled();
+    expect(emitAiHealthAlertsForAllCompaniesMock).not.toHaveBeenCalled();
   });
 
-  it("retorna relatório de saúde no-store para gestor, respeitando days (1–90) e emitindo alertas", async () => {
+  it("retorna relatório de saúde no-store para gestor, respeitando days (1–90), sem efeitos colaterais", async () => {
     const res = await healthRoute.GET(
       new Request("http://localhost/api/ai/health?days=500"),
     );
@@ -139,11 +149,14 @@ describe("Etapa 4 — GET /api/ai/health", () => {
     const body = (await res.json()) as {
       ok: boolean;
       health: AiHealthReport;
-      alerts: { emitted: number; deduplicated: number };
+      alerts?: unknown;
     };
     expect(body.ok).toBe(true);
     expect(body.health.companyId).toBe("company_1");
-    expect(body.alerts).toEqual({ emitted: 0, deduplicated: 0 });
+    // GET é somente leitura: não retorna resultado de emissão nem emite alertas.
+    expect(body.alerts).toBeUndefined();
+    expect(emitAiHealthAlertsMock).not.toHaveBeenCalled();
+    expect(emitAiHealthAlertsForAllCompaniesMock).not.toHaveBeenCalled();
 
     expect(getAiHealthReportMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -151,7 +164,6 @@ describe("Etapa 4 — GET /api/ai/health", () => {
         ctx: expect.objectContaining({ companyId: "company_1", role: "PROPRIETARIO" }),
       }),
     );
-    expect(emitAiHealthAlertsMock).toHaveBeenCalledWith(sampleReport);
   });
 
   it("permite administrador e aplica período padrão de 30 dias", async () => {
@@ -185,7 +197,7 @@ describe("Etapa 4 — cron autônomo com expiração e recuperação", () => {
     expect(runDueSchedulesMock).not.toHaveBeenCalled();
   });
 
-  it("executa expiração, recuperação e agendamentos vencidos em ordem, com Bearer em tempo constante", async () => {
+  it("executa expiração, recuperação, agendamentos e alertas de saúde em ordem, com Bearer em tempo constante", async () => {
     const res = await cronRoute.GET(
       cronRequest({ authorization: "Bearer cron_secret_for_tests_1234567890" }),
     );
@@ -197,21 +209,52 @@ describe("Etapa 4 — cron autônomo com expiração e recuperação", () => {
       processed: number;
       approvalsExpired: number;
       recovery: { requeuedSteps: number; resumedTasks: number };
+      aiHealthAlerts: {
+        companies: number;
+        emitted: number;
+        deduplicated: number;
+        failed: number;
+      };
     };
     expect(body.ok).toBe(true);
     expect(body.processed).toBe(3);
     expect(body.approvalsExpired).toBe(2);
     expect(body.recovery).toMatchObject({ requeuedSteps: 1, resumedTasks: 1 });
+    expect(body.aiHealthAlerts).toEqual({ companies: 2, emitted: 1, deduplicated: 1, failed: 0 });
 
     expect(expireOverdueApprovalsMock).toHaveBeenCalledTimes(1);
     expect(recoverStuckOperationsMock).toHaveBeenCalledTimes(1);
     expect(runDueSchedulesMock).toHaveBeenCalledTimes(1);
+    expect(emitAiHealthAlertsForAllCompaniesMock).toHaveBeenCalledTimes(1);
 
     const expireOrder = expireOverdueApprovalsMock.mock.invocationCallOrder[0];
     const recoverOrder = recoverStuckOperationsMock.mock.invocationCallOrder[0];
     const schedulesOrder = runDueSchedulesMock.mock.invocationCallOrder[0];
+    const healthOrder = emitAiHealthAlertsForAllCompaniesMock.mock.invocationCallOrder[0];
     expect(expireOrder).toBeLessThan(recoverOrder);
     expect(recoverOrder).toBeLessThan(schedulesOrder);
+    expect(schedulesOrder).toBeLessThan(healthOrder);
+  });
+
+  it("falha na emissão de alertas não derruba o cron nem vaza detalhes", async () => {
+    emitAiHealthAlertsForAllCompaniesMock.mockRejectedValueOnce(
+      new Error("falha com segredo gsk_super_secret_key_1234567890"),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await cronRoute.GET(
+      cronRequest({ authorization: "Bearer cron_secret_for_tests_1234567890" }),
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("gsk_super_secret_key_1234567890");
+    const parsed = JSON.parse(text) as {
+      ok: boolean;
+      aiHealthAlerts: { failed: number; emitted: number };
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.aiHealthAlerts).toEqual({ companies: 0, emitted: 0, deduplicated: 0, failed: 1 });
+    errorSpy.mockRestore();
   });
 
   it("aceita x-cron-secret e retorna 500 controlado sem vazar detalhes do erro", async () => {

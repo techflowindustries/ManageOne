@@ -1,6 +1,6 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
-import { notifyCompany } from "@/lib/services/notifications";
 import type { AiTenantContext } from "@/lib/ai/registry";
 import {
   defaultSpecializedAgentRegistry,
@@ -351,26 +351,35 @@ export async function getAiHealthReport(input: {
   };
 }
 
+function resolveCooldownMs(override?: number): number {
+  if (override !== undefined) return override;
+  const envCooldown = Number(process.env.AI_ALERT_COOLDOWN_MINUTES);
+  return Number.isFinite(envCooldown) && envCooldown >= 0
+    ? envCooldown * 60_000
+    : DEFAULT_ALERT_COOLDOWN_MS;
+}
+
 /**
  * Emite alertas internos para administradores/proprietários da empresa.
  *
- * - Canal exclusivamente interno (`Notification` via `notifyCompany`); nenhum
- *   e-mail/WhatsApp/mensagem externa é disparado.
- * - Deduplicação por empresa + título do alerta dentro de uma janela de cooldown
- *   (`AI_ALERT_COOLDOWN_MINUTES`, padrão 360 minutos), evitando spam a cada consulta.
- * - Falhas de alerta nunca derrubam o endpoint de saúde.
+ * - Canal exclusivamente interno (`Notification`); nenhum e-mail/WhatsApp/mensagem
+ *   externa é disparado.
+ * - Deduplicação ATÔMICA no PostgreSQL por (companyId, kind) + janela de cooldown
+ *   (`AI_ALERT_COOLDOWN_MINUTES`, padrão 360 minutos): a linha de controle é
+ *   reivindicada com `INSERT ... ON CONFLICT DO UPDATE ... WHERE lastEmittedAt <= cutoff`
+ *   dentro da mesma transação que cria as notificações. Em execuções concorrentes
+ *   (inclusive entre instâncias serverless), apenas uma reivindica o alerta; as
+ *   demais recebem zero linhas e contam como deduplicadas. O índice único
+ *   `AiHealthAlert_companyId_kind_key` reforça a unicidade no banco.
+ * - Falhas de alerta nunca derrubam o chamador.
  */
 export async function emitAiHealthAlerts(
   report: AiHealthReport,
   options: { now?: Date; cooldownMs?: number } = {},
 ): Promise<{ emitted: number; deduplicated: number }> {
   const now = options.now ?? new Date();
-  const envCooldown = Number(process.env.AI_ALERT_COOLDOWN_MINUTES);
-  const cooldownMs =
-    options.cooldownMs ??
-    (Number.isFinite(envCooldown) && envCooldown >= 0
-      ? envCooldown * 60_000
-      : DEFAULT_ALERT_COOLDOWN_MS);
+  const cooldownMs = resolveCooldownMs(options.cooldownMs);
+  const cutoff = new Date(now.getTime() - cooldownMs);
 
   let emitted = 0;
   let deduplicated = 0;
@@ -388,51 +397,64 @@ export async function emitAiHealthAlerts(
       take: 20,
     });
 
-    const since = new Date(now.getTime() - cooldownMs);
-
     for (const alert of report.alerts) {
       const title = `[Saúde da IA] ${alert.title}`.slice(0, 120);
+      const message = alert.message.slice(0, 400);
 
-      const existing = await db.notification.findFirst({
-        where: {
-          companyId: report.companyId,
-          title,
-          createdAt: { gte: since },
-        },
-        select: { id: true },
-      });
-      if (existing) {
-        deduplicated += 1;
-        continue;
-      }
+      try {
+        const claimed = await db.$transaction(async (tx) => {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>`
+            INSERT INTO "AiHealthAlert" ("id", "companyId", "kind", "lastEmittedAt", "createdAt", "updatedAt")
+            VALUES (${randomUUID()}, ${report.companyId}, ${alert.kind}, ${now}, ${now}, ${now})
+            ON CONFLICT ("companyId", "kind") DO UPDATE
+              SET "lastEmittedAt" = EXCLUDED."lastEmittedAt", "updatedAt" = EXCLUDED."updatedAt"
+              WHERE "AiHealthAlert"."lastEmittedAt" <= ${cutoff}
+            RETURNING "id"
+          `;
+          if (rows.length === 0) return false;
 
-      if (admins.length === 0) {
-        // Sem gestores ativos identificados: registra alerta interno visível à empresa.
-        await notifyCompany({
-          companyId: report.companyId,
-          userId: null,
-          type: "SISTEMA",
-          title,
-          message: alert.message.slice(0, 400),
-          priority: alert.severity,
-          link: ALERT_LINK,
+          if (admins.length === 0) {
+            // Sem gestores ativos identificados: registra alerta interno visível à empresa.
+            await tx.notification.create({
+              data: {
+                companyId: report.companyId,
+                userId: null,
+                type: "SISTEMA",
+                title,
+                message,
+                priority: alert.severity,
+                link: ALERT_LINK,
+              },
+            });
+            return true;
+          }
+
+          for (const admin of admins) {
+            await tx.notification.create({
+              data: {
+                companyId: report.companyId,
+                userId: admin.userId,
+                type: "SISTEMA",
+                title,
+                message,
+                priority: alert.severity,
+                link: ALERT_LINK,
+              },
+            });
+          }
+          return true;
         });
-        emitted += 1;
-        continue;
-      }
 
-      for (const admin of admins) {
-        await notifyCompany({
+        if (claimed) emitted += 1;
+        else deduplicated += 1;
+      } catch (error) {
+        // Falha de um alerta não impede os demais nem derruba o chamador.
+        console.error("[intelligence:health] falha ao emitir alerta interno", {
           companyId: report.companyId,
-          userId: admin.userId,
-          type: "SISTEMA",
-          title,
-          message: alert.message.slice(0, 400),
-          priority: alert.severity,
-          link: ALERT_LINK,
+          kind: alert.kind,
+          errorName: error instanceof Error ? error.name : "UnknownError",
         });
       }
-      emitted += 1;
     }
   } catch (error) {
     console.error("[intelligence:health] falha ao emitir alertas internos", {
@@ -441,4 +463,65 @@ export async function emitAiHealthAlerts(
   }
 
   return { emitted, deduplicated };
+}
+
+/**
+ * Rotina controlada chamada pelo cron protegido (`/api/cron/autonomous`).
+ *
+ * Avalia a saúde da IA das empresas com o módulo `IA` liberado e emite os
+ * alertas internos deduplicados. Nunca lança exceção: falhas por empresa são
+ * contabilizadas e registradas sem segredos.
+ */
+export async function emitAiHealthAlertsForAllCompanies(
+  options: { now?: Date; cooldownMs?: number; limit?: number } = {},
+): Promise<{ companies: number; emitted: number; deduplicated: number; failed: number }> {
+  const now = options.now ?? new Date();
+  const limit = Math.min(1000, Math.max(1, Math.trunc(options.limit ?? 500)));
+  let companies = 0;
+  let emitted = 0;
+  let deduplicated = 0;
+  let failed = 0;
+
+  try {
+    const list = await db.company.findMany({
+      where: { modules: { some: { key: "IA", enabled: true } } },
+      select: {
+        id: true,
+        modules: { select: { key: true, enabled: true } },
+      },
+      orderBy: { id: "asc" },
+      take: limit,
+    });
+
+    for (const company of list) {
+      companies += 1;
+      try {
+        const enabledModules = company.modules.map((m) => ({ key: m.key, enabled: m.enabled }));
+        const ctx: AiTenantContext = {
+          companyId: company.id,
+          userId: "system:ai-health-cron",
+          role: "PROPRIETARIO",
+          moduleAccess: enabledModules.filter((m) => m.enabled).map((m) => m.key),
+          enabledModules,
+        };
+        const report = await getAiHealthReport({ ctx, periodDays: 30 });
+        const outcome = await emitAiHealthAlerts(report, { now, cooldownMs: options.cooldownMs });
+        emitted += outcome.emitted;
+        deduplicated += outcome.deduplicated;
+      } catch (error) {
+        failed += 1;
+        console.error("[intelligence:health] falha ao avaliar empresa no cron", {
+          companyId: company.id,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+      }
+    }
+  } catch (error) {
+    failed += 1;
+    console.error("[intelligence:health] falha ao listar empresas para alertas", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+
+  return { companies, emitted, deduplicated, failed };
 }
